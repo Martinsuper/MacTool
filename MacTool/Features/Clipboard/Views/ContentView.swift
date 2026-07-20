@@ -10,11 +10,15 @@ struct ContentView: View {
 
   var body: some View {
     ZStack {
+      #if compiler(>=6.2)
       if #available(macOS 26.0, *) {
         GlassEffectView()
       } else {
         VisualEffectView()
       }
+      #else
+      VisualEffectView()
+      #endif
 
       KeyHandlingView(searchQuery: $appState.history.searchQuery, searchFocused: $searchFocused) {
         VStack(spacing: 0) {
@@ -42,7 +46,9 @@ struct ContentView: View {
               searchFocused = true
             }
             .onMouseMove {
-              appState.navigator.isKeyboardNavigating = false
+              if appState.navigator.isKeyboardNavigating {
+                appState.navigator.isKeyboardNavigating = false
+              }
             }
           } slideout: {
             SlideoutContentView()
