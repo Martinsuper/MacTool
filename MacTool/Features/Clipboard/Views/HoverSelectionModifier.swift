@@ -5,14 +5,29 @@ private struct HoverSelectionModifier: ViewModifier {
   var id: UUID
 
   func body(content: Content) -> some View {
-    content.onHover { hovering in
-      if hovering {
-        if !appState.navigator.isKeyboardNavigating && !appState.navigator.isMultiSelectInProgress {
-          appState.navigator.selectWithoutScrolling(id: id)
-        } else {
-          appState.navigator.hoverSelectionWhileKeyboardNavigating = id
-        }
+    // Use continuous hover (driven by mouseMoved) rather than `.onHover`.
+    // `.onHover` relies on enter/exit events, which macOS coalesces and drops
+    // during fast pointer movement, leaving the highlight lagging behind the
+    // cursor. Continuous hover fires while the pointer moves within the row, so
+    // the highlight keeps up. We guard on the current selection so a moving
+    // pointer that stays inside one row doesn't re-trigger selection every frame.
+    content.onContinuousHover { phase in
+      switch phase {
+      case .active:
+        selectIfNeeded()
+      case .ended:
+        break
       }
+    }
+  }
+
+  private func selectIfNeeded() {
+    let navigator = appState.navigator
+    if !navigator.isKeyboardNavigating && !navigator.isMultiSelectInProgress {
+      guard navigator.leadSelection != id else { return }
+      navigator.selectWithoutScrolling(id: id)
+    } else {
+      navigator.hoverSelectionWhileKeyboardNavigating = id
     }
   }
 }

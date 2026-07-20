@@ -35,11 +35,18 @@ public final class MenuBarIcons {
             stopUserInteractionTimer()
             return
         }
+        // Invalidate any existing timer before scheduling a new one; otherwise
+        // repeated calls (show/showAll/observe/didSet) stack multiple 0.5s
+        // polling timers that never stop and keep taking full-window snapshots.
+        stopUserInteractionTimer()
         timerToCheckUserInteraction = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
             if self.isUserInteractingWithStatusBar() {
                 self.resetTimer()
             }
         }
+        // 交互检测对触发时刻不敏感, 给 0.1s 容差让系统合并唤醒, 降低图标显示期间
+        // 每 0.5s 一次 CGWindowListCopyWindowInfo 全窗口枚举带来的后台能耗。
+        timerToCheckUserInteraction.tolerance = 0.1
     }
 
     private func stopUserInteractionTimer() {
@@ -333,7 +340,12 @@ public final class MenuBarIcons {
         guard let windowInfoList = CGWindowListCopyWindowInfo(windowListType, kCGNullWindowID) as NSArray? as? [[String: AnyObject]] else {
             return false
         }
-        var statusBarAppsWindowInfo: [Window] = []
+
+        // 单趟遍历: 每个窗口只建一次 Window, 按 owner 归类状态栏图标的 y 坐标,
+        // 其余窗口暂存。替代原来两趟 O(n²) 嵌套 + 每个窗口重复建 Window 的写法,
+        // 判定结果完全一致(检测"某状态栏应用是否弹出了紧贴其图标下方的菜单")。
+        var statusIconYsByOwner: [String: [Int]] = [:]
+        var otherWindows: [Window] = []
 
         for windowInfo in windowInfoList {
             guard let window = Window(windowInfo),
@@ -343,18 +355,19 @@ public final class MenuBarIcons {
             }
 
             if window.isStatusIcon {
-                statusBarAppsWindowInfo.append(window)
+                statusIconYsByOwner[window.owner, default: []].append(window.y)
+            } else {
+                otherWindows.append(window)
             }
         }
 
-        for windowInfo in windowInfoList {
-            guard let window = Window(windowInfo) else { continue }
-            guard window.isStatusIcon == false else { continue }
+        if statusIconYsByOwner.isEmpty {
+            return false
+        }
 
-            for statusBarApp in statusBarAppsWindowInfo {
-                guard statusBarApp.owner == window.owner else { continue }
-                guard (statusBarApp.y + 22...statusBarApp.y + 30).contains(window.y) else { continue }
-
+        for window in otherWindows {
+            guard let statusYs = statusIconYsByOwner[window.owner] else { continue }
+            for statusY in statusYs where (statusY + 22...statusY + 30).contains(window.y) {
                 return true
             }
         }

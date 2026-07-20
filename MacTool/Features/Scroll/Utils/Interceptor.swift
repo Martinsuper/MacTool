@@ -111,6 +111,8 @@ extension Interceptor {
                 self.restart()
             }
         }
+        // 看门狗对触发时刻不敏感, 给 1s 容差让系统合并唤醒, 降低空闲时的定时器唤醒能耗
+        keeper?.tolerance = 1.0
     }
     
     public func stop() {

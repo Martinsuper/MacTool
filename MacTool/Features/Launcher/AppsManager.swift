@@ -18,8 +18,11 @@ final class AppsManager {
 
     private(set) var selectedApps = [AppModel]()
 
+    // 路径只依赖 bundle 名与固定目录, 一次会话内不变: 用 lazy 缓存, 避免每次
+    // add/delete/move/load/persist 都重复 NSSearchPath + 读 infoDictionary + fileExists。
+    // 目录创建的副作用在首次求值时执行一次即可。
     @ObservationIgnored
-    private var selectedAppsFilePath: String {
+    private lazy var selectedAppsFilePath: String = {
         let dir = NSSearchPathForDirectoriesInDomains(.applicationSupportDirectory, .userDomainMask, true).first
         let key = kCFBundleNameKey as String
 
@@ -32,7 +35,7 @@ final class AppsManager {
             _ = try? FileManager.default.createDirectory(atPath: appDir, withIntermediateDirectories: true)
         }
         return appDir.appendingPathComponent("apps.json")
-    }
+    }()
 
     /// 一次性把启动器配置从旧的 Thor/ 目录搬到 MacTool/ 目录。
     /// 幂等:新文件已存在或旧文件不存在则无操作。必须在 loadApps 前调用。
@@ -92,7 +95,8 @@ final class AppsManager {
             if let apps = try JSONSerialization.jsonObject(with: data) as? [[String: String]] {
                 selectedApps = apps.compactMap { AppModel(jsonValue: $0) }
             }
-            _ = saveData(to: selectedAppsFilePath)
+            // 不在加载后立即回写: 数据未变, 冷启动路径上多一次主线程 JSON 序列化 + 原子写盘纯属浪费。
+            // 增删/排序都各自 persist, 无需在此保存。
         } catch {
             if #available(macOS 11.0, *) {
                 LauncherLog.app.error("can't load with err: \(error.localizedDescription), path: \(path)")

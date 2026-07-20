@@ -3,21 +3,25 @@ import SwiftUI
 struct SearchFieldView: View {
   var placeholder: LocalizedStringKey
   @Binding var query: String
+  var isFocused: Bool = false
 
   @Environment(AppState.self) private var appState
 
   var body: some View {
     ZStack {
       RoundedRectangle(cornerRadius: Popup.cornerRadius, style: .continuous)
-        .fill(Color.secondary)
-        .opacity(0.1)
-        .frame(height: 23)
+        .fill(Color.secondary.opacity(0.1))
+        .overlay(
+          RoundedRectangle(cornerRadius: Popup.cornerRadius, style: .continuous)
+            .strokeBorder(Color.accentColor.opacity(isFocused ? 0.55 : 0), lineWidth: 1.5)
+        )
+        .frame(height: 24)
 
       HStack {
         Image(systemName: "magnifyingglass")
           .frame(width: 11, height: 11)
           .padding(.leading, 5)
-          .opacity(0.8)
+          .foregroundStyle(isFocused ? Color.accentColor : Color.primary.opacity(0.6))
 
         TextField(placeholder, text: $query)
           .disableAutocorrection(true)
@@ -40,6 +44,7 @@ struct SearchFieldView: View {
         }
       }
     }
+    .animation(.easeInOut(duration: 0.15), value: isFocused)
   }
 }
 

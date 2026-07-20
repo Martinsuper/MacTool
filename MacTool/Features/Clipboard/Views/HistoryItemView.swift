@@ -8,7 +8,7 @@ struct HistoryItemView: View {
   var index: Int
 
   private var visualIndex: Int? {
-    if appState.navigator.isMultiSelectInProgress && item.selectionIndex >= 0 {
+    if appState.navigator.multiSelectActive && item.selectionIndex >= 0 {
       return item.selectionIndex
     }
     return nil
@@ -34,7 +34,7 @@ struct HistoryItemView: View {
 
   private var colorSwatchImage: NSImage? {
     guard showHexColorSwatch else { return nil }
-    return ColorImage.from(item.title)
+    return item.colorSwatch
   }
 
   var body: some View {

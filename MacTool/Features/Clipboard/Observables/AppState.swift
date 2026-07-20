@@ -26,7 +26,8 @@ class AppState: Sendable {
   }
 
   var menuIconText: String {
-    var title = history.unpinnedItems.first?.text.shortened(to: 100)
+    // 用 first(where:) 短路命中首个未固定项, 避免 `unpinnedItems` 先 filter 出整个 O(n) 数组只取首元素。
+    var title = history.items.first(where: \.isUnpinned)?.text.shortened(to: 100)
       .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     title.unicodeScalars.removeAll(where: CharacterSet.newlines.contains)
     return title.shortened(to: 20)

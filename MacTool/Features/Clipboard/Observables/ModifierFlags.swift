@@ -5,10 +5,19 @@ import Defaults
 class ModifierFlags {
   var flags: NSEvent.ModifierFlags = []
 
+  @ObservationIgnored
+  private var eventMonitor: Any?
+
   init() {
-    NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
-      self.flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+    eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+      self?.flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
       return event
+    }
+  }
+
+  deinit {
+    if let eventMonitor {
+      NSEvent.removeMonitor(eventMonitor)
     }
   }
 }

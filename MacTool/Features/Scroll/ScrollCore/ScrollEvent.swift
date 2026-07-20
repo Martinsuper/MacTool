@@ -74,7 +74,10 @@ extension ScrollEvent {
                     }
                 }
             }
-            ScrollEvent.isTrackpadCallCount = isTrackpadCallSamplingRate - 1 
+            // 判定完成后归零计数器: 下次起需再累计满 samplingRate 次才重新判定。
+            // 原写法重置为 samplingRate-1, 会使下一次 +1 立刻再次整除,
+            // 导致每个滚轮事件都执行完整判定, 采样优化形同虚设。
+            ScrollEvent.isTrackpadCallCount = 0
         }
         return ScrollEvent.isTrackpadCallCache
     }

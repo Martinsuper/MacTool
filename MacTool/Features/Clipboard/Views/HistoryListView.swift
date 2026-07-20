@@ -66,6 +66,11 @@ struct HistoryListView: View {
   }
 
   var body: some View {
+    // 各算一次存局部常量: pinnedItems/unpinnedItems 是 O(n) filter 计算属性,
+    // 一次 body 求值里会被 pinsVisible / PinsView / 列表等多处引用, 避免重复过滤全量。
+    let pinnedItems = pinnedItems
+    let unpinnedItems = unpinnedItems
+    let pinsVisible = !pinnedItems.isEmpty
     let topPinsVisible = pinTo == .top && pinsVisible
     let bottomPinsVisible = pinTo == .bottom && pinsVisible
     let topSeparatorVisible = topPinsVisible || pasteStackVisible

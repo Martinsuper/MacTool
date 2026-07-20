@@ -26,15 +26,15 @@ class Popup {
   // Radius used for items inset by the padding. Ensures they visually have the same curvature
   // as the menu.
   static let cornerRadius: CGFloat = if #available(macOS 26.0, *) {
-    7
+    10
   } else {
-    4
+    6
   }
 
   static let itemHeight: CGFloat = if #available(macOS 26.0, *) {
-    24
+    27
   } else {
-    22
+    25
   }
 
   var needsResize = false

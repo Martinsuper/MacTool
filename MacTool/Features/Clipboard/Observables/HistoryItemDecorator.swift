@@ -15,8 +15,29 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   let id = UUID()
 
-  var title: String = ""
+  var title: String = "" {
+    didSet {
+      // Title drives the color swatch; drop the cache so it recomputes lazily.
+      colorSwatchComputed = false
+    }
+  }
   var attributedTitle: AttributedString?
+
+  // Cached color swatch (nil for non-color titles). `ColorImage.from` allocates
+  // an NSColor on every call even for non-color text, so caching avoids that
+  // cost on every row re-render. Recomputed lazily when `title` changes.
+  @ObservationIgnored
+  private var colorSwatchComputed = false
+  @ObservationIgnored
+  private var cachedColorSwatch: NSImage?
+
+  var colorSwatch: NSImage? {
+    if !colorSwatchComputed {
+      cachedColorSwatch = ColorImage.from(title)
+      colorSwatchComputed = true
+    }
+    return cachedColorSwatch
+  }
 
   var isVisible: Bool = true
   var selectionIndex: Int = -1
@@ -74,13 +95,16 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   @MainActor
   func ensureThumbnailImage() {
-    guard item.image != nil else {
-      return
-    }
+    // 廉价的缓存/任务判空必须排在 `item.image` 之前: 后者是无缓存计算属性,
+    // 每次访问都 `NSImage(data:)` 重建整图。LazyVStack 回收行滚动时同一图片行
+    // 反复 onAppear, 若先判 item.image 会在缩略图已就绪的情况下仍解码一次整图才短路。
     guard thumbnailImage == nil else {
       return
     }
     guard thumbnailImageGenerationTask == nil else {
+      return
+    }
+    guard item.image != nil else {
       return
     }
     thumbnailImageGenerationTask = Task { [weak self] in
@@ -90,13 +114,13 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   @MainActor
   func ensurePreviewImage() {
-    guard item.image != nil else {
-      return
-    }
     guard previewImage == nil else {
       return
     }
     guard previewImageGenerationTask == nil else {
+      return
+    }
+    guard item.image != nil else {
       return
     }
     previewImageGenerationTask = Task { [weak self] in
@@ -129,7 +153,16 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     guard let image = item.image else {
       return
     }
+    #if DEBUG
+    let t0 = Date()
     thumbnailImage = image.resized(to: HistoryItemDecorator.thumbnailImageSize)
+    let ms = Date().timeIntervalSince(t0) * 1000
+    if ms > 4 {
+      probeLog("[StallProbe] generateThumbnailImage \(Int(ms))ms (px=\(Int(image.pixelSize.width))x\(Int(image.pixelSize.height)))")
+    }
+    #else
+    thumbnailImage = image.resized(to: HistoryItemDecorator.thumbnailImageSize)
+    #endif
   }
 
   @MainActor
@@ -207,3 +240,71 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     }
   }
 }
+
+#if DEBUG
+import os
+
+/// DEBUG-only file logger for perf probes. Writes to /tmp/mactool_stall.log so
+/// findings survive unified-log filtering of NSLog for third-party processes.
+/// Remove along with the probes once scroll jank is fixed.
+func probeLog(_ message: String) {
+  let line = "\(Date().timeIntervalSince1970) \(message)\n"
+  let url = URL(fileURLWithPath: "/tmp/mactool_stall.log")
+  if let data = line.data(using: .utf8) {
+    if let handle = try? FileHandle(forWritingTo: url) {
+      handle.seekToEndOfFile()
+      handle.write(data)
+      try? handle.close()
+    } else {
+      try? data.write(to: url)
+    }
+  }
+}
+
+/// DEBUG-only diagnostic: detects main-thread stalls and logs how long the
+/// main thread was blocked. Used to pin down scroll jank. Remove once fixed.
+///
+/// A background watchdog stamps a time then hops to the main thread; if the
+/// main thread can't service that hop within `threshold`, it was busy, and we
+/// log the gap. Pair it with the per-call timers (e.g. generateThumbnailImage)
+/// to see *what* the main thread was stuck doing during the stall.
+final class MainThreadStallProbe {
+  static let shared = MainThreadStallProbe()
+
+  private let threshold: TimeInterval = 0.016  // one 60fps frame
+  private var timer: DispatchSourceTimer?
+  private let queue = DispatchQueue(label: "com.mactool.stallprobe", qos: .utility)
+  private var pingInFlight = false
+  private var pingSentAt = Date()
+
+  func start() {
+    // Truncate any previous run's log.
+    try? "".data(using: .utf8)?.write(to: URL(fileURLWithPath: "/tmp/mactool_stall.log"))
+    let timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now(), repeating: .milliseconds(20))
+    timer.setEventHandler { [weak self] in
+      self?.tick()
+    }
+    self.timer = timer
+    timer.resume()
+    probeLog("[StallProbe] started (threshold=\(Int(threshold * 1000))ms)")
+  }
+
+  // Background queue fires every 20ms. It sends at most ONE ping to the main
+  // thread at a time: while a ping is unanswered (main thread busy) it skips,
+  // so a single 250ms stall yields ONE log line, not 60. The ping measures how
+  // long the main thread took to service it — that gap IS the stall duration.
+  private func tick() {
+    guard !pingInFlight else { return }
+    pingInFlight = true
+    pingSentAt = Date()
+    DispatchQueue.main.async {
+      let waited = Date().timeIntervalSince(self.pingSentAt)
+      if waited > self.threshold {
+        probeLog("[StallProbe] stalled \(Int(waited * 1000))ms")
+      }
+      self.queue.async { self.pingInFlight = false }
+    }
+  }
+}
+#endif

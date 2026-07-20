@@ -40,7 +40,11 @@ final class AppModel: Identifiable {
         case appBundleURL, appDisplayName, shortcut, bookmark
     }
 
-    var icon: NSImage? {
+    /// 应用图标。`appBundleURL` 不可变,故图标一经加载即固定;用 lazy 缓存避免
+    /// 每次列表行 body 重算 / 拖拽排序都重新 `Bundle` + 主线程读盘。
+    lazy var icon: NSImage? = Self.loadIcon(from: appBundleURL)
+
+    private static func loadIcon(from appBundleURL: URL) -> NSImage? {
         guard let bundle = Bundle(url: appBundleURL) else {
             return nil
         }

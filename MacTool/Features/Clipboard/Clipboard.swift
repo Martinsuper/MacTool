@@ -55,6 +55,9 @@ class Clipboard {
       userInfo: nil,
       repeats: true
     )
+    // changeCount 未变时轮询逻辑很轻, 对触发时刻不敏感; 给 10% 容差让系统
+    // 合并唤醒, 降低 App 常驻期间每秒数次的定时唤醒能耗。
+    timer?.tolerance = Defaults[.clipboardCheckInterval] * 0.1
   }
 
   func restart() {

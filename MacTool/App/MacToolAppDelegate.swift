@@ -15,6 +15,10 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     MacToolAppDelegate.shared = self
     NSApp.setActivationPolicy(.accessory)
 
+    #if DEBUG
+    MainThreadStallProbe.shared.start()
+    #endif
+
     setupStatusItem()
     setupFeatures()
 

@@ -24,7 +24,7 @@ enum SelectionAppearance {
     case .topBottomConnection:
       break
     }
-    return .rect(cornerRadii: cornerRadii)
+    return .rect(cornerRadii: cornerRadii, style: .continuous)
   }
 }
 
@@ -44,7 +44,6 @@ struct ListItemView<Title: View, ID: Hashable>: View {
 
   @Default(.showApplicationIcons) private var showIcons
   @Environment(AppState.self) private var appState
-  @Environment(ModifierFlags.self) private var modifierFlags
 
   var body: some View {
     HStack(spacing: 0) {
@@ -94,14 +93,10 @@ struct ListItemView<Title: View, ID: Hashable>: View {
         }
 
         if !shortcuts.isEmpty {
-          ZStack(alignment: .trailing) {
-            ForEach(shortcuts) { shortcut in
-              let visible = shortcut.isVisible(shortcuts, modifierFlags.flags)
-              KeyboardShortcutView(shortcut: shortcut)
-                .opacity(visible ? 1 : 0)
-                .frame(width: visible ? nil : 0)
-            }
-          }
+          // 下沉到独立子视图: modifierFlags.flags 每次 ⌘⌥⇧ 按/松都变, 若在 ListItemView.body
+          // 里读它, 整行(图标/标题/背景/裁剪)都会因 flags 变化失效重绘。隔离到 ShortcutsView 后,
+          // flags 变化只让这一小块重算, 整行 body 不再订阅 flags。
+          ShortcutsView(shortcuts: shortcuts)
         }
       }
       .padding(.trailing, 10)
@@ -109,12 +104,28 @@ struct ListItemView<Title: View, ID: Hashable>: View {
     .frame(minHeight: Popup.itemHeight)
     .id(id)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .foregroundStyle(isSelected ? Color.white : .primary)
+    .foregroundStyle(.primary)
     // macOS 26 broke hovering if no background is present.
     // The slight opcaity white background is a workaround
-    .background(isSelected ? Color.accentColor.opacity(0.8) : .white.opacity(0.001))
+    .background(isSelected ? Color.accentColor.opacity(0.18) : .white.opacity(0.001))
     .clipShape(selectionAppearance.rect(cornerRadius: Popup.cornerRadius))
     .hoverSelectionId(selectionId)
     .help(help ?? "")
+  }
+}
+
+private struct ShortcutsView: View {
+  var shortcuts: [KeyShortcut]
+  @Environment(ModifierFlags.self) private var modifierFlags
+
+  var body: some View {
+    ZStack(alignment: .trailing) {
+      ForEach(shortcuts) { shortcut in
+        let visible = shortcut.isVisible(shortcuts, modifierFlags.flags)
+        KeyboardShortcutView(shortcut: shortcut)
+          .opacity(visible ? 1 : 0)
+          .frame(width: visible ? nil : 0)
+      }
+    }
   }
 }

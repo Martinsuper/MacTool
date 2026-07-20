@@ -32,6 +32,10 @@ final class LauncherController: NSObject, Feature {
   var anewShortcutTimer: Timer?
   var delayTimer: Timer?
 
+  /// 停用键 flagsChanged 监视器 (global + local) 的 token, 随 start/stop 生命周期注册与移除。
+  private var deactivateKeyGlobalMonitor: Any?
+  private var deactivateKeyLocalMonitor: Any?
+
   private var started = false
 
   override init() {
@@ -55,8 +59,6 @@ final class LauncherController: NSObject, Feature {
       registerMenubarIconShortcut()
     }
 
-    shortcutEnableMonitor()
-
     if defaults.object(forKey: DefaultsKeys.LaunchAtLoginKey.key) != nil {
       defaults.removeObject(forKey: DefaultsKeys.LaunchAtLoginKey.key)
       LaunchAtLogin.isEnabled = defaults[.LaunchAtLoginKey]
@@ -71,12 +73,14 @@ final class LauncherController: NSObject, Feature {
     guard !started else { return }
     started = true
     registerAppShortcuts()
+    shortcutEnableMonitor()
   }
 
   func stop() {
     guard started else { return }
     started = false
     unregisterAppShortcuts()
+    removeShortcutEnableMonitor()
   }
 
   func openSettings() {
@@ -129,14 +133,21 @@ final class LauncherController: NSObject, Feature {
   // MARK: Deactivate-key monitor (hold a modifier to temporarily disable shortcuts)
 
   private func shortcutEnableMonitor() {
+    // 重复注册前先移除, 避免 token 泄漏 (start 已有 !started 守卫, 此处为防御性).
+    removeShortcutEnableMonitor()
+
     let delayInterval: TimeInterval = 0.3
 
-    let shortcutActivateHandler = { (event: NSEvent) in
+    let shortcutActivateHandler = { [weak self] (event: NSEvent) in
+      guard let self else { return }
+      // 功能未开启时直接返回, 避免每次按/松修饰键都读 Defaults + 计算 intersection。
+      guard defaults[.EnableDeactivateKey] else { return }
+
       let anewShortcutInterval: TimeInterval = defaults[.DelayInterval]
       let deactivateKey = Self.supportedModifiers[defaults[.DeactivateKey]]
       let modifier = event.modifierFlags.intersection(deactivateKey)
 
-      if modifier == deactivateKey && defaults[.EnableDeactivateKey] {
+      if modifier == deactivateKey {
         if self.isGoingToDisableShortcut {
           self.isGoingToDisableShortcut = false
 
@@ -162,14 +173,25 @@ final class LauncherController: NSObject, Feature {
       }
     }
 
-    NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged], handler: { (event) in
+    deactivateKeyGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged], handler: { (event) in
       shortcutActivateHandler(event)
     })
 
-    NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged], handler: { (event) -> NSEvent? in
+    deactivateKeyLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged], handler: { (event) -> NSEvent? in
       shortcutActivateHandler(event)
       return event
     })
+  }
+
+  private func removeShortcutEnableMonitor() {
+    if let deactivateKeyGlobalMonitor {
+      NSEvent.removeMonitor(deactivateKeyGlobalMonitor)
+    }
+    if let deactivateKeyLocalMonitor {
+      NSEvent.removeMonitor(deactivateKeyLocalMonitor)
+    }
+    deactivateKeyGlobalMonitor = nil
+    deactivateKeyLocalMonitor = nil
   }
 
   /// 停用键候选修饰键(取代旧 MASShortcut.supportedModifiers,顺序须与设置页 popup 一致)。

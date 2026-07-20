@@ -549,23 +549,37 @@ class LogiDebugPanel: NSObject {
     }
     #endif
 
-    private static func timestamp() -> String {
+    // 复用 DateFormatter: 每条 HID++ 报文日志都会取时间戳, 每次 new DateFormatter 代价很高。
+    // formatter 非线程安全, 但这些时间戳方法都在同一(主)线程的日志路径上调用。
+    private static let timestampFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss.SSS"
-        return f.string(from: Date())
+        return f
+    }()
+
+    private static func timestamp() -> String {
+        return timestampFormatter.string(from: Date())
     }
 
     #if DEBUG
-    private static func fullTimestamp() -> String {
+    private static let fullTimestampFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS ZZZZZ"
-        return f.string(from: Date())
+        return f
+    }()
+
+    private static func fullTimestamp() -> String {
+        return fullTimestampFormatter.string(from: Date())
     }
 
-    private static func fileTimestamp() -> String {
+    private static let fileTimestampFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd-HHmmss"
-        return f.string(from: Date())
+        return f
+    }()
+
+    private static func fileTimestamp() -> String {
+        return fileTimestampFormatter.string(from: Date())
     }
     #endif
 

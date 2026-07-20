@@ -14,14 +14,33 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   static let shared = History()
   let logger = Logging.Logger(label: "com.mactool.MacTool.internal")
 
-  var items: [HistoryItemDecorator] = []
+  var items: [HistoryItemDecorator] = [] {
+    didSet {
+      rebuildItemsByID()
+    }
+  }
   var pasteStack: PasteStack?
+
+  // O(1) id → item lookup, kept in sync with `items`. Used by hover selection
+  // which fires on every row the cursor passes over.
+  @ObservationIgnored
+  private var itemsByID: [UUID: HistoryItemDecorator] = [:]
+
+  private func rebuildItemsByID() {
+    itemsByID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+  }
+
+  func item(withID id: UUID) -> HistoryItemDecorator? {
+    return itemsByID[id]
+  }
 
   var pinnedItems: [HistoryItemDecorator] { items.filter(\.isPinned) }
   var unpinnedItems: [HistoryItemDecorator] { items.filter(\.isUnpinned) }
 
   var searchQuery: String = "" {
     didSet {
+      guard oldValue != searchQuery else { return }
+
       throttler.throttle { [self] in
         updateItems(search.search(string: searchQuery, within: all))
 
@@ -184,10 +203,10 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     } else {
       itemDecorator = HistoryItemDecorator(item)
 
-      let sortedItems = sorter.sort(all.map(\.item) + [item])
-      if let index = sortedItems.firstIndex(of: item) {
-        all.insert(itemDecorator, at: index)
-      }
+      // `all` 始终维持在 sorter.sort 的顺序,故只需线性找插入点,避免每次复制
+      // 对全量做两趟排序 + firstIndex。结果与 sorter.sort(all + [item]) 一致。
+      let index = sorter.insertionIndex(for: item, into: all.map(\.item))
+      all.insert(itemDecorator, at: index)
 
       items = all
       updateUnpinnedShortcuts()
@@ -446,17 +465,14 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   private func findSimilarItem(_ item: HistoryItem) -> HistoryItem? {
-    let descriptor = FetchDescriptor<HistoryItem>()
-    if let all = try? Storage.shared.context.fetch(descriptor) {
-      let duplicates = all.filter({ $0 == item || $0.supersedes(item) })
-      if duplicates.count > 1 {
-        return duplicates.first(where: { $0 != item })
-      } else {
-        return isModified(item)
-      }
+    // `all` 是与存储同步的内存全量历史,且此刻尚不含刚插入的 `item`(它稍后才加入 all)。
+    // 直接在其上找内容超集,等价于原来"全表 fetch 后 filter supersedes 再排除 item 自身",
+    // 但省去每次复制的 FetchDescriptor 全表拉取 + 对每个已存在 item 的 contents 关系 fault。
+    if let duplicate = all.first(where: { $0.item.supersedes(item) }) {
+      return duplicate.item
     }
 
-    return item
+    return isModified(item)
   }
 
   private func isModified(_ item: HistoryItem) -> HistoryItem? {
@@ -496,7 +512,9 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   private func updateUnpinnedShortcuts() {
     let visibleUnpinnedItems = unpinnedItems.filter(\.isVisible)
-    for item in visibleUnpinnedItems {
+    // 只对"当前持有快捷键"的项清空,避免给本就为空的项重复赋 [] 触发无效 @Observable 通知
+    // (Observation 的 setter 不做相等去重,即便原值已是空数组也会让观察该行的视图失效重绘)。
+    for item in visibleUnpinnedItems where !item.shortcuts.isEmpty {
       item.shortcuts = []
     }
 

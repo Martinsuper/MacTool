@@ -16,6 +16,22 @@ class NavigationManager { // swiftlint:disable:this type_body_length
       selection.forEach { _, item in item.selectionIndex = -1 }
       newValue.forEach { index, item in item.selectionIndex = index }
     }
+    didSet {
+      updateMultiSelectActive()
+    }
+  }
+
+  // Stored mirror of `isMultiSelectInProgress` that only changes when the
+  // multi-select state actually flips. Row views observe this instead of
+  // `selection` so that single-select hover/scroll doesn't invalidate every
+  // visible row.
+  var multiSelectActive: Bool = false
+
+  private func updateMultiSelectActive() {
+    let newValue = isManualMultiSelect || selection.count > 1
+    if multiSelectActive != newValue {
+      multiSelectActive = newValue
+    }
   }
 
   var scrollTarget: UUID?
@@ -46,7 +62,11 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     return leadSelection != nil && leadSelection == history.pasteStack?.id
   }
 
-  var isManualMultiSelect: Bool = false
+  var isManualMultiSelect: Bool = false {
+    didSet {
+      updateMultiSelectActive()
+    }
+  }
   var isMultiSelectInProgress: Bool {
     return isManualMultiSelect || selection.count > 1
   }
@@ -57,7 +77,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
       if !isKeyboardNavigating && !isMultiSelectInProgress,
          let hoverSelection = hoverSelectionWhileKeyboardNavigating {
         hoverSelectionWhileKeyboardNavigating = nil
-        select(id: hoverSelection)
+        selectWithoutScrolling(id: hoverSelection)
       }
     }
   }
@@ -67,7 +87,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
   }
 
   func select(id: UUID) {
-    if let item = history.items.first(where: { $0.id == id }) {
+    if let item = history.item(withID: id) {
       select(item: item, footerItem: nil)
     } else if let item = footer.items.first(where: { $0.id == id }) {
       select(item: nil, footerItem: item)
@@ -137,7 +157,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     if let stack = history.pasteStack,
        stack.id == id {
       selectWithoutScrolling(item: nil, footerItem: nil)
-    } else if let item = history.items.first(where: { $0.id == id }) {
+    } else if let item = history.item(withID: id) {
       if !isMultiSelectInProgress {
         selectWithoutScrolling(item: item, footerItem: nil)
       }

@@ -283,6 +283,8 @@ extension ScrollPoster {
         keeper = Timer.scheduledTimer(withTimeInterval: 5.0, repeats: true) { [weak self] _ in
             self?.healthCheck()
         }
+        // 健康检查对触发时刻不敏感, 给 1s 容差让系统合并唤醒, 降低空闲能耗
+        keeper?.tolerance = 1.0
     }
     func stopKeeper() {
         keeper?.invalidate()

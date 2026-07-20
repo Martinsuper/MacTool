@@ -17,7 +17,18 @@ struct KeyShortcut: Identifiable {
   var key: Key?
   var modifierFlags: NSEvent.ModifierFlags = [.command]
 
-  var description: String {
+  // Computed once at init: `description` does two Sauce keyboard-layout lookups
+  // (TIS calls) and was previously recomputed ~6x per KeyboardShortcutView body.
+  // key/modifierFlags never change after construction, so cache it.
+  let description: String
+
+  init(key: Key?, modifierFlags: NSEvent.ModifierFlags = [.command]) {
+    self.key = key
+    self.modifierFlags = modifierFlags
+    self.description = Self.makeDescription(key: key, modifierFlags: modifierFlags)
+  }
+
+  private static func makeDescription(key: Key?, modifierFlags: NSEvent.ModifierFlags) -> String {
     guard let key, let character = Sauce.shared.currentASCIICapableCharacter(
       for: Int(Sauce.shared.keyCode(for: key)),
       cocoaModifiers: []

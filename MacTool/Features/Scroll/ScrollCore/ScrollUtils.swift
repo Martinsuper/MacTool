@@ -85,17 +85,19 @@ class ScrollUtils {
         // 如果距离上次检测时间大于 1s, 则重新检测一遍, 否则直接返回上次的结果
         let nowTime = NSDate().timeIntervalSince1970
         if nowTime - launchpadLastDetectTime > 1.0 {
+            // 无论命中与否都推进检测时间戳: 否则命中 LPSpringboard 时会直接 return
+            // 而不更新时间戳, 导致 Launchpad 激活期间每个滚轮事件都重复枚举全窗口。
+            launchpadLastDetectTime = nowTime
             // 10.15以下需要根据 windowList 判断
             let windowInfoList = CGWindowListCopyWindowInfo(CGWindowListOption.optionOnScreenOnly, CGWindowID(0)) as [AnyObject]?
+            launchpadActiveCache = false
             for windowInfo in windowInfoList! {
                 let windowName = windowInfo[kCGWindowName]!
                 if windowName != nil && windowName as! String == "LPSpringboard" {
                     launchpadActiveCache = true
-                    return true
+                    break
                 }
             }
-            launchpadActiveCache = false
-            launchpadLastDetectTime = nowTime
         }
         return launchpadActiveCache
     }
