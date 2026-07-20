@@ -1,0 +1,22 @@
+# Xcode 构建产物(体积大,可由源码重建)
+DerivedData/
+DerivedDataRelease/
+build/
+*.xcarchive
+
+# XcodeGen 生成物(由 project.yml 每次重建)
+MacTool.xcodeproj/
+
+# 打包产物
+*.dmg
+
+# macOS
+.DS_Store
+
+# Swift Package Manager
+.build/
+.swiftpm/
+
+# 用户/IDE 本地文件
+*.xcuserstate
+xcuserdata/

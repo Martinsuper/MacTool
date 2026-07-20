@@ -1,0 +1,98 @@
+name: MacTool
+options:
+  bundleIdPrefix: com.mactool
+  deploymentTarget:
+    macOS: "14.0"
+  createIntermediateGroups: true
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "5"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacTool
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    ENABLE_HARDENED_RUNTIME: false
+    ENABLE_USER_SCRIPT_SANDBOXING: false
+    DEAD_CODE_STRIPPING: true
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGN_IDENTITY: "MacTool Self-Signed"
+    SWIFT_EMIT_LOC_STRINGS: true
+    ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+
+packages:
+  Defaults:
+    url: https://github.com/sindresorhus/Defaults
+    exactVersion: 8.2.0
+  KeyboardShortcuts:
+    url: https://github.com/sindresorhus/KeyboardShortcuts
+    exactVersion: 2.0.2
+  Sauce:
+    url: https://github.com/Clipy/Sauce
+    exactVersion: 2.4.1
+  Settings:
+    url: https://github.com/sindresorhus/Settings.git
+    exactVersion: 3.1.1
+  LaunchAtLogin:
+    url: https://github.com/sindresorhus/LaunchAtLogin-Modern
+    exactVersion: 1.1.0
+  Fuse:
+    url: https://github.com/krisk/fuse-swift
+    exactVersion: 1.4.0
+  SwiftHEXColors:
+    url: https://github.com/thii/SwiftHEXColors
+    exactVersion: 1.4.1
+  swift-log:
+    url: https://github.com/apple/swift-log
+    exactVersion: 1.6.4
+  Charts:
+    url: https://github.com/danielgindi/Charts
+    exactVersion: 5.1.0
+  LoginServiceKit:
+    url: https://github.com/Clipy/LoginServiceKit
+    exactVersion: 2.4.0
+
+targets:
+  MacTool:
+    type: application
+    platform: macOS
+    info:
+      path: MacTool/App/Info.plist
+      properties:
+        LSUIElement: true
+        CFBundleName: MacTool
+        CFBundleDisplayName: MacTool
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
+        NSHumanReadableCopyright: "© 2026 MacTool. All rights reserved."
+        NSPrincipalClass: NSApplication
+    entitlements:
+      path: MacTool/App/MacTool.entitlements
+      properties:
+        com.apple.security.automation.apple-events: true
+    settings:
+      base:
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+    sources:
+      - path: MacTool/App
+      - path: MacTool/Shared
+      - path: MacTool/Features/Clipboard
+      - path: MacTool/Features/MenuBar
+      - path: MacTool/Features/Launcher
+      - path: MacTool/Features/Scroll
+    dependencies:
+      - package: Defaults
+      - package: KeyboardShortcuts
+      - package: Sauce
+      - package: Settings
+        product: Settings
+      - package: LaunchAtLogin
+      - package: Fuse
+      - package: SwiftHEXColors
+      - package: swift-log
+        product: Logging
+      - package: Charts
+        product: DGCharts
+      - package: LoginServiceKit

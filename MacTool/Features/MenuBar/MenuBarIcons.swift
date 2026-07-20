@@ -1,0 +1,410 @@
+import Cocoa
+import Defaults
+import Settings
+
+public final class MenuBarIcons {
+    static var shared = MenuBarIcons()
+    private var menuBarIcons: [HelperstatusIcon] = []
+    private var timerToCheckUserInteraction = Timer()
+    private var timerToHideMenuBarIcons = Timer()
+    private var previousApp = NSRunningApplication()
+
+    private init() {
+        menuBarIcons.append(NormalStatusIcon())
+
+        if !hideBothMenuBarIcons  || !Defaults[.isShortcutSet] {
+            menuBarIcons.append(NormalStatusIcon())
+        }
+
+        if enableRemoveIcon {
+            menuBarIcons.append(RemoveStatusIcon())
+        }
+
+        if hideStatusBarIconsAfterDelay {
+            startTimer()
+        }
+
+        Defaults.observe(.isShortcutSet) { change in
+            self.triggerHideBothMenuBarIcons()
+        }
+        .tieToLifetime(of: self)
+    }
+
+    private func startUserInteractionTimer() {
+        guard Defaults[.hideAfterDelayEnabled] else {
+            stopUserInteractionTimer()
+            return
+        }
+        timerToCheckUserInteraction = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+            if self.isUserInteractingWithStatusBar() {
+                self.resetTimer()
+            }
+        }
+    }
+
+    private func stopUserInteractionTimer() {
+        timerToCheckUserInteraction.invalidate()
+    }
+
+    // MARK: Observe changes to settings
+    public var hideStatusBarIconsAtLaunch: Bool = Defaults[.hideAtLaunchEnabled] {
+        didSet {
+            Defaults[.hideAtLaunchEnabled] = self.hideStatusBarIconsAtLaunch
+        }
+    }
+
+    public var hideStatusBarIconsAfterDelay: Bool = Defaults[.hideAfterDelayEnabled] {
+        didSet {
+            Defaults[.hideAfterDelayEnabled] = self.hideStatusBarIconsAfterDelay
+            if hideStatusBarIconsAfterDelay {
+                startTimer()
+            } else {
+                stopTimer()
+            }
+        }
+    }
+
+    public var hideBothMenuBarIcons: Bool = Defaults[.noIconMode] {
+        didSet {
+            Defaults[.noIconMode] = self.hideBothMenuBarIcons
+            triggerHideBothMenuBarIcons()
+        }
+    }
+
+    public func triggerHideBothMenuBarIcons() {
+        let normalStatusIconsCount = menuBarIcons.filter { $0.type == .normal}.count
+        if hideBothMenuBarIcons && Defaults[.isShortcutSet] {
+            if normalStatusIconsCount == 2 {
+                let rightMenuBarIconKindXPos = get(menuBarIcon: .normalRight).xPositionOnScreen
+                menuBarIcons.removeAll { $0.xPositionOnScreen == rightMenuBarIconKindXPos }
+            }
+        } else if !hideBothMenuBarIcons && Defaults[.isShortcutSet] || !Defaults[.isShortcutSet] {
+            if normalStatusIconsCount == 1 {
+                show()
+                menuBarIcons.append(NormalStatusIcon())
+            }
+        }
+        show()
+    }
+
+    public var enableRemoveIcon: Bool = Defaults[.removeIconEnabled] {
+        didSet {
+            Defaults[.removeIconEnabled] = self.enableRemoveIcon
+            if enableRemoveIcon {
+                menuBarIcons.append(RemoveStatusIcon())
+            } else {
+                menuBarIcons.removeAll { $0.type == .remove }
+            }
+            showAll()
+        }
+    }
+
+    public var enableIconAndMenu: Bool = Defaults[.showIconAndMenuEnabled] {
+        didSet {
+            Defaults[.showIconAndMenuEnabled] = self.enableIconAndMenu
+            if self.enableIconAndMenu == false {
+                MainActor.assumeIsolated {
+                    UnifiedSettings.shared.show(.menuBarGeneral)
+                }
+            }
+        }
+    }
+
+    public var iconFontSize: Int = Defaults[.iconSize] {
+        didSet {
+            Defaults[.iconSize] = self.iconFontSize
+            for icon in menuBarIcons {
+                icon.setSize()
+            }
+        }
+    }
+
+    public var buttonPadding: CGFloat = Defaults[.buttonPadding] {
+        didSet {
+            Defaults[.buttonPadding] = self.buttonPadding
+            for icon in menuBarIcons {
+                icon.setSize()
+            }
+        }
+    }
+
+    // MARK: Public methods
+    public func hide() {
+        perform(action: .hide, statusIcon: .remove)
+        perform(action: .hide, statusIcon: .normalLeft)
+        if Defaults[.noIconMode] && Defaults[.isShortcutSet] {
+            perform(action: .hide, statusIcon: .normalRight)
+        }
+        didHideStatusBarIcons()
+        hideIconAndMenu()
+    }
+
+    public func hideAtLaunch() {
+        if hideStatusBarIconsAtLaunch {
+            if #available(macOS 11.0, *) {
+                Timer.scheduledTimer(withTimeInterval: 0.15, repeats: false) { _ in
+                   self.hide()
+                }
+            } else {
+                self.hide()
+            }
+        }
+    }
+
+    public func show() {
+        resetTimer()
+        perform(action: .hide, statusIcon: .remove)
+        perform(action: .show, statusIcon: .normalLeft)
+        if Defaults[.noIconMode] {
+            perform(action: .show, statusIcon: .normalRight)
+        }
+        didShowStatusBarIcons()
+        showIconAndMenu()
+    }
+
+    public func toggle() {
+        if get(menuBarIcon: .normalLeft).isShown {
+            hide()
+        } else {
+            show()
+        }
+    }
+
+    public func toggleRemove() {
+        if get(menuBarIcon: .remove).isShown {
+            perform(action: .hide, statusIcon: .remove)
+        } else {
+            perform(action: .show, statusIcon: .remove)
+        }
+    }
+
+    public func showIconAndMenu() {
+        if NSWorkspace.shared.frontmostApplication?.bundleIdentifier != AppInfo.bundleIdentifier {
+            previousApp = NSWorkspace.shared.frontmostApplication!
+        }
+        if Defaults[.showIconAndMenuEnabled] {
+            _ = MenuBarIcons.toggleDockIcon(showIcon: true)
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
+    public func hideIconAndMenu() {
+        if Defaults[.showIconAndMenuEnabled] {
+            _ = MenuBarIcons.toggleDockIcon(showIcon: false)
+            if NSWorkspace.shared.frontmostApplication?.bundleIdentifier == AppInfo.bundleIdentifier {
+                previousApp.activate()
+            }
+        }
+    }
+
+    /// Force show all menu-bar icons
+    public func showAll() {
+        perform(action: .show, statusIcon: .remove)
+        perform(action: .show, statusIcon: .normalLeft)
+        perform(action: .show, statusIcon: .normalRight)
+        didShowStatusBarIcons()
+    }
+
+    public func handleOptionClick() {
+        showIconAndMenu()
+        if get(menuBarIcon: .normalLeft).isShown {
+            MenuBarIcons.shared.perform(
+                action: .toggle,
+                statusIcon: .remove
+            )
+        } else {
+            MenuBarIcons.shared.perform(
+                action: .show,
+                statusIcon: .normalLeft
+            )
+            MenuBarIcons.shared.perform(
+                action: .show,
+                statusIcon: .remove
+            )
+        }
+        stopUserInteractionTimer()
+        startUserInteractionTimer()
+        resetTimer()
+    }
+
+    // MARK: Show/hide lifecycle
+    private func didShowStatusBarIcons() {
+        //startTimer()
+        startUserInteractionTimer()
+    }
+
+    private func didHideStatusBarIcons() {
+        stopTimer()
+        stopUserInteractionTimer()
+    }
+
+    private func willHideStatusBarIcons() {
+        guard Defaults[.hideAfterDelayEnabled] else {
+            return
+        }
+
+        // don't hide on user interaction with menu bar
+        guard !isUserInteractingWithStatusBar() else {
+            resetTimer()
+            return
+        }
+
+        MenuBarIcons.shared.hide()
+    }
+
+    // MARK: timerToHideMenuBarIcons methods
+    private func startTimer() {
+        guard Defaults[.hideAfterDelayEnabled] else {
+            stopTimer()
+            return
+        }
+        timerToHideMenuBarIcons = Timer.scheduledTimer(withTimeInterval: Defaults[.hideAfterDelay], repeats: false) { (_: Timer) -> Void in
+            self.willHideStatusBarIcons()
+        }
+    }
+
+    private func stopTimer() {
+        timerToHideMenuBarIcons.invalidate()
+    }
+
+    func resetTimer() {
+        self.stopTimer()
+        self.startTimer()
+    }
+
+    // MARK: Private methods
+    /// Will fail silently if statusIcon does not exist
+    private func perform(action: StatusIconAction, statusIcon: MenuBarIconKind) {
+        if statusIcon == .remove {
+            guard Defaults[.removeIconEnabled] else {
+                return
+            }
+        }
+        let theStatusIcon: HelperstatusIcon = get(menuBarIcon: statusIcon)
+        switch action {
+        case .show:
+            theStatusIcon.show()
+        case .hide:
+            theStatusIcon.hide()
+        case .toggle:
+            theStatusIcon.toggle()
+        }
+    }
+
+    /// Will crash if trying to get ´MenuBarIconKind´ which does not exist in the menu bar
+    private func get(menuBarIcon: MenuBarIconKind) -> HelperstatusIcon {
+        var normalStatusIconsXPosition: [CGFloat] = []
+        for statusIcon in menuBarIcons where statusIcon.type == .normal {
+            normalStatusIconsXPosition.append(statusIcon.xPositionOnScreen)
+        }
+        switch menuBarIcon {
+        case .remove:
+            guard let removeStatusIcon = menuBarIcons.first(where: { $0.type == .remove }) else {
+                fatalError("Failed getting remove status icon")
+            }
+            return removeStatusIcon
+        case .normalLeft:
+            guard let leftStatusIcon = menuBarIcons.first(where: { $0.xPositionOnScreen == normalStatusIconsXPosition.min() }) else {
+                fatalError("Failed getting status icon on the left")
+            }
+            return leftStatusIcon
+        case .normalRight:
+            guard let rightStatusIcon = menuBarIcons.first(where: { $0.xPositionOnScreen == normalStatusIconsXPosition.max() }) else {
+                fatalError("Failed getting status icon on the right")
+            }
+            return rightStatusIcon
+        }
+    }
+
+    /// hide and show dock icon and thus its menu bar: to free up space to show more menu bar icons
+    public class func toggleDockIcon(showIcon state: Bool) -> Bool {
+        if state {
+            return NSApp.setActivationPolicy(NSApplication.ActivationPolicy.regular)
+        } else {
+            return NSApp.setActivationPolicy(NSApplication.ActivationPolicy.accessory)
+        }
+    }
+
+    /// Determines if the user is interacting with the menu bar based on level, owner and y-coordinate
+    ///
+    /// - Returns: Returns whether the user is interacting with the menu bar or not
+    private func isUserInteractingWithStatusBar() -> Bool {
+        let windowListType = CGWindowListOption.optionOnScreenOnly
+        guard let windowInfoList = CGWindowListCopyWindowInfo(windowListType, kCGNullWindowID) as NSArray? as? [[String: AnyObject]] else {
+            return false
+        }
+        var statusBarAppsWindowInfo: [Window] = []
+
+        for windowInfo in windowInfoList {
+            guard let window = Window(windowInfo),
+                // If the preferences window are close to the menu bar it won't auto hide
+                window.owner != "MacTool" else {
+                    continue
+            }
+
+            if window.isStatusIcon {
+                statusBarAppsWindowInfo.append(window)
+            }
+        }
+
+        for windowInfo in windowInfoList {
+            guard let window = Window(windowInfo) else { continue }
+            guard window.isStatusIcon == false else { continue }
+
+            for statusBarApp in statusBarAppsWindowInfo {
+                guard statusBarApp.owner == window.owner else { continue }
+                guard (statusBarApp.y + 22...statusBarApp.y + 30).contains(window.y) else { continue }
+
+                return true
+            }
+        }
+
+        return false
+    }
+
+    /// Wrapper class for CGWindowList
+    private class Window {
+        var x: Int = 0
+        var y: Int = 0
+        var width: Int = 0
+        var height: Int = 0
+
+        var level: Int
+        var owner: String
+
+        init?(_ windowInfo: [String: AnyObject]) {
+            guard let level = windowInfo[kCGWindowLayer as String] as? Int else {
+                return nil
+            }
+            guard let owner = windowInfo[kCGWindowOwnerName as String] as? String else {
+                return nil
+            }
+
+            self.level = level
+            self.owner = owner
+
+            let bounds: [String: Int] = windowInfo[kCGWindowBounds as String] as! [String: Int]
+            for item in bounds {
+                switch item.key {
+                case "X":
+                    x = item.value
+                case "Y":
+                    y = item.value
+                case "Width":
+                    width = item.value
+                case "Height":
+                    height = item.value
+                default:
+                    continue
+                }
+            }
+        }
+
+        var isStatusIcon: Bool {
+            guard level == 25 && height == 22 else {
+                return false
+            }
+            return true
+        }
+    }
+}
