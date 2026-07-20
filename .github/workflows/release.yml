@@ -1,0 +1,57 @@
+name: Release
+
+# 打 v* tag(如 v1.0.0)时触发;也支持手动触发。
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write   # 创建 Release + 上传产物所需
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: sudo xcode-select -switch /Applications/Xcode_16.app || sudo xcode-select -switch /Applications/Xcode.app
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      # CI runner 上没有 "MacTool Self-Signed" 证书(私钥仅在开发者本机),
+      # 故用 ad-hoc 签名(-s -):产物可运行,但未用开发者证书签名。
+      - name: Build (Release, ad-hoc signed)
+        run: |
+          xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Release \
+            -destination 'platform=macOS' -derivedDataPath ./DerivedDataRelease \
+            CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES \
+            clean build
+
+      - name: Package DMG
+        run: ./make-dmg.sh
+
+      - name: Locate DMG
+        id: dmg
+        run: echo "path=$(ls *.dmg | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: MacTool-dmg
+          path: "*.dmg"
+
+      # 仅在 tag 触发时创建 GitHub Release 并附上 DMG
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: "*.dmg"
+          generate_release_notes: true
