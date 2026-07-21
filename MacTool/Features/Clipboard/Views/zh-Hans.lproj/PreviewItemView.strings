@@ -8,3 +8,8 @@
 "PreviewKey" = "按 {previewKey} 切换预览。";
 "Dimensions" = "尺寸:";
 "CopyExtractedText" = "复制提取的文本。";
+"EditItem" = "编辑文本。";
+"SaveEdit" = "保存修改。";
+"CancelEdit" = "取消编辑。";
+"RunAction" = "运行动作 (⌘K)。";
+"MergePaste" = "合并已标记项。";

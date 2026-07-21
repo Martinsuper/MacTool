@@ -48,6 +48,7 @@ struct HistoryItemView: View {
       shortcuts: item.shortcuts,
       isSelected: item.isSelected,
       selectionIndex: visualIndex,
+      isMarkedForMerge: item.isMarkedForMerge,
       selectionAppearance: selectionAppearance
     ) {
       Text(verbatim: item.title)
@@ -56,8 +57,10 @@ struct HistoryItemView: View {
       item.ensureThumbnailImage()
     }
     .onTapGesture {
-      if NSEvent.modifierFlags.contains(.command) && appState.multiSelectionEnabled {
-        appState.navigator.addToSelection(item: item)
+      if NSEvent.modifierFlags.contains(.command) {
+        // ⌘-click marks items for merge (independent of the disabled
+        // multi-select selection model).
+        appState.navigator.toggleMerge(item.id)
       } else {
         Task {
           appState.history.select(item)

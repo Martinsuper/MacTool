@@ -17,6 +17,14 @@ class AppState: Sendable {
   var navigator: NavigationManager
   var preview: SlideoutController
 
+  // Inline-edit state for the preview pane. `editingItemID` is the item whose
+  // text is currently being edited; `editDraft` is the working copy.
+  var editingItemID: UUID?
+  var editDraft: String = ""
+
+  // ⌘K action panel visibility.
+  var actionPanelPresented = false
+
   var searchVisible: Bool {
     if !Defaults[.showSearch] { return false }
     switch Defaults[.searchVisibility] {
@@ -103,6 +111,95 @@ class AppState: Sendable {
 
   func openAbout() {
     about.openAbout(nil)
+  }
+
+  // MARK: - Inline editing
+
+  var editingItem: HistoryItemDecorator? {
+    guard let editingItemID else { return nil }
+    return navigator.selection.first(where: { $0.id == editingItemID })
+      ?? history.item(withID: editingItemID)
+  }
+
+  @MainActor
+  func beginEditing(_ item: HistoryItemDecorator) {
+    guard !item.hasImage else { return }
+    editDraft = item.text
+    editingItemID = item.id
+  }
+
+  @MainActor
+  func commitEditing() {
+    guard let item = editingItem else {
+      cancelEditing()
+      return
+    }
+    history.updateText(item, to: editDraft)
+    editingItemID = nil
+    editDraft = ""
+  }
+
+  @MainActor
+  func cancelEditing() {
+    editingItemID = nil
+    editDraft = ""
+  }
+
+  // MARK: - Actions (⌘K panel)
+
+  // Text the action panel operates on: the lead/selected item's text.
+  var actionSourceText: String? {
+    guard let item = navigator.leadHistoryItem ?? navigator.selection.first,
+          !item.hasImage else {
+      return nil
+    }
+    let text = item.text
+    return text.isEmpty ? nil : text
+  }
+
+  // Apply a transform to the source text and store the RESULT AS A NEW ITEM.
+  // Never mutates the original — that's the transform contract.
+  @MainActor
+  func applyTransform(_ transform: TextTransform) {
+    guard let source = actionSourceText else { return }
+    guard let result = transform.apply(source), !result.isEmpty else {
+      Notifier.notify(body: NSLocalizedString("TransformFailed", tableName: "ActionPanel", comment: ""), sound: nil)
+      return
+    }
+    Clipboard.shared.copyToHistory(result)
+    actionPanelPresented = false
+  }
+
+  // MARK: - Merge (⌘-click multi-select)
+
+  enum MergeSeparator {
+    case newline, comma, space
+
+    var value: String {
+      switch self {
+      case .newline: return "\n"
+      case .comma: return ", "
+      case .space: return " "
+      }
+    }
+  }
+
+  @MainActor
+  func mergeMarkedItems(separator: MergeSeparator, paste: Bool) {
+    let texts = navigator.markedForMerge.compactMap { id in
+      history.item(withID: id)?.text
+    }.filter { !$0.isEmpty }
+
+    guard texts.count >= 2 else { return }
+
+    let merged = texts.joined(separator: separator.value)
+    Clipboard.shared.copyToHistory(merged)
+    navigator.clearMergeMarks()
+    actionPanelPresented = false
+
+    if paste {
+      Clipboard.shared.paste()
+    }
   }
 
   @MainActor

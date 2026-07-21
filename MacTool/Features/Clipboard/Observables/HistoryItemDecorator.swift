@@ -44,6 +44,7 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
   var isSelected: Bool {
     return selectionIndex != -1
   }
+  var isMarkedForMerge: Bool = false
   var shortcuts: [KeyShortcut] = []
 
   var application: String? {

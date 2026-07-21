@@ -26,6 +26,13 @@ enum KeyChord: CaseIterable {
   case deleteCurrentItem
   case deleteOneCharFromSearch
   case deleteLastWordFromSearch
+  case filterAll
+  case filterText
+  case filterLink
+  case filterImage
+  case filterFile
+  case filterColor
+  case runAction
   case ignored
   case moveToNext
   case moveToLast
@@ -123,6 +130,20 @@ enum KeyChord: CaseIterable {
       self = .close
     case (KeyChord.previewKey, KeyChord.previewModifiers):
       self = .togglePreview
+    case (.one, [.command]):
+      self = .filterAll
+    case (.two, [.command]):
+      self = .filterText
+    case (.three, [.command]):
+      self = .filterLink
+    case (.four, [.command]):
+      self = .filterImage
+    case (.five, [.command]):
+      self = .filterFile
+    case (.six, [.command]):
+      self = .filterColor
+    case (.k, [.command]):
+      self = .runAction
     case (_, _) where !modifierFlags.isDisjoint(with: [.command, .control, .option]):
       self = .ignored
     default:

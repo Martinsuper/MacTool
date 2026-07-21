@@ -101,10 +101,80 @@ struct ToolbarView: View {
     return text.isEmpty ? nil : item.title
   }
 
+  // Single, non-image selection is editable in place.
+  private var editableItem: HistoryItemDecorator? {
+    guard appState.navigator.selection.count == 1,
+          let item = appState.navigator.selection.first,
+          !item.hasImage else {
+      return nil
+    }
+    return item
+  }
+
+  private var isEditing: Bool {
+    appState.editingItemID != nil
+  }
+
+  private var mergeCount: Int {
+    appState.navigator.markedForMerge.count
+  }
+
   var body: some View {
     HStack {
-      if !appState.navigator.selection.isEmpty {
+      if mergeCount >= 2 {
+        Menu {
+          Button("Newlines") { appState.mergeMarkedItems(separator: .newline, paste: false) }
+          Button("Commas") { appState.mergeMarkedItems(separator: .comma, paste: false) }
+          Button("Spaces") { appState.mergeMarkedItems(separator: .space, paste: false) }
+          Divider()
+          Button("Paste (newlines)") { appState.mergeMarkedItems(separator: .newline, paste: true) }
+          Button("Clear marks") { appState.navigator.clearMergeMarks() }
+        } label: {
+          HStack(spacing: 3) {
+            Image(systemName: "arrow.triangle.merge")
+            Text(verbatim: "\(mergeCount)")
+          }
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help(Text("MergePaste", tableName: "PreviewItemView"))
+
         Spacer()
+      }
+
+      if isEditing {
+        Spacer()
+        ToolbarButton {
+          appState.commitEditing()
+        } label: {
+          Image(systemName: "checkmark")
+        }
+        .help(Text("SaveEdit", tableName: "PreviewItemView"))
+
+        ToolbarButton {
+          appState.cancelEditing()
+        } label: {
+          Image(systemName: "xmark")
+        }
+        .help(Text("CancelEdit", tableName: "PreviewItemView"))
+      } else if !appState.navigator.selection.isEmpty {
+        Spacer()
+
+        if let editableItem {
+          ToolbarButton {
+            appState.beginEditing(editableItem)
+          } label: {
+            Image(systemName: "pencil")
+          }
+          .help(Text("EditItem", tableName: "PreviewItemView"))
+
+          ToolbarButton {
+            appState.actionPanelPresented = true
+          } label: {
+            Image(systemName: "wand.and.stars")
+          }
+          .help(Text("RunAction", tableName: "PreviewItemView"))
+        }
 
         if selectedImageItem != nil {
           ToolbarButton {

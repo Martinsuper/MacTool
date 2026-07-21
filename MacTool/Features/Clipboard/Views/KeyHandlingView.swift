@@ -156,6 +156,27 @@ struct KeyHandlingView<Content: View>: View {
         case .togglePreview:
           appState.preview.togglePreview()
           return .handled
+        case .filterAll:
+          appState.history.typeFilter = .all
+          return .handled
+        case .filterText:
+          appState.history.typeFilter = .text
+          return .handled
+        case .filterLink:
+          appState.history.typeFilter = .link
+          return .handled
+        case .filterImage:
+          appState.history.typeFilter = .image
+          return .handled
+        case .filterFile:
+          appState.history.typeFilter = .file
+          return .handled
+        case .filterColor:
+          appState.history.typeFilter = .color
+          return .handled
+        case .runAction:
+          appState.actionPanelPresented.toggle()
+          return .handled
         default:
           ()
         }

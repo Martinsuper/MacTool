@@ -42,7 +42,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       guard oldValue != searchQuery else { return }
 
       throttler.throttle { [self] in
-        updateItems(search.search(string: searchQuery, within: all))
+        applyFilters()
 
         if searchQuery.isEmpty {
           AppState.shared.navigator.select(item: unpinnedItems.first)
@@ -52,6 +52,29 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
         AppState.shared.popup.needsResize = true
       }
+    }
+  }
+
+  var typeFilter: ClipboardItemType = .all {
+    didSet {
+      guard oldValue != typeFilter else { return }
+
+      throttler.throttle { [self] in
+        applyFilters()
+        AppState.shared.navigator.highlightFirst()
+        AppState.shared.popup.needsResize = true
+      }
+    }
+  }
+
+  // Single filter pipeline shared by search and type-filter: run the text
+  // search over `all`, then keep only items matching the active type facet.
+  private func applyFilters() {
+    let results = search.search(string: searchQuery, within: all)
+    if typeFilter == .all {
+      updateItems(results)
+    } else {
+      updateItems(results.filter { typeFilter.matches($0.object) })
     }
   }
 
@@ -240,6 +263,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       all.removeAll(where: \.isUnpinned)
       sessionLog.removeValues { $0.pin == nil }
       items = all
+      AppState.shared.navigator.clearMergeMarks()
 
       try? Storage.shared.context.transaction {
         try? Storage.shared.context.delete(
@@ -271,6 +295,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       all.removeAll()
       sessionLog.removeAll()
       items = all
+      AppState.shared.navigator.clearMergeMarks()
 
       try? Storage.shared.context.delete(model: HistoryItem.self)
       Storage.shared.context.processPendingChanges()
@@ -298,6 +323,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     all.removeAll { $0 == item }
     items.removeAll { $0 == item }
     sessionLog.removeValues { $0 == item.item }
+    AppState.shared.navigator.markedForMerge.removeAll { $0 == item.id }
 
     updateUnpinnedShortcuts()
     Task {
@@ -308,6 +334,49 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   @MainActor
   private func cleanup(_ item: HistoryItemDecorator) {
     item.cleanupImages()
+  }
+
+  // Inline-edit write path. Rewrites the plain-text representation and drops
+  // rich-text (rtf/html) so the preview stays WYSIWYG. Edits the record in
+  // place — unlike transforms, whose contract is to create a new item.
+  @MainActor
+  func updateText(_ item: HistoryItemDecorator, to newText: String) {
+    let historyItem = item.item
+    let stringType = NSPasteboard.PasteboardType.string.rawValue
+    let richTypes: Set<String> = [
+      NSPasteboard.PasteboardType.rtf.rawValue,
+      NSPasteboard.PasteboardType.html.rawValue
+    ]
+    let newValue = Data(newText.utf8)
+
+    withLogging("Editing history item text") {
+      // Drop rich-text representations.
+      for content in historyItem.contents where richTypes.contains(content.type) {
+        Storage.shared.context.delete(content)
+      }
+      historyItem.contents.removeAll { richTypes.contains($0.type) }
+
+      // Rewrite (or add) the plain-text representation.
+      if let stringContent = historyItem.contents.first(where: { $0.type == stringType }) {
+        stringContent.value = newValue
+      } else {
+        let content = HistoryItemContent(type: stringType, value: newValue)
+        historyItem.contents.append(content)
+      }
+
+      historyItem.title = historyItem.generateTitle()
+      Storage.shared.context.processPendingChanges()
+      try? Storage.shared.context.save()
+    }
+
+    // Keep decorator + any active search highlight in sync.
+    item.title = historyItem.title
+    if !searchQuery.isEmpty {
+      applyFilters()
+    }
+    Task {
+      AppState.shared.popup.needsResize = true
+    }
   }
 
   private func currentModifierFlags() -> NSEvent.ModifierFlags {

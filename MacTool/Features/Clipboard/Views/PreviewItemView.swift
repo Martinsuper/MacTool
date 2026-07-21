@@ -4,6 +4,12 @@ import SwiftUI
 struct PreviewItemView: View {
   var item: HistoryItemDecorator
 
+  @State private var appState = AppState.shared
+
+  private var isEditing: Bool {
+    appState.editingItemID == item.id
+  }
+
   @ViewBuilder
   func previewImage(content: () -> some View) -> some View {
     content()
@@ -50,9 +56,20 @@ struct PreviewItemView: View {
           }
         }
       } else {
-        ScrollView {
-          Text(item.text)
+        if isEditing {
+          TextEditor(text: $appState.editDraft)
             .font(.body)
+            .scrollContentBackground(.hidden)
+            .frame(minHeight: 80)
+            .overlay(
+              RoundedRectangle(cornerRadius: 5)
+                .stroke(Color.accentColor.opacity(0.5), lineWidth: 1)
+            )
+        } else {
+          ScrollView {
+            Text(item.text)
+              .font(.body)
+          }
         }
       }
 
@@ -97,5 +114,11 @@ struct PreviewItemView: View {
       }
     }
     .controlSize(.small)
+    .onChange(of: item.id) {
+      // Switching the previewed item abandons any in-flight edit.
+      if appState.editingItemID != nil, appState.editingItemID != item.id {
+        appState.cancelEditing()
+      }
+    }
   }
 }

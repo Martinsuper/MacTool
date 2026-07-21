@@ -38,6 +38,7 @@ struct ListItemView<Title: View, ID: Hashable>: View {
   var shortcuts: [KeyShortcut]
   var isSelected: Bool
   var selectionIndex: Int?
+  var isMarkedForMerge: Bool = false
   var help: LocalizedStringKey?
   var selectionAppearance: SelectionAppearance = .none
   @ViewBuilder var title: () -> Title
@@ -80,6 +81,12 @@ struct ListItemView<Title: View, ID: Hashable>: View {
       Spacer()
 
       HStack(spacing: 5) {
+        if isMarkedForMerge {
+          Image(systemName: "checkmark.circle.fill")
+            .foregroundStyle(Color.accentColor)
+            .accessibilityIdentifier("merge-marked")
+        }
+
         if let index = selectionIndex {
           Text("\(index + 1)")
             .font(.caption)
@@ -107,10 +114,20 @@ struct ListItemView<Title: View, ID: Hashable>: View {
     .foregroundStyle(.primary)
     // macOS 26 broke hovering if no background is present.
     // The slight opcaity white background is a workaround
-    .background(isSelected ? Color.accentColor.opacity(0.18) : .white.opacity(0.001))
+    .background(backgroundColor)
     .clipShape(selectionAppearance.rect(cornerRadius: Popup.cornerRadius))
     .hoverSelectionId(selectionId)
     .help(help ?? "")
+  }
+
+  private var backgroundColor: Color {
+    if isSelected {
+      return Color.accentColor.opacity(0.18)
+    }
+    if isMarkedForMerge {
+      return Color.accentColor.opacity(0.08)
+    }
+    return .white.opacity(0.001)
   }
 }
 

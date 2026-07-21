@@ -62,6 +62,11 @@ struct ContentView: View {
         try? await appState.history.load()
       }
     }
+    .overlay {
+      if appState.actionPanelPresented {
+        ActionPanelView()
+      }
+    }
     .animation(.easeInOut(duration: 0.2), value: appState.searchVisible)
     .environment(appState)
     .environment(modifierFlags)

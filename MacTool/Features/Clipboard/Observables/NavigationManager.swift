@@ -35,6 +35,29 @@ class NavigationManager { // swiftlint:disable:this type_body_length
   }
 
   var scrollTarget: UUID?
+
+  // Ordered set of items ⌘-clicked for merge. Kept independent of `selection`
+  // so the single-select flow is untouched (multi-select is hard-disabled).
+  var markedForMerge: [UUID] = []
+
+  func toggleMerge(_ id: UUID) {
+    if let index = markedForMerge.firstIndex(of: id) {
+      markedForMerge.remove(at: index)
+    } else {
+      markedForMerge.append(id)
+    }
+    if let item = history.item(withID: id) {
+      item.isMarkedForMerge = markedForMerge.contains(id)
+    }
+  }
+
+  func clearMergeMarks() {
+    for id in markedForMerge {
+      history.item(withID: id)?.isMarkedForMerge = false
+    }
+    markedForMerge.removeAll()
+  }
+
   var leadSelection: UUID? {
     if let item = leadHistoryItem {
       return item.id
