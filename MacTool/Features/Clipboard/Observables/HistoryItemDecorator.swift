@@ -19,6 +19,10 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     didSet {
       // Title drives the color swatch; drop the cache so it recomputes lazily.
       colorSwatchComputed = false
+      // Title (and the contents behind it) also drive the link/text facet.
+      // Every path that mutates contents also reassigns title, so this is the
+      // single invalidation point for the cached link-detection result.
+      cachedIsLink = nil
     }
   }
   var attributedTitle: AttributedString?
@@ -37,6 +41,24 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
       colorSwatchComputed = true
     }
     return cachedColorSwatch
+  }
+
+  // Cached link-detection result used by the filter bar's Link/Text facets.
+  // `ClipboardItemType.isLink` runs an NSDataDetector over the title, so caching
+  // avoids re-running it for every visible row on each filter-tab switch.
+  // Invalidated in `title.didSet` (the single point every content mutation flows
+  // through). Kept as a plain bool cache so the (possibly overlapping) facet
+  // semantics in `ClipboardItemType.matches` stay byte-for-byte identical.
+  @ObservationIgnored
+  private var cachedIsLink: Bool?
+
+  var isLinkContent: Bool {
+    if let cachedIsLink {
+      return cachedIsLink
+    }
+    let resolved = ClipboardItemType.isLink(self)
+    cachedIsLink = resolved
+    return resolved
   }
 
   var isVisible: Bool = true
@@ -61,7 +83,7 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     return url.deletingPathExtension().lastPathComponent
   }
 
-  var hasImage: Bool { item.image != nil }
+  var hasImage: Bool { item.hasImageData }
 
   var previewImageGenerationTask: Task<(), Error>?
   var thumbnailImageGenerationTask: Task<(), Error>?
@@ -96,16 +118,17 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   @MainActor
   func ensureThumbnailImage() {
-    // 廉价的缓存/任务判空必须排在 `item.image` 之前: 后者是无缓存计算属性,
-    // 每次访问都 `NSImage(data:)` 重建整图。LazyVStack 回收行滚动时同一图片行
-    // 反复 onAppear, 若先判 item.image 会在缩略图已就绪的情况下仍解码一次整图才短路。
+    // 廉价的缓存/任务判空必须排在图片判空之前。图片存在性用 `hasImageData`
+    // (只查是否有图片类型 content, 不构造 NSImage), 而非 `item.image != nil`
+    // (后者每次都 `NSImage(data:)` 整图解码)。LazyVStack 回收行滚动时同一图片行
+    // 反复 onAppear, 旧写法即使缩略图已就绪也会先整图解码一次才短路。
     guard thumbnailImage == nil else {
       return
     }
     guard thumbnailImageGenerationTask == nil else {
       return
     }
-    guard item.image != nil else {
+    guard item.hasImageData else {
       return
     }
     thumbnailImageGenerationTask = Task { [weak self] in
@@ -121,7 +144,7 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     guard previewImageGenerationTask == nil else {
       return
     }
-    guard item.image != nil else {
+    guard item.hasImageData else {
       return
     }
     previewImageGenerationTask = Task { [weak self] in

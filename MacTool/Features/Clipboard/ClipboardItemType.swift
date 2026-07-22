@@ -49,18 +49,21 @@ enum ClipboardItemType: String, CaseIterable, Identifiable {
     case .color:
       return item.colorSwatch != nil
     case .link:
-      return Self.isLink(item)
+      return item.isLinkContent
     case .text:
       // Plain text = has textual content and is none of the richer facets.
       return !item.hasImage
         && item.item.fileURLs.isEmpty
         && item.colorSwatch == nil
-        && !Self.isLink(item)
+        && !item.isLinkContent
         && !item.title.isEmpty
     }
   }
 
-  private static func isLink(_ item: HistoryItemDecorator) -> Bool {
+  // Link detection is the one facet expensive enough to cache (NSDataDetector).
+  // The decorator caches the result via `isLinkContent`; this stays the single
+  // source of truth for the actual detection.
+  static func isLink(_ item: HistoryItemDecorator) -> Bool {
     guard !item.hasImage, item.item.fileURLs.isEmpty else { return false }
     let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty, text.count < 2_000, let detector = linkDetector else { return false }

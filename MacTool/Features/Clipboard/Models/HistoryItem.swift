@@ -165,6 +165,15 @@ class HistoryItem {
     return NSImage(data: data)
   }
 
+  // Cheap "is this an image entry?" check that avoids decoding the full image.
+  // `image`/`imageData` construct an NSImage (and may read a file for Universal
+  // Clipboard), which is far too expensive to run just to test for existence —
+  // e.g. the type-filter facet runs this across the whole history on every tab
+  // switch. Mirrors `imageData`'s type set without materializing any pixels.
+  var hasImageData: Bool {
+    return contentData([.tiff, .png, .jpeg, .heic]) != nil || universalClipboardImage
+  }
+
   var rtfData: Data? { contentData([.rtf]) }
   var rtf: NSAttributedString? {
     guard let data = rtfData else {
