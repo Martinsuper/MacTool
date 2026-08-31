@@ -13,8 +13,8 @@ import SwiftUI
 /// }
 /// ```
 struct MTSettingsSection<Content: View>: View {
-  private let title: String?
-  private let footer: String?
+  private let title: LocalizedStringKey?
+  private let footer: LocalizedStringKey?
   @ViewBuilder private var content: Content
 
   init(
@@ -22,39 +22,31 @@ struct MTSettingsSection<Content: View>: View {
     footer: String? = nil,
     @ViewBuilder content: () -> Content
   ) {
-    self.title = title
-    self.footer = footer
+    self.title = title.map { LocalizedStringKey($0) }
+    self.footer = footer.map { LocalizedStringKey($0) }
     self.content = content()
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 6) {
+    VStack(alignment: .leading, spacing: 5) {
       if let title {
         Text(title)
-          .font(.system(size: 13, weight: .semibold))
+          .font(.system(size: 12, weight: .medium))
           .foregroundStyle(.secondary)
-          .padding(.leading, 4)
       }
 
-      VStack(alignment: .leading, spacing: 12) {
+      VStack(alignment: .leading, spacing: 10) {
         content
       }
-      .padding(14)
+      .padding(.vertical, 10)
+      .padding(.horizontal, 12)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-          .fill(Color(nsColor: .controlBackgroundColor))
-      )
-      .overlay(
-        RoundedRectangle(cornerRadius: 10, style: .continuous)
-          .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 1)
-      )
+      .background(Color(nsColor: .controlBackgroundColor).opacity(0.55), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
 
       if let footer {
         Text(footer)
           .font(.system(size: 11))
           .foregroundStyle(.secondary)
-          .padding(.leading, 4)
       }
     }
   }
@@ -64,11 +56,11 @@ struct MTSettingsSection<Content: View>: View {
 ///
 /// 让不同页面的「标签 — 控件」两列对齐方式统一,消除各功能自绘布局导致的错位感。
 struct MTSettingsRow<Control: View>: View {
-  private let label: String
+  private let label: LocalizedStringKey
   @ViewBuilder private var control: Control
 
   init(_ label: String, @ViewBuilder control: () -> Control) {
-    self.label = label
+    self.label = LocalizedStringKey(label)
     self.control = control()
   }
 
@@ -79,5 +71,20 @@ struct MTSettingsRow<Control: View>: View {
       control
       Spacer(minLength: 0)
     }
+  }
+}
+
+private struct MTLegacySettingsSurfaceModifier: ViewModifier {
+  func body(content: Content) -> some View {
+    content
+      // MTSettingsScaffold owns the page edge inset. Adding it here made the
+      // old Settings.Container panes 40pt wider than the shared canvas.
+      .frame(maxWidth: .infinity, alignment: .topLeading)
+  }
+}
+
+extension View {
+  func mtLegacySettingsSurface() -> some View {
+    modifier(MTLegacySettingsSurfaceModifier())
   }
 }

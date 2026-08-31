@@ -5,6 +5,7 @@ import SwiftUI
 struct ListHeaderView: View {
   @FocusState.Binding var searchFocused: Bool
   @Binding var searchQuery: String
+  var searchAccessibilityIdentifier: String = "clipboard-search"
 
   @Environment(AppState.self) private var appState
   @Environment(\.scenePhase) private var scenePhase
@@ -19,7 +20,12 @@ struct ListHeaderView: View {
           .padding(.leading, 5)
       }
 
-      SearchFieldView(placeholder: "search_placeholder", query: $searchQuery, isFocused: searchFocused)
+      SearchFieldView(
+        placeholder: "search_placeholder",
+        query: $searchQuery,
+        isFocused: searchFocused,
+        accessibilityIdentifier: searchAccessibilityIdentifier
+      )
         .focused($searchFocused)
         .frame(maxWidth: .infinity)
         .onChange(of: scenePhase) {

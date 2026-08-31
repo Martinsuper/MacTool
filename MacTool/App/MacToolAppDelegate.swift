@@ -16,7 +16,9 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     NSApp.setActivationPolicy(.accessory)
 
     #if DEBUG
-    MainThreadStallProbe.shared.start()
+    if !AppRuntime.isRunningXCTest {
+      MainThreadStallProbe.shared.start()
+    }
     #endif
 
     setupStatusItem()
@@ -24,6 +26,23 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
 
     for feature in features {
       feature.boot()
+    }
+
+    // Menu-bar-only apps do not expose a normal window for accessibility tools
+    // before their status item is clicked. UI tests use explicit launch
+    // contracts to exercise real settings and panel hierarchies without global
+    // monitors or fragile menu-bar coordinates.
+    if AppRuntime.isRunningUITest {
+      if ProcessInfo.processInfo.arguments.contains("--ui-test-open-settings") {
+        DispatchQueue.main.async {
+          UnifiedSettings.shared.show()
+        }
+      }
+      if ProcessInfo.processInfo.arguments.contains("--ui-test-open-clipboard") {
+        DispatchQueue.main.async { [weak self] in
+          self?.clipboard?.togglePopup()
+        }
+      }
     }
   }
 
@@ -34,6 +53,12 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     let button = statusItem.button
     button?.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "MacTool")
     button?.image?.isTemplate = true
+    button?.setAccessibilityIdentifier("mactool-status-button")
+    button?.toolTip = NSLocalizedString(
+      "status_item_tooltip",
+      value: "Left-click: Clipboard History · Right-click: MacTool Menu",
+      comment: "Status item interaction hint"
+    )
     button?.target = self
     button?.action = #selector(statusItemClicked)
     button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -59,7 +84,7 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
 
     if let clipboard, clipboard.isEnabled {
       let popupItem = NSMenuItem(
-        title: "Show Clipboard History",
+        title: NSLocalizedString("menu_show_clipboard", value: "Show Clipboard History", comment: ""),
         action: #selector(showClipboard),
         keyEquivalent: ""
       )
@@ -85,7 +110,7 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
 
     // 统一设置入口
     let settingsItem = NSMenuItem(
-      title: "设置…",
+      title: NSLocalizedString("menu_settings", value: "Settings…", comment: ""),
       action: #selector(openSettings),
       keyEquivalent: ","
     )
@@ -93,7 +118,7 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     menu.addItem(settingsItem)
 
     let quitItem = NSMenuItem(
-      title: "退出 MacTool",
+      title: NSLocalizedString("menu_quit", value: "Quit MacTool", comment: ""),
       action: #selector(quit),
       keyEquivalent: "q"
     )

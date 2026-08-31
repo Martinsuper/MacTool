@@ -13,6 +13,8 @@ class Clipboard {
   private let pasteboard = NSPasteboard.general
 
   private var timer: Timer?
+  private var ignoredRegexCache: [String: NSRegularExpression] = [:]
+  private var invalidIgnoredRegexes: Set<String> = []
 
   private let dynamicTypePrefix = "dyn."
   private let microsoftSourcePrefix = "com.microsoft.ole.source."
@@ -251,17 +253,26 @@ class Clipboard {
   private func shouldIgnore(_ item: NSPasteboardItem) -> Bool {
     for regexp in Defaults[.ignoreRegexp] {
       if let string = item.string(forType: .string) {
-        do {
-          let regex = try NSRegularExpression(pattern: regexp)
-          if regex.numberOfMatches(in: string, range: NSRange(string.startIndex..., in: string)) > 0 {
-            return true
-          }
-        } catch {
-          return false
+        guard let regex = ignoredRegex(for: regexp) else { continue }
+        if regex.numberOfMatches(in: string, range: NSRange(string.startIndex..., in: string)) > 0 {
+          return true
         }
       }
     }
     return false
+  }
+
+  private func ignoredRegex(for pattern: String) -> NSRegularExpression? {
+    if let cached = ignoredRegexCache[pattern] { return cached }
+    if invalidIgnoredRegexes.contains(pattern) { return nil }
+    do {
+      let regex = try NSRegularExpression(pattern: pattern)
+      ignoredRegexCache[pattern] = regex
+      return regex
+    } catch {
+      invalidIgnoredRegexes.insert(pattern)
+      return nil
+    }
   }
 
   private func isEmptyString(_ item: NSPasteboardItem) -> Bool {
@@ -273,19 +284,7 @@ class Clipboard {
   }
 
   private func richText(_ item: NSPasteboardItem) -> Bool {
-    if let rtf = item.data(forType: .rtf) {
-      if let attributedString = NSAttributedString(rtf: rtf, documentAttributes: nil) {
-        return !attributedString.string.isEmpty
-      }
-    }
-
-    if let html = item.data(forType: .html) {
-      if let attributedString = NSAttributedString(html: html, documentAttributes: nil) {
-        return !attributedString.string.isEmpty
-      }
-    }
-
-    return false
+    item.data(forType: .rtf)?.isEmpty == false || item.data(forType: .html)?.isEmpty == false
   }
 
   // Some applications requires window be unfocused and focused back to sync the clipboard.

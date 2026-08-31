@@ -10,7 +10,7 @@ final class MenuBarController: NSObject, Feature {
   static private(set) var shared: MenuBarController!
 
   let id: FeatureID = .menuBar
-  let title = "Hide Menu Bar Icons"
+  let title = NSLocalizedString("feature_menubar", value: "Hide Menu Bar Icons", comment: "")
 
   var isEnabled: Bool {
     get { FeatureFlags.isEnabled(.menuBar) }
@@ -25,13 +25,13 @@ final class MenuBarController: NSObject, Feature {
   }
 
   func boot() {
+    guard AppRuntime.shouldRunAppStartupSideEffects else {
+      NSLog("Running under UI test; skipping menu-bar icon management and shortcut migration")
+      return
+    }
+
     // 一次性迁移旧 MASShortcut 切换热键 → KeyboardShortcuts。
     MenuBarShortcutMigration.migrateIfNeeded()
-
-    KeyboardShortcuts.onKeyDown(for: .toggleMenuBarIcons) {
-      MenuBarIcons.shared.toggle()
-    }
-    KeyboardShortcuts.enable(.toggleMenuBarIcons)
 
     if isEnabled {
       start()
@@ -42,16 +42,24 @@ final class MenuBarController: NSObject, Feature {
     guard !started else { return }
     started = true
 
+    KeyboardShortcuts.onKeyDown(for: .toggleMenuBarIcons) {
+      MenuBarIcons.shared.toggle()
+    }
+    KeyboardShortcuts.enable(.toggleMenuBarIcons)
+
     // Initialize menu-bar icons and hide at launch if configured.
     MenuBarIcons.shared.showAll()
     MenuBarIcons.shared.hideAtLaunch()
+    MenuBarIcons.shared.startSmartRevealMonitoring()
   }
 
   func stop() {
     guard started else { return }
     started = false
+    KeyboardShortcuts.disable(.toggleMenuBarIcons)
+    MenuBarIcons.shared.stopSmartRevealMonitoring()
     // Reveal everything so hidden icons aren't stranded while disabled.
-    MenuBarIcons.shared.showAll()
+    MenuBarIcons.shared.showAll(restartAutoHide: false)
   }
 
   func openSettings() {

@@ -38,7 +38,16 @@ struct HistoryItemView: View {
   }
 
   var body: some View {
-    ListItemView(
+    #if DEBUG
+    let t0 = Date()
+    defer {
+      let ms = Date().timeIntervalSince(t0) * 1000
+      if ms > 30 {
+        probeLog("[PerfProbe] HistoryItemView.body \(Int(ms))ms (index=\(index), hasImage=\(item.hasImage))")
+      }
+    }
+    #endif
+    return ListItemView(
       id: item.id,
       selectionId: item.id,
       appIcon: item.applicationImage,
@@ -53,6 +62,7 @@ struct HistoryItemView: View {
     ) {
       Text(verbatim: item.title)
     }
+    .accessibilityIdentifier("clipboard-history-item-\(index)")
     .onAppear {
       item.ensureThumbnailImage()
     }

@@ -21,18 +21,25 @@ class Storage {
   private let legacyURL = URL.applicationSupportDirectory.appending(path: "Maccy/Storage.sqlite")
 
   init() {
-    Self.migrateLegacyStoreIfNeeded(from: legacyURL, to: url)
+    // UI tests must never move or open the user's real clipboard database.
+    if !AppRuntime.isRunningXCTest {
+      Self.migrateLegacyStoreIfNeeded(from: legacyURL, to: url)
+    }
 
     var config = ModelConfiguration(url: url)
 
-    #if DEBUG
-    if CommandLine.arguments.contains("enable-testing") {
+    if AppRuntime.isRunningXCTest || CommandLine.arguments.contains("enable-testing") {
       config = ModelConfiguration(isStoredInMemoryOnly: true)
     }
-    #endif
 
     do {
-      container = try ModelContainer(for: HistoryItem.self, configurations: config)
+      container = try ModelContainer(
+        for: HistoryItem.self,
+        HistoryItemContent.self,
+        ClipboardCollection.self,
+        ClipboardCollectionMembership.self,
+        configurations: config
+      )
     } catch let error {
       fatalError("Cannot load database: \(error.localizedDescription).")
     }

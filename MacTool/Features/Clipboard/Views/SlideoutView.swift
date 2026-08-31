@@ -112,6 +112,7 @@ where Content: View, Slideout: View {
         vertical: false
       )
       .readWidth(controller, into: \.contentResizeWidth)
+      .frame(maxHeight: .infinity, alignment: .topLeading)
 
       resizeDivider()
 
@@ -140,7 +141,9 @@ where Content: View, Slideout: View {
       )
       .clipped()
       .readWidth(controller, into: \.slideoutResizeWidth)
+      .frame(maxHeight: .infinity, alignment: .topLeading)
     }
     .environment(\.layoutDirection, leftToRight ? .leftToRight : .rightToLeft)
+    .frame(maxHeight: .infinity, alignment: .topLeading)
   }
 }

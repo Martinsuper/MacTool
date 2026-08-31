@@ -10,14 +10,17 @@ import SwiftUI
 enum ScrollIntroductionWindow {
   private static var window: NSWindow?
 
-  static func show() {
+  static func show(_ requirement: ScrollPermissionRequirement = .accessibility) {
     if let existing = window {
+      existing.contentViewController = NSHostingController(
+        rootView: ScrollIntroductionView(requirement: requirement, onAuthorized: { close() })
+      )
       existing.makeKeyAndOrderFront(nil)
       NSApp.activate(ignoringOtherApps: true)
       return
     }
 
-    let root = ScrollIntroductionView(onAuthorized: { close() })
+    let root = ScrollIntroductionView(requirement: requirement, onAuthorized: { close() })
     let win = NSWindow(
       contentRect: .zero,
       styleMask: [.titled, .closable, .fullSizeContentView],

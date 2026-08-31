@@ -2,6 +2,7 @@ import Defaults
 import SwiftUI
 
 @Observable
+@MainActor
 class Footer: ItemsContainer {
   var items: [FooterItem] = []
 
@@ -12,9 +13,13 @@ class Footer: ItemsContainer {
     }
   }
 
-  var suppressClearAlert = Binding<Bool>(
-    get: { Defaults[.suppressClearAlert] },
-    set: { Defaults[.suppressClearAlert] = $0 }
+  var suppressClearUnpinnedAlert = Binding<Bool>(
+    get: { Defaults[.suppressClearUnpinnedAlert] },
+    set: { Defaults[.suppressClearUnpinnedAlert] = $0 }
+  )
+  var suppressClearAllAlert = Binding<Bool>(
+    get: { Defaults[.suppressClearAllAlert] },
+    set: { Defaults[.suppressClearAllAlert] = $0 }
   )
 
   private var showFooter: Bool {
@@ -31,12 +36,12 @@ class Footer: ItemsContainer {
         shortcuts: [KeyShortcut(key: .delete, modifierFlags: [.command, .option])],
         help: "clear_tooltip",
         confirmation: .init(
-          message: "clear_alert_message",
-          comment: "clear_alert_comment",
-          confirm: "clear_alert_confirm",
+          message: "clear_unpinned_alert_message",
+          comment: "clear_unpinned_alert_comment",
+          confirm: "clear_unpinned_alert_confirm",
           cancel: "clear_alert_cancel"
         ),
-        suppressConfirmation: suppressClearAlert
+        suppressConfirmation: suppressClearUnpinnedAlert
       ) {
         Task { @MainActor in
           AppState.shared.history.clear()
@@ -47,12 +52,12 @@ class Footer: ItemsContainer {
         shortcuts: [KeyShortcut(key: .delete, modifierFlags: [.command, .option, .shift])],
         help: "clear_all_tooltip",
         confirmation: .init(
-          message: "clear_alert_message",
-          comment: "clear_alert_comment",
-          confirm: "clear_alert_confirm",
+          message: "clear_all_alert_message",
+          comment: "clear_all_alert_comment",
+          confirm: "clear_all_alert_confirm",
           cancel: "clear_alert_cancel"
         ),
-        suppressConfirmation: suppressClearAlert
+        suppressConfirmation: suppressClearAllAlert
       ) {
         Task { @MainActor in
           AppState.shared.history.clearAll()
@@ -66,19 +71,23 @@ class Footer: ItemsContainer {
           AppState.shared.openPreferences()
         }
       },
-      FooterItem(
-        title: "about",
-        help: "about_tooltip"
-      ) {
-        AppState.shared.openAbout()
-      },
+            FooterItem(
+                title: "about",
+                help: "about_tooltip"
+            ) {
+                Task { @MainActor in
+                    AppState.shared.openAbout()
+                }
+            },
       FooterItem(
         title: "quit",
-        shortcuts: [KeyShortcut(key: .q)],
-        help: "quit_tooltip"
-      ) {
-        AppState.shared.quit()
-      }
+                shortcuts: [KeyShortcut(key: .q)],
+                help: "quit_tooltip"
+            ) {
+                Task { @MainActor in
+                    AppState.shared.quit()
+                }
+            }
     ]
   }
 }

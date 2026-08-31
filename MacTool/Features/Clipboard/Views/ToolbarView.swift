@@ -68,6 +68,7 @@ struct ToolbarView: View {
   @State private var appState = AppState.shared
 
   @Namespace var unionNamespace
+  @State private var showingCollections = false
 
   enum Section: Hashable {
     case itemOptions
@@ -175,6 +176,33 @@ struct ToolbarView: View {
           }
           .help(Text("RunAction", tableName: "PreviewItemView"))
         }
+
+        if let activeCollection = appState.activeCollection {
+          ToolbarButton {
+            for item in appState.navigator.selection.items {
+              appState.history.remove(item, from: activeCollection)
+            }
+          } label: {
+            Image(systemName: "folder.badge.minus")
+          }
+          .help("Remove from collection")
+        }
+
+        Menu {
+          if appState.history.collections.isEmpty {
+            Text("No collections")
+          } else {
+            ForEach(appState.history.collections) { collection in
+              Button(collection.name) {
+                appState.history.add(appState.navigator.selection.items, to: [collection])
+              }
+            }
+          }
+        } label: {
+          Image(systemName: "folder.badge.plus")
+        }
+        .menuStyle(.borderlessButton)
+        .help("Add to collection")
 
         if selectedImageItem != nil {
           ToolbarButton {

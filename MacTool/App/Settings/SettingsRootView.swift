@@ -1,14 +1,5 @@
 import SwiftUI
 
-/// 统一设置窗口的 SwiftUI 根视图。
-///
-/// 用 `NavigationSplitView`(左侧按功能分组的侧栏 + 右侧详情)取代原先 sindresorhus
-/// `Settings` 包的工具栏标签页。窗口尺寸恒定,每个页面内部自行滚动,切换标签时
-/// **窗口零跳动**——这是用户最初痛点(忽大忽小、风格割裂)的根治点。
-///
-/// 迁移期间:剪贴板已是 SwiftUI,直接渲染;滚动/启动器/菜单栏的旧 AppKit VC 经
-/// `AppKitPaneRepresentable` 包装渲染。后续阶段逐个把后三者替换为原生 SwiftUI,
-/// 本文件的 `paneContent(for:)` 分支随之收敛。
 struct SettingsRootView: View {
   @Binding var selection: SettingsPaneID
 
@@ -20,67 +11,108 @@ struct SettingsRootView: View {
             ForEach(panes(in: group)) { pane in
               Label(pane.title, systemImage: pane.systemImage)
                 .tag(pane)
+                .accessibilityIdentifier("settings-sidebar-\(pane.rawValue)")
             }
           }
         }
       }
-      .navigationSplitViewColumnWidth(MTSettingsMetrics.sidebarWidth)
       .listStyle(.sidebar)
+      .navigationSplitViewColumnWidth(min: MTSettingsMetrics.sidebarWidth, ideal: MTSettingsMetrics.sidebarWidth)
+      .accessibilityIdentifier("settings-sidebar")
     } detail: {
-      paneContent(for: selection)
-        .frame(
-          minWidth: MTSettingsMetrics.contentWidth + MTSettingsMetrics.contentPadding * 2,
-          maxWidth: .infinity,
-          maxHeight: .infinity
-        )
-        .navigationTitle(selection.title)
+      detail
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
     .frame(
-      width: MTSettingsMetrics.sidebarWidth + MTSettingsMetrics.contentWidth
-        + MTSettingsMetrics.contentPadding * 2,
-      height: MTSettingsMetrics.windowContentHeight
+      minWidth: MTSettingsMetrics.sidebarWidth + MTSettingsMetrics.contentWidth,
+      minHeight: MTSettingsMetrics.windowContentHeight
     )
+    .accessibilityIdentifier("settings-root")
   }
 
   private func panes(in group: SettingsPaneID.Group) -> [SettingsPaneID] {
     SettingsPaneID.allCases.filter { $0.group == group }
   }
 
-  /// 各页面的内容。SwiftUI 页面直接渲染;旧 AppKit 页面经桥接渲染。
   @ViewBuilder
-  private func paneContent(for pane: SettingsPaneID) -> some View {
-    switch pane {
-    // 剪贴板 —— 已是 SwiftUI
-    case .general:
-      GeneralSettingsPane()
-    case .appearance:
-      AppearanceSettingsPane()
-    case .storage:
-      StorageSettingsPane()
-    case .pins:
-      PinsSettingsPane()
-        .environment(AppState.shared)
-        .modelContainer(Storage.shared.container)
-    case .ignore:
-      IgnoreSettingsPane()
-    case .advanced:
-      AdvancedSettingsPane()
-
-    // 滚动—— 已迁移为原生 SwiftUI
-    case .scrollScrolling:
-      ScrollingSettingsView()
-    case .scrollButtons:
-      ButtonsSettingsView()
-
-    // 启动器—— 已迁移为原生 SwiftUI
-    case .launcherApps:
-      LauncherAppListView()
-    case .launcherGeneral:
-      LauncherGeneralView()
-
-    // 菜单栏—— 已迁移为原生 SwiftUI
+  private var detail: some View {
+    switch selection {
+    case .clipboardGeneral:
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        GeneralSettingsPane().mtLegacySettingsSurface()
+      }
+    case .clipboardStorage:
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        StorageSettingsPane().mtLegacySettingsSurface()
+      }
+    case .clipboardRules:
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        IgnoreSettingsPane().mtLegacySettingsSurface()
+        AdvancedSettingsPane().mtLegacySettingsSurface()
+      }
+    case .clipboardPins:
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        PinsSettingsPane()
+          .environment(AppState.shared)
+          .modelContainer(Storage.shared.container)
+          .mtLegacySettingsSurface()
+      }
+    case .clipboardAppearance:
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        AppearanceSettingsPane().mtLegacySettingsSurface()
+      }
+    case .input:
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        ScrollingSettingsView(embedded: true)
+        ButtonsSettingsView(embedded: true)
+      }
+    case .launcher:
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        LauncherAppListView(embedded: true)
+        LauncherGeneralView(embedded: true)
+      }
     case .menuBarGeneral:
-      MenuBarSettingsView()
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        MenuBarSettingsView(embedded: true)
+      }
+    case .about:
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        AboutPage()
+      }
     }
+  }
+}
+
+private struct SettingsPage<Content: View>: View {
+  let title: String
+  let identifier: String
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    MTSettingsScaffold {
+      MTSettingsCompactTitle(title)
+      content
+    }
+    .navigationTitle(title)
+    .accessibilityIdentifier("settings-page-\(identifier)")
+  }
+}
+
+private struct AboutPage: View {
+  var body: some View {
+    Form {
+      Section {
+        LabeledContent("Version", value: appVersion)
+        LabeledContent("Data & Privacy", value: "Local-first")
+        LabeledContent("Keyboard Shortcuts", value: "Configured in each feature")
+      }
+    }
+    .formStyle(.grouped)
+  }
+
+  private var appVersion: String {
+    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
+    let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+    return build.isEmpty ? version : "\(version) (\(build))"
   }
 }

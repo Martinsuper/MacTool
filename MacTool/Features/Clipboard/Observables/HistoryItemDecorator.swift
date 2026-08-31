@@ -5,7 +5,7 @@ import Observation
 import Sauce
 
 @Observable
-class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
+final class HistoryItemDecorator: Identifiable, Hashable, HasVisibility, @unchecked Sendable {
   static func == (lhs: HistoryItemDecorator, rhs: HistoryItemDecorator) -> Bool {
     return lhs.id == rhs.id
   }
@@ -23,6 +23,10 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
       // Every path that mutates contents also reassigns title, so this is the
       // single invalidation point for the cached link-detection result.
       cachedIsLink = nil
+      // Same reasoning applies to the previewable text cache: previewableText
+      // is derived from item.text/rtf/html/fileURLs/title, and all of those
+      // change together with title. Invalidate here so the next read reparses.
+      cachedText = nil
     }
   }
   var attributedTitle: AttributedString?
@@ -85,14 +89,59 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
 
   var hasImage: Bool { item.hasImageData }
 
-  var previewImageGenerationTask: Task<(), Error>?
-  var thumbnailImageGenerationTask: Task<(), Error>?
+  var previewImageGenerationTask: Task<Void, Never>?
+  var thumbnailImageGenerationTask: Task<Void, Never>?
   var previewImage: NSImage?
   var thumbnailImage: NSImage?
+  var imagePixelSize: NSSize?
   var applicationImage: ApplicationImage
 
   // 10k characters seems to be more than enough on large displays
-  var text: String { item.previewableText.shortened(to: 10_000) }
+  // Cached previewable text used by PreviewItemView. Resolving it can walk
+  // HistoryItem.previewableText's fallback chain into `html.getter`, which
+  // synchronously constructs NSAttributedString(html:) — that in turn issues
+  // a main-thread XPC call to UIFoundation and blocks. Sampling showed this
+  // path taking 487 of 528 samples in PreviewItemView.body during scroll,
+  // matching the observed 400ms+ stalls. Cache the resolved string on the
+  // decorator; `title.didSet` (the single content-mutation point) invalidates.
+  @ObservationIgnored
+  private var cachedText: String?
+
+  var text: String {
+    if let cachedText { return cachedText }
+    let value = (item.text ?? title).shortened(to: 10_000)
+    cachedText = value
+    return value
+  }
+
+  @MainActor
+  func asyncGetPreviewText() async -> String {
+    if let cachedText { return cachedText }
+    if let plainText = item.text, !plainText.isEmpty {
+      let value = plainText.shortened(to: 10_000)
+      cachedText = value
+      return value
+    }
+
+    let fileText = item.fileURLs
+      .compactMap { $0.absoluteString.removingPercentEncoding }
+      .joined(separator: "\n")
+    if !fileText.isEmpty {
+      let value = fileText.shortened(to: 10_000)
+      cachedText = value
+      return value
+    }
+
+    let rtfData = item.rtfData
+    let htmlData = item.htmlData
+    let fallback = title
+    let value = await Task.detached(priority: .utility) {
+      HistoryTextRenderer.render(rtfData: rtfData, htmlData: htmlData, fallback: fallback)
+    }.value.shortened(to: 10_000)
+    guard !Task.isCancelled else { return fallback }
+    cachedText = value
+    return value
+  }
 
   var isPinned: Bool { item.pin != nil }
   var isUnpinned: Bool { item.pin == nil }
@@ -131,8 +180,17 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     guard item.hasImageData else {
       return
     }
+    let imageData = item.imageData
+    let targetSize = HistoryItemDecorator.thumbnailImageSize
     thumbnailImageGenerationTask = Task { [weak self] in
-      self?.generateThumbnailImage()
+      guard let imageData else { return }
+      let rendered = await Task.detached(priority: .utility) {
+        HistoryImageRenderer.render(data: imageData, targetSize: targetSize)
+      }.value
+      guard !Task.isCancelled, let self else { return }
+      thumbnailImage = rendered.image
+      imagePixelSize = rendered.pixelSize
+      thumbnailImageGenerationTask = nil
     }
   }
 
@@ -147,8 +205,17 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     guard item.hasImageData else {
       return
     }
+    let imageData = item.imageData
+    let targetSize = HistoryItemDecorator.previewImageSize
     previewImageGenerationTask = Task { [weak self] in
-      self?.generatePreviewImage()
+      guard let imageData else { return }
+      let rendered = await Task.detached(priority: .userInitiated) {
+        HistoryImageRenderer.render(data: imageData, targetSize: targetSize)
+      }.value
+      guard !Task.isCancelled, let self else { return }
+      previewImage = rendered.image
+      imagePixelSize = rendered.pixelSize
+      previewImageGenerationTask = nil
     }
   }
 
@@ -170,37 +237,9 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
     previewImage?.recache()
     thumbnailImage = nil
     previewImage = nil
-  }
-
-  @MainActor
-  private func generateThumbnailImage() {
-    guard let image = item.image else {
-      return
-    }
-    #if DEBUG
-    let t0 = Date()
-    thumbnailImage = image.resized(to: HistoryItemDecorator.thumbnailImageSize)
-    let ms = Date().timeIntervalSince(t0) * 1000
-    if ms > 4 {
-      probeLog("[StallProbe] generateThumbnailImage \(Int(ms))ms (px=\(Int(image.pixelSize.width))x\(Int(image.pixelSize.height)))")
-    }
-    #else
-    thumbnailImage = image.resized(to: HistoryItemDecorator.thumbnailImageSize)
-    #endif
-  }
-
-  @MainActor
-  private func generatePreviewImage() {
-    guard let image = item.image else {
-      return
-    }
-    previewImage = image.resized(to: HistoryItemDecorator.previewImageSize)
-  }
-
-  @MainActor
-  func sizeImages() {
-    generatePreviewImage()
-    generateThumbnailImage()
+    imagePixelSize = nil
+    thumbnailImageGenerationTask = nil
+    previewImageGenerationTask = nil
   }
 
   func highlight(_ query: String, _ ranges: [Range<String.Index>]) {
@@ -262,6 +301,39 @@ class HistoryItemDecorator: Identifiable, Hashable, HasVisibility {
         self.synchronizeItemTitle()
       }
     }
+  }
+}
+
+private struct RenderedHistoryImage: @unchecked Sendable {
+  let image: NSImage?
+  let pixelSize: NSSize?
+}
+
+private enum HistoryImageRenderer {
+  static func render(data: Data, targetSize: NSSize) -> RenderedHistoryImage {
+    guard let image = NSImage(data: data) else {
+      return RenderedHistoryImage(image: nil, pixelSize: nil)
+    }
+    return RenderedHistoryImage(
+      image: image.resized(to: targetSize),
+      pixelSize: image.pixelSize
+    )
+  }
+}
+
+private enum HistoryTextRenderer {
+  static func render(rtfData: Data?, htmlData: Data?, fallback: String) -> String {
+    if let rtfData,
+       let attributedString = NSAttributedString(rtf: rtfData, documentAttributes: nil),
+       !attributedString.string.isEmpty {
+      return attributedString.string
+    }
+    if let htmlData,
+       let attributedString = NSAttributedString(html: htmlData, documentAttributes: nil),
+       !attributedString.string.isEmpty {
+      return attributedString.string
+    }
+    return fallback
   }
 }
 

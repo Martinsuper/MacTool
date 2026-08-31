@@ -16,8 +16,7 @@ settings:
     ENABLE_HARDENED_RUNTIME: false
     ENABLE_USER_SCRIPT_SANDBOXING: false
     DEAD_CODE_STRIPPING: true
-    CODE_SIGN_STYLE: Manual
-    CODE_SIGN_IDENTITY: "MacTool Self-Signed"
+    CODE_SIGN_STYLE: Automatic
     SWIFT_EMIT_LOC_STRINGS: true
     ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
 
@@ -96,3 +95,14 @@ targets:
       - package: Charts
         product: DGCharts
       - package: LoginServiceKit
+  MacToolUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolUITests
+        GENERATE_INFOPLIST_FILE: YES
+    sources:
+      - path: MacToolUITests
+    dependencies:
+      - target: MacTool

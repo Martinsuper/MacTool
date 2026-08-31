@@ -9,7 +9,7 @@ import Cocoa
 
 final class ScrollController: NSObject, Feature {
     let id: FeatureID = .scroll
-    let title = "Smooth Scrolling"
+    let title = NSLocalizedString("feature_scroll", value: "Smooth Scrolling", comment: "")
 
     var isEnabled: Bool {
         get { FeatureFlags.isEnabled(.scroll) }
@@ -20,6 +20,8 @@ final class ScrollController: NSObject, Feature {
     private var screenChangeTimer: Timer?
     // 权限恢复轮询定时器
     private var permissionRecoveryTimer: Timer?
+    private var screenParametersObserver: NSObjectProtocol?
+    private var observingLifecycle = false
 
     private var booted = false
 
@@ -34,50 +36,6 @@ final class ScrollController: NSObject, Feature {
 
         // 读取用户设置
         Options.shared.readOptions()
-
-        // 监听用户切换, 在切换用户 session 时停止运行
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self,
-            selector: #selector(sessionDidActive),
-            name: NSWorkspace.sessionDidBecomeActiveNotification,
-            object: nil
-        )
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self,
-            selector: #selector(sessionDidResign),
-            name: NSWorkspace.sessionDidResignActiveNotification,
-            object: nil
-        )
-        // 监听系统休眠/唤醒, 复用 session 生命周期方法
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self,
-            selector: #selector(sessionDidResign),
-            name: NSWorkspace.willSleepNotification,
-            object: nil
-        )
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self,
-            selector: #selector(sessionDidActive),
-            name: NSWorkspace.didWakeNotification,
-            object: nil
-        )
-        // 监听显示器参数变化 (热插拔/分辨率/显示器休眠唤醒), 延迟重建 CVDisplayLink
-        NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil, queue: .main
-        ) { [weak self] _ in
-            self?.screenChangeTimer?.invalidate()
-            self?.screenChangeTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { _ in
-                ScrollPoster.shared.recreateDisplayLink()
-            }
-        }
-        // 监听辅助功能权限在运行时被撤销
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleAccessibilityPermissionLost),
-            name: .mtAccessibilityPermissionLost,
-            object: nil
-        )
 
         LogiCenter.shared.installBridge(LogiIntegrationBridge.shared)
         ShortcutExecutor.shared.scrollActionPort = ScrollCore.shared
@@ -95,12 +53,16 @@ final class ScrollController: NSObject, Feature {
 
     func start() {
         guard booted else { return }
+        installLifecycleObservers()
         startWithAccessibilityPermissionsChecker(nil)
     }
 
     func stop() {
         permissionRecoveryTimer?.invalidate()
         permissionRecoveryTimer = nil
+        screenChangeTimer?.invalidate()
+        screenChangeTimer = nil
+        removeLifecycleObservers()
         LogiCenter.shared.stop()
         ScrollCore.shared.disable()
         ButtonCore.shared.disable()
@@ -117,6 +79,95 @@ final class ScrollController: NSObject, Feature {
         ButtonCore.shared.disable()
         // 写入尚未 flush 的脏配置组
         Options.shared.flushPendingSaves()
+    }
+
+    private func installLifecycleObservers() {
+        guard !observingLifecycle else { return }
+        observingLifecycle = true
+
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        workspaceCenter.addObserver(
+            self,
+            selector: #selector(sessionDidActive),
+            name: NSWorkspace.sessionDidBecomeActiveNotification,
+            object: nil
+        )
+        workspaceCenter.addObserver(
+            self,
+            selector: #selector(sessionDidResign),
+            name: NSWorkspace.sessionDidResignActiveNotification,
+            object: nil
+        )
+        workspaceCenter.addObserver(
+            self,
+            selector: #selector(sessionDidResign),
+            name: NSWorkspace.willSleepNotification,
+            object: nil
+        )
+        workspaceCenter.addObserver(
+            self,
+            selector: #selector(sessionDidActive),
+            name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
+
+        screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isEnabled else { return }
+                self.screenChangeTimer?.invalidate()
+                self.screenChangeTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: false) { _ in
+                    ScrollPoster.shared.recreateDisplayLink()
+                }
+            }
+        }
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAccessibilityPermissionLost),
+            name: .mtAccessibilityPermissionLost,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleHIDDeviceAccessDenied),
+            name: .mtHIDDeviceAccessDenied,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(retryHIDDeviceAccess),
+            name: .mtHIDDeviceAccessRetryRequested,
+            object: nil
+        )
+    }
+
+    private func removeLifecycleObservers() {
+        guard observingLifecycle else { return }
+        observingLifecycle = false
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        NotificationCenter.default.removeObserver(
+            self,
+            name: .mtAccessibilityPermissionLost,
+            object: nil
+        )
+        NotificationCenter.default.removeObserver(
+            self,
+            name: .mtHIDDeviceAccessDenied,
+            object: nil
+        )
+        NotificationCenter.default.removeObserver(
+            self,
+            name: .mtHIDDeviceAccessRetryRequested,
+            object: nil
+        )
+        if let screenParametersObserver {
+            NotificationCenter.default.removeObserver(screenParametersObserver)
+            self.screenParametersObserver = nil
+        }
     }
 
     // 检查是否有访问 accessibility 权限, 如果有则启动滚动处理, 并结束计时器
@@ -185,5 +236,26 @@ final class ScrollController: NSObject, Feature {
             userInfo: nil,
             repeats: true
         )
+    }
+
+    /// HID++ 设备打开被 TCC 拒绝时，不能把整个滚动核心误判为已失效：基于
+    /// CGEvent 的平滑滚动仍可能可用。单独提示「输入监控」权限，且不再静默继续
+    /// 对该设备发送 HID 报文。
+    @objc private func handleHIDDeviceAccessDenied() {
+        guard isEnabled, Utils.isHadAccessibilityPermissions() else { return }
+        ScrollIntroductionWindow.show(.inputMonitoring)
+    }
+
+    @objc private func retryHIDDeviceAccess() {
+        guard isEnabled else { return }
+        guard Utils.isHadAccessibilityPermissions() else {
+            ScrollIntroductionWindow.show(.accessibility)
+            return
+        }
+
+        // Recreate the manager so macOS evaluates the newly granted TCC decision.
+        ScrollIntroductionWindow.close()
+        LogiCenter.shared.stop()
+        LogiCenter.shared.start()
     }
 }

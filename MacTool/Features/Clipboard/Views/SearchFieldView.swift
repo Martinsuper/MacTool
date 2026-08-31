@@ -4,6 +4,7 @@ struct SearchFieldView: View {
   var placeholder: LocalizedStringKey
   @Binding var query: String
   var isFocused: Bool = false
+  var accessibilityIdentifier: String = "clipboard-search"
 
   @Environment(AppState.self) private var appState
 
@@ -27,6 +28,7 @@ struct SearchFieldView: View {
           .disableAutocorrection(true)
           .lineLimit(1)
           .textFieldStyle(.plain)
+          .accessibilityIdentifier(accessibilityIdentifier)
           .onSubmit {
             appState.select()
           }

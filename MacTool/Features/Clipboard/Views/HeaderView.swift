@@ -6,6 +6,7 @@ struct HeaderView: View {
 
   let controller: SlideoutController
   @FocusState.Binding var searchFocused: Bool
+  var searchAccessibilityIdentifier: String = "clipboard-search"
 
   var previewPlacement: SlideoutPlacement {
     return controller.placement
@@ -17,7 +18,8 @@ struct HeaderView: View {
         HStack(alignment: .center, spacing: 0) {
           ListHeaderView(
             searchFocused: $searchFocused,
-            searchQuery: $appState.history.searchQuery
+            searchQuery: $appState.history.searchQuery,
+            searchAccessibilityIdentifier: searchAccessibilityIdentifier
           )
           .padding(.horizontal, Popup.horizontalPadding)
 

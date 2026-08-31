@@ -4,18 +4,6 @@ import Cocoa
 
 class Archieve {
     /*
-     * 通知
-     */
-    class func sendNotificationMessage(_ title:String, _ subTitle:String) {
-        // 定义通知
-        let notification = NSUserNotification()
-        notification.title = title
-        notification.subtitle = subTitle
-        // 发送通知
-        NSUserNotificationCenter.default.deliver(notification)
-    }
-    
-    /*
      * 坐标获取
      */
     // 从指针悬停坐标获取窗口 BundleId, 如果失败则从 CGEvent 获取, 但此情况下仅匹配当前激活窗口

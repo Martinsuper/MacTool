@@ -66,9 +66,16 @@ struct PreviewItemView: View {
                 .stroke(Color.accentColor.opacity(0.5), lineWidth: 1)
             )
         } else {
-          ScrollView {
-            Text(item.text)
-              .font(.body)
+          AsyncView<String, _, _> {
+            await item.asyncGetPreviewText()
+          } content: { text in
+            ScrollView {
+              Text(text)
+                .font(.body)
+            }
+          } placeholder: {
+            ProgressView()
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
           }
         }
       }
@@ -89,10 +96,10 @@ struct PreviewItemView: View {
         }
       }
 
-      if item.hasImage, let image = item.item.image {
+      if item.hasImage, let imagePixelSize = item.imagePixelSize {
         HStack(spacing: 3) {
           Text("Dimensions", tableName: "PreviewItemView")
-          Text("\(Int(image.pixelSize.width))×\(Int(image.pixelSize.height))")
+          Text("\(Int(imagePixelSize.width))×\(Int(imagePixelSize.height))")
         }
       }
 

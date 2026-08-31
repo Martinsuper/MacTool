@@ -4,6 +4,9 @@ import SwiftUI
 struct HistoryListView: View {
   @Binding var searchQuery: String
   @FocusState.Binding var searchFocused: Bool
+  /// The compact panel owns sizing when this list is embedded in its explicit
+  /// complete-history mode. The standalone list keeps the legacy behaviour.
+  var reportsPopupHeight: Bool = true
 
   @Environment(AppState.self) private var appState
   @Environment(ModifierFlags.self) private var modifierFlags
@@ -79,88 +82,111 @@ struct HistoryListView: View {
     let scrollBottomPadding = bottomSeparatorVisible ? Popup.verticalSeparatorPadding : bottomPadding
 
     VStack(spacing: 0) {
-      if let stack = appState.history.pasteStack,
-         !stack.items.isEmpty {
-        PasteStackView(stack: stack)
+      // These three regions must share one vertical layout. Previously they
+      // were sibling views, so a full-height history panel let the empty top
+      // region absorb flexible space and visually centred the item list.
+      VStack(spacing: 0) {
+        if let stack = appState.history.pasteStack,
+           !stack.items.isEmpty {
+          PasteStackView(stack: stack)
+
+          if topPinsVisible {
+            separator()
+          }
+        }
 
         if topPinsVisible {
-          separator()
+          PinsView(items: pinnedItems)
+        }
+
+        if topSeparatorVisible {
+          topSeparator()
         }
       }
+      .padding(.top, topSeparatorVisible ? topPadding : 0)
+      .readHeight(appState, into: \.popup.extraTopHeight)
 
-      if topPinsVisible {
-        PinsView(items: pinnedItems)
-      }
-
-      if topSeparatorVisible {
-        topSeparator()
-      }
-    }
-    .padding(.top, topSeparatorVisible ? topPadding : 0)
-    .readHeight(appState, into: \.popup.extraTopHeight)
-
-    ScrollView {
-      ScrollViewReader { proxy in
-        MultipleSelectionListView(items: unpinnedItems) { previous, item, next, index in
-          HistoryItemView(item: item, previous: previous, next: next, index: index)
-        }
-        .padding(.top, scrollTopPadding)
-        .padding(.bottom, scrollBottomPadding)
-        .task(id: appState.navigator.scrollTarget) {
-          guard appState.navigator.scrollTarget != nil else { return }
-
-          try? await Task.sleep(for: .milliseconds(10))
-          guard !Task.isCancelled else { return }
-
-          if let selection = appState.navigator.scrollTarget {
-            proxy.scrollTo(selection)
-            appState.navigator.scrollTarget = nil
+      ScrollView {
+        ScrollViewReader { proxy in
+          MultipleSelectionListView(items: unpinnedItems) { previous, item, next, index in
+            HistoryItemView(item: item, previous: previous, next: next, index: index)
           }
-        }
-        .onChange(of: scenePhase) {
-          if scenePhase == .active {
-            searchFocused = true
-            appState.navigator.isKeyboardNavigating = true
-            appState.navigator.select(item: appState.history.unpinnedItems.first ?? appState.history.pinnedItems.first)
-            appState.preview.enableAutoOpen()
-            appState.preview.resetAutoOpenSuppression()
-            appState.preview.startAutoOpen()
-          } else {
-            modifierFlags.flags = []
-            appState.navigator.isKeyboardNavigating = true
-            appState.preview.cancelAutoOpen()
-          }
-        }
-        // Calculate the total height inside a scroll view.
-        .background {
-          GeometryReader { geo in
-            Color.clear
-              .task(id: appState.popup.needsResize) {
-                try? await Task.sleep(for: .milliseconds(10))
-                guard !Task.isCancelled else { return }
+          .padding(.top, scrollTopPadding)
+          .padding(.bottom, scrollBottomPadding)
+          .task(id: appState.navigator.scrollTarget) {
+            guard appState.navigator.scrollTarget != nil else { return }
 
-                if appState.popup.needsResize {
-                  appState.popup.resize(height: geo.size.height)
+            try? await Task.sleep(for: .milliseconds(10))
+            guard !Task.isCancelled else { return }
+
+            if let selection = appState.navigator.scrollTarget {
+              proxy.scrollTo(selection)
+              appState.navigator.scrollTarget = nil
+            }
+          }
+          .onChange(of: scenePhase) {
+            if scenePhase == .active {
+              searchFocused = true
+              appState.navigator.isKeyboardNavigating = true
+              appState.navigator.select(item: appState.history.unpinnedItems.first ?? appState.history.pinnedItems.first)
+              appState.preview.enableAutoOpen()
+              appState.preview.resetAutoOpenSuppression()
+              appState.preview.startAutoOpen()
+            } else {
+              modifierFlags.flags = []
+              appState.navigator.isKeyboardNavigating = true
+              appState.preview.cancelAutoOpen()
+            }
+          }
+          // Calculate the total height inside a scroll view.
+          .background {
+            GeometryReader { geo in
+              Color.clear
+                .task(id: appState.popup.needsResize) {
+                  guard reportsPopupHeight else { return }
+                  try? await Task.sleep(for: .milliseconds(10))
+                  guard !Task.isCancelled else { return }
+
+                  if appState.popup.needsResize {
+                    appState.popup.resize(height: geo.size.height)
+                  }
                 }
-              }
+            }
           }
         }
+        .contentMargins(.leading, 10, for: .scrollIndicators)
+        .contentMargins(.top, scrollTopPadding, for: .scrollIndicators)
+        .contentMargins(.bottom, scrollBottomPadding, for: .scrollIndicators)
       }
-      .contentMargins(.leading, 10, for: .scrollIndicators)
-      .contentMargins(.top, scrollTopPadding, for: .scrollIndicators)
-      .contentMargins(.bottom, scrollBottomPadding, for: .scrollIndicators)
-    }
+      .historyContentTopAligned()
+      .frame(maxHeight: .infinity, alignment: .top)
 
-    VStack(spacing: 0) {
-      if bottomSeparatorVisible {
-        bottomSeparator()
-      }
+      VStack(spacing: 0) {
+        if bottomSeparatorVisible {
+          bottomSeparator()
+        }
 
-      if bottomPinsVisible {
-        PinsView(items: pinnedItems)
+        if bottomPinsVisible {
+          PinsView(items: pinnedItems)
+        }
       }
+      .padding(.bottom, bottomSeparatorVisible ? bottomPadding : 0)
+      .readHeight(appState, into: \.popup.extraBottomHeight)
     }
-    .padding(.bottom, bottomSeparatorVisible ? bottomPadding : 0)
-    .readHeight(appState, into: \.popup.extraBottomHeight)
+    .frame(maxHeight: .infinity, alignment: .top)
+  }
+}
+
+private extension View {
+  /// On macOS 15+ the alignment anchor controls how short scroll content is
+  /// positioned inside an expanded viewport. Pinning it to the top keeps a
+  /// short history adjacent to the filters instead of vertically centred.
+  @ViewBuilder
+  func historyContentTopAligned() -> some View {
+    if #available(macOS 15.0, *) {
+      defaultScrollAnchor(.top, for: .alignment)
+    } else {
+      defaultScrollAnchor(.top)
+    }
   }
 }

@@ -1,4 +1,4 @@
-import AppKit.NSRunningApplication
+import AppKit
 import Defaults
 import KeyboardShortcuts
 import Observation
@@ -16,12 +16,17 @@ enum PopupState {
 }
 
 @Observable
+@MainActor
 class Popup {
   static let verticalSeparatorPadding = 6.0
   static let horizontalSeparatorPadding = 6.0
   static let verticalPadding: CGFloat = 5
   static let horizontalPadding: CGFloat = 5
   static let minimumPreviewHeight: CGFloat = 150
+  static let initialContentHeight: CGFloat = 360
+  /// A full history needs enough room for filters, a usable list, and its footer.
+  /// It remains capped by the user's configured panel height before being applied.
+  static let completeHistoryPreferredHeight: CGFloat = 680
 
   // Radius used for items inset by the padding. Ensures they visually have the same curvature
   // as the menu.
@@ -44,6 +49,13 @@ class Popup {
   var extraBottomHeight: CGFloat = 0
   var footerHeight: CGFloat = 0
 
+  /// The complete-history view may temporarily use more height than the
+  /// compact panel saved by the user. Keep it inside the visible display.
+  var maximumExpandedHeight: CGFloat {
+    let visibleHeight = NSScreen.main?.visibleFrame.height ?? Defaults[.windowSize].height
+    return max(Defaults[.windowSize].height, visibleHeight)
+  }
+
   private var eventsMonitor: Any?
 
   private var state: PopupState = .toggle
@@ -51,10 +63,6 @@ class Popup {
   init() {
     KeyboardShortcuts.onKeyDown(for: .popup, action: handleFirstKeyDown)
     initEventsMonitor()
-  }
-
-  deinit {
-    deinitEventsMonitor()
   }
 
   func initEventsMonitor() {
@@ -89,7 +97,7 @@ class Popup {
     AppState.shared.appDelegate?.panel.isPresented != true
   }
 
-  func preferredHeight(for newHeight: CGFloat) -> CGFloat {
+  func preferredHeight(for newHeight: CGFloat, allowsExpandedHeight: Bool = false) -> CGFloat {
     var height = newHeight
 
     var minimumHeight = 0.0
@@ -100,7 +108,10 @@ class Popup {
     minimumHeight = max(headerHeight + Self.verticalPadding, minimumHeight)
 
     height = max(height, minimumHeight)
-    height = min(height, Defaults[.windowSize].height)
+    height = min(
+      height,
+      allowsExpandedHeight ? maximumExpandedHeight : Defaults[.windowSize].height
+    )
     return height
   }
 

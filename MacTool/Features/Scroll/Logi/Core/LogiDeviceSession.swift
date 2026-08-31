@@ -967,7 +967,18 @@ class LogiDeviceSession {
             deviceOpened = true
             LogiDebugPanel.log("\(tag) IOHIDDeviceOpen: OK")
         } else {
-            LogiDebugPanel.log("\(tag) IOHIDDeviceOpen: failed \(String(format: "0x%08x", openResult)), proceeding anyway")
+            let resultDescription = String(format: "0x%08x", openResult)
+            LogiDebugPanel.log("\(tag) IOHIDDeviceOpen: denied/failed \(resultDescription); HID++ setup skipped")
+            NSLog("MacTool could not open HID device %@ (%@); HID++ controls are unavailable until Input Monitoring is granted.", deviceInfo.name, resultDescription)
+            NotificationCenter.default.post(
+                name: .mtHIDDeviceAccessDenied,
+                object: self,
+                userInfo: ["result": NSNumber(value: openResult)]
+            )
+            // Continuing after a failed open used to emit failing report writes while
+            // leaving the UI looking enabled. The CGEvent-based scroll path remains
+            // independent; only this device-level HID++ session is paused.
+            return
         }
 
         setupInputReportCallback()
@@ -3951,12 +3962,16 @@ class LogiDeviceSession {
         #endif
         for cid in delta.pressed {
             let cidName = LogiCIDDirectory.name(forCID: cid)
+            #if DEBUG
             LogiDebugPanel.log(device: deviceInfo.name, type: .buttonEvent, message: "Button DOWN: CID \(String(format: "0x%04X", cid)) (\(cidName))")
+            #endif
             dispatchButtonEvent(cid: cid, isDown: true)
         }
         for cid in delta.released {
             let cidName = LogiCIDDirectory.name(forCID: cid)
+            #if DEBUG
             LogiDebugPanel.log(device: deviceInfo.name, type: .buttonEvent, message: "Button UP: CID \(String(format: "0x%04X", cid)) (\(cidName))")
+            #endif
             dispatchButtonEvent(cid: cid, isDown: false)
         }
     }

@@ -18,6 +18,10 @@ class ApplicationImage {
     self.image = image
   }
 
+  deinit {
+    eventSource?.cancel()
+  }
+
   var nsImage: NSImage {
     guard let bundleIdentifier else {
       return Self.fallbackImage
@@ -46,7 +50,7 @@ class ApplicationImage {
         let errorCode = errno
         print("Error code: \(errorCode)")
         print("Error message: \(String(cString: strerror(errorCode)))")
-      } else if descriptor > 0 {
+      } else if descriptor >= 0 {
         let source = DispatchSource.makeFileSystemObjectSource(
           fileDescriptor: descriptor,
           eventMask: [.write, .delete],

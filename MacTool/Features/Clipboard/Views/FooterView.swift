@@ -57,6 +57,7 @@ struct FooterView: View {
     .opacity(showFooter ? 1 : 0)
     .frame(maxHeight: showFooter ? nil : 0)
     .padding(.bottom, showFooter ? Popup.verticalPadding : 0)
+    .accessibilityIdentifier("clipboard-history-footer")
     .readHeight(appState, into: \.popup.footerHeight)
   }
 }

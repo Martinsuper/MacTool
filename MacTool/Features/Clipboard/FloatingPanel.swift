@@ -73,7 +73,11 @@ class FloatingPanel<Content: View>: NSPanel, NSWindowDelegate {
 
   func open(height: CGFloat, at popupPosition: PopupPosition = Defaults[.popupPosition]) {
     let size = Defaults[.windowSize]
-    setContentSize(NSSize(width: min(frame.width, size.width), height: min(height, size.height)))
+    // A newly-created SwiftUI hierarchy has not always reported its fitting
+    // height before the first open. Never create a zero-height panel; the
+    // content-size reporter will refine this fallback on the next layout pass.
+    let requestedHeight = height > 1 ? height : min(Popup.initialContentHeight, size.height)
+    setContentSize(NSSize(width: min(frame.width, size.width), height: requestedHeight))
     setFrameOrigin(popupPosition.origin(size: frame.size, statusBarButton: statusBarButton))
     orderFrontRegardless()
     makeKey()

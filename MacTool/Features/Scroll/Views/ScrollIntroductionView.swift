@@ -6,7 +6,13 @@
 
 import SwiftUI
 
+enum ScrollPermissionRequirement {
+  case accessibility
+  case inputMonitoring
+}
+
 struct ScrollIntroductionView: View {
+  let requirement: ScrollPermissionRequirement
   /// 授权成功后的回调(用于关闭承载窗口)。
   var onAuthorized: () -> Void
 
@@ -19,10 +25,10 @@ struct ScrollIntroductionView: View {
         .font(.system(size: 48))
         .foregroundStyle(.tint)
 
-      Text("需要辅助功能权限")
+      Text(title)
         .font(.system(size: 18, weight: .semibold))
 
-      Text("MacTool 的滚动增强需要辅助功能权限才能拦截并平滑鼠标滚轮事件。请在系统设置中授权后返回。")
+      Text(message)
         .font(.system(size: 13))
         .foregroundStyle(.secondary)
         .multilineTextAlignment(.center)
@@ -30,23 +36,69 @@ struct ScrollIntroductionView: View {
         .padding(.horizontal, 24)
 
       Button {
-        Utils.requireAccessibilityPermissions()
+        openRequiredSystemSettings()
       } label: {
-        Text(isAuthorized ? "已授权" : "打开系统设置授权")
+        Text(primaryButtonTitle)
           .frame(minWidth: 160)
       }
       .controlSize(.large)
       .buttonStyle(.borderedProminent)
-      .disabled(isAuthorized)
+      .disabled(requirement == .accessibility && isAuthorized)
+
+      if requirement == .inputMonitoring {
+        Button("授权后重新检测") {
+          NotificationCenter.default.post(name: .mtHIDDeviceAccessRetryRequested, object: nil)
+        }
+        .buttonStyle(.link)
+      }
     }
     .padding(32)
     .frame(width: 420, height: 300)
     .onReceive(pollTimer) { _ in
-      let authorized = Utils.isHadAccessibilityPermissions()
-      isAuthorized = authorized
-      if authorized {
-        onAuthorized()
+      if requirement == .accessibility {
+        let authorized = Utils.isHadAccessibilityPermissions()
+        isAuthorized = authorized
+        if authorized {
+          onAuthorized()
+        }
       }
+    }
+  }
+
+  private var title: String {
+    switch requirement {
+    case .accessibility:
+      return "需要辅助功能权限"
+    case .inputMonitoring:
+      return "需要输入监控权限"
+    }
+  }
+
+  private var message: String {
+    switch requirement {
+    case .accessibility:
+      return "MacTool 的滚动增强需要辅助功能权限才能拦截并平滑鼠标滚轮事件。请在系统设置中授权后返回。"
+    case .inputMonitoring:
+      return "MacTool 无法打开鼠标的底层 HID 接口，因此 Logitech 鼠标的按键映射和设备级滚动控制暂不可用。重新安装或重新签名后，请在“系统设置 > 隐私与安全性 > 输入监控”中重新开启 MacTool，然后回到此处重新检测。"
+    }
+  }
+
+  private var primaryButtonTitle: String {
+    switch requirement {
+    case .accessibility:
+      return isAuthorized ? "已授权" : "打开系统设置授权"
+    case .inputMonitoring:
+      return "打开输入监控设置"
+    }
+  }
+
+  private func openRequiredSystemSettings() {
+    switch requirement {
+    case .accessibility:
+      Utils.requireAccessibilityPermissions()
+    case .inputMonitoring:
+      guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") else { return }
+      NSWorkspace.shared.open(url)
     }
   }
 }

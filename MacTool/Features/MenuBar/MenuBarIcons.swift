@@ -2,12 +2,119 @@ import Cocoa
 import Defaults
 import Settings
 
+struct MenuBarAccessibilityItem: Identifiable {
+    let id: String
+    let name: String
+    let position: NSPoint
+    let role: String
+    let writableAttributes: [String]
+}
+
+enum MenuBarAccessibilityInspector {
+    private static let candidateAttributes = ["AXHidden", "AXPosition", "AXSize"]
+
+    static func scan() throws -> [MenuBarAccessibilityItem] {
+        guard AXIsProcessTrusted() else {
+            throw ScanError.accessibilityPermissionRequired
+        }
+        guard let systemUIServer = NSWorkspace.shared.runningApplications.first(where: {
+            $0.bundleIdentifier == "com.apple.systemuiserver"
+        }) else {
+            throw ScanError.systemUIServerUnavailable
+        }
+
+        let root = AXUIElementCreateApplication(systemUIServer.processIdentifier)
+        var items: [MenuBarAccessibilityItem] = []
+        collectItems(from: root, depth: 0, items: &items)
+        return items.sorted { $0.position.x > $1.position.x }
+    }
+
+    private static func collectItems(
+        from element: AXUIElement,
+        depth: Int,
+        items: inout [MenuBarAccessibilityItem]
+    ) {
+        guard depth < 8 else { return }
+
+        let role = attributeString(kAXRoleAttribute as String, from: element) ?? ""
+        let children = attributeElements(kAXChildrenAttribute as String, from: element)
+        if children.isEmpty, let position = attributePoint(kAXPositionAttribute as String, from: element) {
+            let name = attributeString(kAXTitleAttribute as String, from: element)
+                ?? attributeString(kAXDescriptionAttribute as String, from: element)
+                ?? attributeString(kAXValueAttribute as String, from: element)
+                ?? role
+            let writableAttributes = candidateAttributes.filter {
+                isAttributeSettable($0, on: element)
+            }
+            items.append(MenuBarAccessibilityItem(
+                id: "\(role)-\(name)-\(Int(position.x))-\(Int(position.y))",
+                name: name,
+                position: position,
+                role: role,
+                writableAttributes: writableAttributes
+            ))
+            return
+        }
+
+        for child in children {
+            collectItems(from: child, depth: depth + 1, items: &items)
+        }
+    }
+
+    private static func isAttributeSettable(_ attribute: String, on element: AXUIElement) -> Bool {
+        var isSettable: DarwinBoolean = false
+        return AXUIElementIsAttributeSettable(element, attribute as CFString, &isSettable) == .success
+            && isSettable.boolValue
+    }
+
+    private static func attributeString(_ attribute: String, from element: AXUIElement) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success else { return nil }
+        return value as? String
+    }
+
+    private static func attributePoint(_ attribute: String, from element: AXUIElement) -> NSPoint? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+              let value,
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        var point = CGPoint.zero
+        guard AXValueGetValue(value as! AXValue, .cgPoint, &point) else { return nil }
+        return point
+    }
+
+    private static func attributeElements(_ attribute: String, from element: AXUIElement) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+              let children = value as? [AXUIElement] else { return [] }
+        return children
+    }
+
+    enum ScanError: LocalizedError {
+        case accessibilityPermissionRequired
+        case systemUIServerUnavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .accessibilityPermissionRequired:
+                return "请先授予辅助功能权限。"
+            case .systemUIServerUnavailable:
+                return "无法访问系统菜单栏服务。"
+            }
+        }
+    }
+}
+
 public final class MenuBarIcons {
     static var shared = MenuBarIcons()
     private var menuBarIcons: [HelperstatusIcon] = []
     private var timerToCheckUserInteraction = Timer()
     private var timerToHideMenuBarIcons = Timer()
     private var previousApp = NSRunningApplication()
+    private var applicationActivationObserver: NSObjectProtocol?
+    private var mouseMoveMonitor: Any?
+    private var isMouseInMenuBar = false
+    private var isSmartRevealMonitoringActive = false
 
     private init() {
         menuBarIcons.append(NormalStatusIcon())
@@ -75,6 +182,13 @@ public final class MenuBarIcons {
         didSet {
             Defaults[.noIconMode] = self.hideBothMenuBarIcons
             triggerHideBothMenuBarIcons()
+        }
+    }
+
+    public var smartRevealEnabled: Bool = Defaults[.smartRevealEnabled] {
+        didSet {
+            Defaults[.smartRevealEnabled] = smartRevealEnabled
+            updateSmartRevealMonitoring()
         }
     }
 
@@ -205,11 +319,38 @@ public final class MenuBarIcons {
     }
 
     /// Force show all menu-bar icons
-    public func showAll() {
+    public func showAll(restartAutoHide: Bool = true) {
         perform(action: .show, statusIcon: .remove)
         perform(action: .show, statusIcon: .normalLeft)
         perform(action: .show, statusIcon: .normalRight)
-        didShowStatusBarIcons()
+        if restartAutoHide {
+            didShowStatusBarIcons()
+        } else {
+            stopTimer()
+            stopUserInteractionTimer()
+        }
+    }
+
+    public func startSmartRevealMonitoring() {
+        isSmartRevealMonitoringActive = true
+        updateSmartRevealMonitoring()
+    }
+
+    public func stopSmartRevealMonitoring() {
+        isSmartRevealMonitoringActive = false
+        removeSmartRevealMonitoring()
+    }
+
+    private func removeSmartRevealMonitoring() {
+        if let applicationActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(applicationActivationObserver)
+            self.applicationActivationObserver = nil
+        }
+        if let mouseMoveMonitor {
+            NSEvent.removeMonitor(mouseMoveMonitor)
+            self.mouseMoveMonitor = nil
+        }
+        isMouseInMenuBar = false
     }
 
     public func handleOptionClick() {
@@ -238,6 +379,53 @@ public final class MenuBarIcons {
     private func didShowStatusBarIcons() {
         //startTimer()
         startUserInteractionTimer()
+    }
+
+    private func updateSmartRevealMonitoring() {
+        guard isSmartRevealMonitoringActive && smartRevealEnabled else {
+            removeSmartRevealMonitoring()
+            return
+        }
+
+        if applicationActivationObserver == nil {
+            applicationActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+                forName: NSWorkspace.didActivateApplicationNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] notification in
+                guard let application = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                      application.bundleIdentifier != AppInfo.bundleIdentifier else { return }
+                self?.revealIfHidden()
+            }
+        }
+
+        if mouseMoveMonitor == nil {
+            mouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
+                self?.handleMouseMoved(to: event.locationInWindow)
+            }
+        }
+    }
+
+    private func handleMouseMoved(to point: NSPoint) {
+        let isInMenuBar = NSScreen.screens.contains { screen in
+            let menuBarHeight = min(28, screen.frame.height)
+            return NSRect(
+                x: screen.frame.minX,
+                y: screen.frame.maxY - menuBarHeight,
+                width: screen.frame.width,
+                height: menuBarHeight
+            ).contains(point)
+        }
+
+        if isInMenuBar && !isMouseInMenuBar {
+            revealIfHidden()
+        }
+        isMouseInMenuBar = isInMenuBar
+    }
+
+    private func revealIfHidden() {
+        guard get(menuBarIcon: .normalLeft).isHidden else { return }
+        show()
     }
 
     private func didHideStatusBarIcons() {

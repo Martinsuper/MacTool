@@ -5,7 +5,8 @@ import Settings
 import SwiftUI
 
 @Observable
-class AppState: Sendable {
+@MainActor
+final class AppState {
   static let shared = AppState(history: History.shared, footer: Footer())
 
   let multiSelectionEnabled = false
@@ -24,6 +25,7 @@ class AppState: Sendable {
 
   // ⌘K action panel visibility.
   var actionPanelPresented = false
+  var activeCollection: ClipboardCollection?
 
   var searchVisible: Bool {
     if !Defaults[.showSearch] { return false }

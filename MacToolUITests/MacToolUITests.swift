@@ -1,0 +1,122 @@
+import XCTest
+
+final class MacToolUITests: XCTestCase {
+  private enum SettingsPage: String, CaseIterable {
+    case clipboardGeneral
+    case clipboardStorage
+    case clipboardRules
+    case clipboardPins
+    case clipboardAppearance
+    case input
+    case launcher
+    case menuBarGeneral
+    case about
+  }
+
+  override func setUpWithError() throws {
+    continueAfterFailure = false
+  }
+
+  func testSettingsPagesAreReachable() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-test-mode", "--ui-test-open-settings", "enable-testing"]
+    app.launch()
+
+    XCTAssertTrue(element("mactool-settings-window", in: app).waitForExistence(timeout: 5))
+
+    for page in SettingsPage.allCases {
+      let sidebar = element("settings-sidebar-\(page.rawValue)", in: app)
+      XCTAssertTrue(sidebar.waitForExistence(timeout: 2), "Missing \(page.rawValue)")
+      sidebar.click()
+      XCTAssertTrue(
+        element("settings-page-\(page.rawValue)", in: app).waitForExistence(timeout: 2),
+        "Could not open \(page.rawValue)"
+      )
+    }
+  }
+
+  /// 逐页视觉审计：只做导航，不修改任何开关或用户偏好。
+  /// 截图和 AX 树会保存在 xcresult，供人工检查层级、截断和可访问性。
+  func testSettingsVisualAudit() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-test-mode", "--ui-test-open-settings", "enable-testing"]
+    app.launch()
+
+    XCTAssertTrue(element("mactool-settings-window", in: app).waitForExistence(timeout: 5))
+
+    for (index, page) in SettingsPage.allCases.enumerated() {
+      let sidebar = element("settings-sidebar-\(page.rawValue)", in: app)
+      XCTAssertTrue(sidebar.waitForExistence(timeout: 2), "Missing \(page.rawValue)")
+      sidebar.click()
+      XCTAssertTrue(element("settings-page-\(page.rawValue)", in: app).waitForExistence(timeout: 2))
+
+      if page == .input {
+        XCTAssertTrue(element("scroll-add-button-binding", in: app).waitForExistence(timeout: 2))
+        element("scroll-add-button-binding", in: app).click()
+        XCTAssertTrue(element("scroll-record-button-trigger", in: app).waitForExistence(timeout: 2))
+        XCTAssertTrue(element("scroll-binding-action", in: app).exists)
+      }
+
+      capture(String(format: "%02d-%@", index + 1, page.rawValue), app: app)
+    }
+  }
+
+  /// 菜单栏主入口审计：验证紧凑剪贴板面板和完整历史可由状态栏图标到达。
+  /// 该测试使用内存存储，不读取或改写用户的剪贴板历史。
+  func testMenuBarPanelVisualAudit() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-test-mode", "--ui-test-open-clipboard", "enable-testing"]
+    app.launch()
+
+    let statusButton = element("mactool-status-button", in: app)
+    XCTAssertTrue(statusButton.waitForExistence(timeout: 5))
+
+    let completeHistory = element("clipboard-show-full-history", in: app)
+    XCTAssertTrue(completeHistory.waitForExistence(timeout: 3))
+    capture("07-clipboard-compact-menu", app: app)
+
+    completeHistory.click()
+    XCTAssertTrue(element("clipboard-full-history-title", in: app).waitForExistence(timeout: 2))
+    let backToRecent = element("clipboard-back-to-recent", in: app)
+    let historySearch = element("clipboard-full-history-search", in: app)
+    XCTAssertTrue(backToRecent.waitForExistence(timeout: 2))
+    XCTAssertTrue(historySearch.exists)
+    let collections = element("clipboard-collections", in: app)
+    XCTAssertTrue(collections.exists)
+    XCTAssertGreaterThanOrEqual(backToRecent.frame.minY, 0, "Full history header must not be clipped")
+    XCTAssertGreaterThanOrEqual(historySearch.frame.minY, 0, "Full history search must not be clipped")
+    capture("08-clipboard-full-history", app: app)
+  }
+
+  private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
+    app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+  }
+
+  private func navigate(
+    _ app: XCUIApplication,
+    sidebarIdentifier: String,
+    expectedHubIdentifier: String
+  ) {
+    let sidebarItem = element(sidebarIdentifier, in: app)
+    XCTAssertTrue(sidebarItem.waitForExistence(timeout: 2), "Missing \(sidebarIdentifier)")
+    sidebarItem.click()
+    XCTAssertTrue(
+      element(expectedHubIdentifier, in: app).waitForExistence(timeout: 2),
+      "Could not open \(expectedHubIdentifier)"
+    )
+  }
+
+  private func capture(_ name: String, app: XCUIApplication) {
+    let settingsWindow = element("mactool-settings-window", in: app)
+    let target = settingsWindow.exists ? settingsWindow : app
+    let screenshot = XCTAttachment(screenshot: target.screenshot())
+    screenshot.name = name
+    screenshot.lifetime = .keepAlways
+    add(screenshot)
+
+    let accessibilityTree = XCTAttachment(string: app.debugDescription)
+    accessibilityTree.name = "\(name)-accessibility"
+    accessibilityTree.lifetime = .keepAlways
+    add(accessibilityTree)
+  }
+}

@@ -69,6 +69,9 @@ class HistoryItem {
   @Relationship(deleteRule: .cascade, inverse: \HistoryItemContent.item)
   var contents: [HistoryItemContent] = []
 
+  @Relationship(deleteRule: .cascade)
+  var memberships: [ClipboardCollectionMembership] = []
+
   init(contents: [HistoryItemContent] = []) {
     self.firstCopiedAt = firstCopiedAt
     self.lastCopiedAt = lastCopiedAt
@@ -114,18 +117,27 @@ class HistoryItem {
   }
 
   var previewableText: String {
+    #if DEBUG
+    let t0 = Date()
+    defer {
+      let ms = Date().timeIntervalSince(t0) * 1000
+      if ms > 30 {
+        probeLog("[PerfProbe] HistoryItem.previewableText \(Int(ms))ms")
+      }
+    }
+    #endif
     if !fileURLs.isEmpty {
-      fileURLs
+      return fileURLs
         .compactMap { $0.absoluteString.removingPercentEncoding }
         .joined(separator: "\n")
     } else if let text = text, !text.isEmpty {
-      text
+      return text
     } else if let rtf = rtf, !rtf.string.isEmpty {
-      rtf.string
+      return rtf.string
     } else if let html = html, !html.string.isEmpty {
-      html.string
+      return html.string
     } else {
-      title
+      return title
     }
   }
 
@@ -143,8 +155,17 @@ class HistoryItem {
     guard let data = htmlData else {
       return nil
     }
-
+    #if DEBUG
+    let t0 = Date()
+    let attr = NSAttributedString(html: data, documentAttributes: nil)
+    let ms = Date().timeIntervalSince(t0) * 1000
+    if ms > 30 {
+      probeLog("[PerfProbe] HistoryItem.html parse \(Int(ms))ms (bytes=\(data.count))")
+    }
+    return attr
+    #else
     return NSAttributedString(html: data, documentAttributes: nil)
+    #endif
   }
 
   var imageData: Data? {
@@ -161,8 +182,17 @@ class HistoryItem {
     guard let data = imageData else {
       return nil
     }
-
+    #if DEBUG
+    let t0 = Date()
+    let img = NSImage(data: data)
+    let ms = Date().timeIntervalSince(t0) * 1000
+    if ms > 30 {
+      probeLog("[PerfProbe] HistoryItem.image decode \(Int(ms))ms (bytes=\(data.count))")
+    }
+    return img
+    #else
     return NSImage(data: data)
+    #endif
   }
 
   // Cheap "is this an image entry?" check that avoids decoding the full image.
@@ -179,8 +209,17 @@ class HistoryItem {
     guard let data = rtfData else {
       return nil
     }
-
+    #if DEBUG
+    let t0 = Date()
+    let attr = NSAttributedString(rtf: data, documentAttributes: nil)
+    let ms = Date().timeIntervalSince(t0) * 1000
+    if ms > 30 {
+      probeLog("[PerfProbe] HistoryItem.rtf parse \(Int(ms))ms (bytes=\(data.count))")
+    }
+    return attr
+    #else
     return NSAttributedString(rtf: data, documentAttributes: nil)
+    #endif
   }
 
   var text: String? {
@@ -248,5 +287,31 @@ class HistoryItem {
     }
 
     self.title = recognizedStrings.joined(separator: "\n")
+  }
+}
+
+@Model
+final class ClipboardCollection {
+  var createdAt: Date = Date.now
+  var name: String = ""
+  var updatedAt: Date = Date.now
+
+  @Relationship(deleteRule: .cascade)
+  var memberships: [ClipboardCollectionMembership] = []
+
+  init(name: String) {
+    self.name = name
+  }
+}
+
+@Model
+final class ClipboardCollectionMembership {
+  var addedAt: Date = Date.now
+  var collection: ClipboardCollection?
+  var historyItem: HistoryItem?
+
+  init(collection: ClipboardCollection, historyItem: HistoryItem) {
+    self.collection = collection
+    self.historyItem = historyItem
   }
 }

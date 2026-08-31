@@ -32,9 +32,12 @@ enum MenuBarShortcutMigration {
   }
 
   /// MASShortcut 在 UserDefaults 里有两种历史格式:
-  /// 1) keyed-archived 的对象(含 keyCode / modifierFlags);
+  /// 1) keyed-archived 的字典(含 keyCode / modifierFlags);
   /// 2) 直接存的字典 ["keyCode": Int, "modifierFlags": UInt]。
-  /// 两种都尝试解析。
+  ///
+  /// 旧版也可能保存了 MASShortcut 自定义对象。为了避免对旧归档关闭
+  /// NSSecureCoding，迁移只接受由 Foundation 值类型组成的字典；无法安全
+  /// 验证的自定义对象会保守地跳过，而不是在启动时解档任意类。
   private static func extractKeyCodeAndModifiers(from raw: Any) -> (Int, UInt)? {
     if let dict = raw as? [String: Any],
        let keyCode = (dict["keyCode"] as? NSNumber)?.intValue,
@@ -43,19 +46,24 @@ enum MenuBarShortcutMigration {
     }
 
     if let data = raw as? Data,
-       let obj = try? NSKeyedUnarchiver.unarchiveTopLevelObjectWithData(data) {
-      if let dict = obj as? [String: Any],
-         let keyCode = (dict["keyCode"] as? NSNumber)?.intValue,
-         let modifiers = (dict["modifierFlags"] as? NSNumber)?.uintValue {
-        return (keyCode, modifiers)
-      }
-      // MASShortcut 对象:用 KVC 读取。
-      if let mas = obj as? NSObject,
-         let keyCode = (mas.value(forKey: "keyCode") as? NSNumber)?.intValue,
-         let modifiers = (mas.value(forKey: "modifierFlags") as? NSNumber)?.uintValue {
-        return (keyCode, modifiers)
-      }
+       let dict = decodeLegacyArchive(data),
+       let keyCode = (dict["keyCode"] as? NSNumber)?.intValue,
+       let modifiers = (dict["modifierFlags"] as? NSNumber)?.uintValue {
+      return (keyCode, modifiers)
     }
     return nil
+  }
+
+  private static func decodeLegacyArchive(_ data: Data) -> [String: Any]? {
+    // Do not add NSObject here. Keeping the allow-list to the value classes
+    // used by the documented dictionary format prevents an old archive from
+    // instantiating arbitrary Objective-C classes during app launch.
+    guard let object = try? NSKeyedUnarchiver.unarchivedObject(
+      ofClasses: [NSDictionary.self, NSString.self, NSNumber.self],
+      from: data
+    ), let dictionary = object as? [String: Any] else {
+      return nil
+    }
+    return dictionary
   }
 }

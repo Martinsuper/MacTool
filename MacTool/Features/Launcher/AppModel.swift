@@ -40,9 +40,18 @@ final class AppModel: Identifiable {
         case appBundleURL, appDisplayName, shortcut, bookmark
     }
 
-    /// 应用图标。`appBundleURL` 不可变,故图标一经加载即固定;用 lazy 缓存避免
-    /// 每次列表行 body 重算 / 拖拽排序都重新 `Bundle` + 主线程读盘。
-    lazy var icon: NSImage? = Self.loadIcon(from: appBundleURL)
+  private var cachedIcon: NSImage?
+
+  @MainActor
+  func loadIcon() async -> NSImage? {
+    if let cachedIcon { return cachedIcon }
+    let bundleURL = appBundleURL
+    let result = await Task.detached(priority: .utility) {
+      LauncherIconResult(image: Self.loadIcon(from: bundleURL))
+    }.value
+    cachedIcon = result.image
+    return result.image
+  }
 
     private static func loadIcon(from appBundleURL: URL) -> NSImage? {
         guard let bundle = Bundle(url: appBundleURL) else {
@@ -108,6 +117,10 @@ final class AppModel: Identifiable {
             InfoKeys.appDisplayName.rawValue: appDisplayName
         ]
     }
+}
+
+private struct LauncherIconResult: @unchecked Sendable {
+  let image: NSImage?
 }
 
 func == (lhs: AppModel, rhs: AppModel) -> Bool {

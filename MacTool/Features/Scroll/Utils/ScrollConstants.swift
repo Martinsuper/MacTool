@@ -219,4 +219,9 @@ class OPTIONS_APPLICATION_DEFAULT {
 extension Notification.Name {
     /// 辅助功能权限在运行时被撤销
     static let mtAccessibilityPermissionLost = Notification.Name("mtAccessibilityPermissionLost")
+    /// macOS 拒绝打开底层 HID 设备。滚动核心仍可使用辅助功能权限运行，但 Logitech
+    /// 硬件按键及设备级滚动控制需要用户在「输入监控」中重新授权。
+    static let mtHIDDeviceAccessDenied = Notification.Name("mtHIDDeviceAccessDenied")
+    /// 用户完成「输入监控」授权后，从引导页请求重新连接 HID 设备。
+    static let mtHIDDeviceAccessRetryRequested = Notification.Name("mtHIDDeviceAccessRetryRequested")
 }

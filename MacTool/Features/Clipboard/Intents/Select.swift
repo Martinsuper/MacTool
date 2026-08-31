@@ -19,14 +19,17 @@ struct Select: AppIntent, CustomIntentMigratedAppIntent {
   private let positionOffset = 1
 
   func perform() async throws -> some IntentResult & ReturnsValue<String> {
-    let items = AppState.shared.history.items
     let index = number - positionOffset
-    guard items.count >= index else {
+    let item = await MainActor.run {
+      let items = AppState.shared.history.items
+      return items.indices.contains(index) ? items[index] : nil
+    }
+    guard let item else {
       throw AppIntentError.notFound
     }
 
-    let value = items[index].title
-    await AppState.shared.history.select(items[index])
+    let value = item.title
+    await AppState.shared.history.select(item)
 
     return .result(value: value)
   }

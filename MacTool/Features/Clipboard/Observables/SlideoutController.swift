@@ -63,6 +63,7 @@ enum ResizingMode {
 }
 
 @Observable
+@MainActor
 class SlideoutController {
   let logger = Logging.Logger(label: "com.mactool.MacTool.internal")
   private static let animationDuration = 0.25

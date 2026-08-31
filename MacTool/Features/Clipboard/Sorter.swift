@@ -29,6 +29,17 @@ class Sorter {
       .sorted(by: byPinned)
   }
 
+  func sortDescriptors(by: By = Defaults[.sortBy]) -> [SortDescriptor<HistoryItem>] {
+    switch by {
+    case .firstCopiedAt:
+      return [SortDescriptor(\HistoryItem.firstCopiedAt, order: .reverse)]
+    case .numberOfCopies:
+      return [SortDescriptor(\HistoryItem.numberOfCopies, order: .reverse)]
+    case .lastCopiedAt:
+      return [SortDescriptor(\HistoryItem.lastCopiedAt, order: .reverse)]
+    }
+  }
+
   /// 在已按 `sort` 顺序排好的 `sortedItems` 中为 `newItem` 找到插入下标,插入后整体顺序仍与
   /// `sort` 一致。要求 `sortedItems` 已是 `sort` 的输出(调用方 `History.all` 始终保持有序)。
   /// 等价于 `sort(sortedItems + [newItem]).firstIndex(of: newItem)`,但省去全量重排 +

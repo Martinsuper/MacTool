@@ -12,6 +12,15 @@ extension NSImage {
     return size
   }
   func resized(to newSize: NSSize) -> NSImage {
+    #if DEBUG
+    let t0 = Date()
+    defer {
+      let ms = Date().timeIntervalSince(t0) * 1000
+      if ms > 30 {
+        probeLog("[PerfProbe] NSImage.resized \(Int(ms))ms (from \(Int(size.width))x\(Int(size.height)) to \(Int(newSize.width))x\(Int(newSize.height)))")
+      }
+    }
+    #endif
     let ratioX = newSize.width / size.width
     let ratioY = newSize.height / size.height
     let ratio = ratioX < ratioY ? ratioX : ratioY

@@ -54,6 +54,30 @@ final class OptionsBindable: ObservableObject {
     Options.shared.buttons.binding
   }
 
+  func hasBinding(for triggerEvent: RecordedEvent) -> Bool {
+    Options.shared.buttons.binding.contains { $0.triggerEvent == triggerEvent }
+  }
+
+  /// Adds a new trigger → system action binding. The backing Options value is
+  /// reassigned so its existing persistence and runtime-refresh path remains
+  /// the single source of truth.
+  @discardableResult
+  func addBinding(triggerEvent: RecordedEvent, systemShortcutName: String) -> Bool {
+    guard SystemShortcut.getShortcut(named: systemShortcutName) != nil,
+          !hasBinding(for: triggerEvent) else {
+      return false
+    }
+
+    var bindings = Options.shared.buttons.binding
+    bindings.append(ButtonBinding(
+      triggerEvent: triggerEvent,
+      systemShortcutName: systemShortcutName
+    ))
+    Options.shared.buttons.binding = bindings
+    objectWillChange.send()
+    return true
+  }
+
   /// 切换某条绑定的启用状态(重新赋值数组以触发 didSet → markChanged)。
   func setBindingEnabled(id: UUID, enabled: Bool) {
     var bindings = Options.shared.buttons.binding

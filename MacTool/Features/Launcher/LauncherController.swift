@@ -21,7 +21,7 @@ final class LauncherController: NSObject, Feature {
   static private(set) var shared: LauncherController!
 
   let id: FeatureID = .launcher
-  let title = "App Launcher"
+  let title = NSLocalizedString("feature_launcher", value: "App Launcher", comment: "")
 
   var isEnabled: Bool {
     get { FeatureFlags.isEnabled(.launcher) }
@@ -52,12 +52,13 @@ final class LauncherController: NSObject, Feature {
       DefaultsKeys.enableMenuBarIconShowHideKey.key: true
     ])
 
+    guard AppRuntime.shouldRunAppStartupSideEffects else {
+      NSLog("Running under UI test; skipping launcher shortcuts and launch-at-login migration")
+      return
+    }
+
     // 一次性把旧 apps.json 里的启动热键迁移到 KeyboardShortcuts。
     LauncherShortcutMigration.migrateIfNeeded()
-
-    if defaults[.enableMenuBarIconShowHideKey] {
-      registerMenubarIconShortcut()
-    }
 
     if defaults.object(forKey: DefaultsKeys.LaunchAtLoginKey.key) != nil {
       defaults.removeObject(forKey: DefaultsKeys.LaunchAtLoginKey.key)
@@ -73,6 +74,9 @@ final class LauncherController: NSObject, Feature {
     guard !started else { return }
     started = true
     registerAppShortcuts()
+    if defaults[.enableMenuBarIconShowHideKey] {
+      registerMenubarIconShortcut()
+    }
     shortcutEnableMonitor()
   }
 
@@ -80,6 +84,7 @@ final class LauncherController: NSObject, Feature {
     guard started else { return }
     started = false
     unregisterAppShortcuts()
+    unregisterMenubarIconShortcut()
     removeShortcutEnableMonitor()
   }
 

@@ -12,19 +12,30 @@ struct LauncherAppListView: View {
   @State private var manager = AppsManager.manager
   @State private var isImporting = false
   @State private var appPendingDeletion: AppModel?
+  /// 嵌入中心页时为 true:跳过自带 scaffold,只返回 sections,由 hub 统一滚动。
+  var embedded: Bool = false
+
+  @ViewBuilder
+  private var sections: some View {
+    MTSettingsSection(
+      "应用启动",
+      footer: "为每个应用设置一个全局快捷键:按下即启动或切到前台,再次按下则隐藏。拖动可调整顺序。"
+    ) {
+      if manager.selectedApps.isEmpty {
+        emptyState
+      } else {
+        appList
+      }
+      toolbar
+    }
+  }
 
   var body: some View {
-    MTSettingsScaffold {
-      MTSettingsSection(
-        "应用启动",
-        footer: "为每个应用设置一个全局快捷键:按下即启动或切到前台,再次按下则隐藏。拖动可调整顺序。"
-      ) {
-        if manager.selectedApps.isEmpty {
-          emptyState
-        } else {
-          appList
-        }
-        toolbar
+    Group {
+      if embedded {
+        sections
+      } else {
+        MTSettingsScaffold { sections }
       }
     }
     .fileImporter(
@@ -48,7 +59,14 @@ struct LauncherAppListView: View {
       }
       Button("取消", role: .cancel) { appPendingDeletion = nil }
     } message: { app in
-      Text("确定移除「\(app.appDisplayName)」及其快捷键吗?")
+      Text(String(
+        format: NSLocalizedString(
+          "launcher_remove_confirmation",
+          value: "Remove “%@” and its shortcut?",
+          comment: ""
+        ),
+        app.appDisplayName
+      ))
     }
   }
 
@@ -75,7 +93,11 @@ struct LauncherAppListView: View {
       }
     }
     .listStyle(.inset)
-    .frame(height: 320)
+    .frame(
+      minHeight: 180,
+      idealHeight: min(max(CGFloat(manager.selectedApps.count) * 44 + 12, 180), 420),
+      maxHeight: 420
+    )
     .scrollContentBackground(.hidden)
   }
 
@@ -106,10 +128,11 @@ struct LauncherAppListView: View {
 private struct LauncherAppRow: View {
   let app: AppModel
   let onDelete: () -> Void
+  @State private var icon: NSImage?
 
   var body: some View {
     HStack(spacing: 10) {
-      if let icon = app.icon {
+      if let icon {
         Image(nsImage: icon)
           .resizable()
           .frame(width: 28, height: 28)
@@ -132,7 +155,18 @@ private struct LauncherAppRow: View {
       }
       .buttonStyle(.borderless)
       .help("移除")
+      .accessibilityLabel(Text(String(
+        format: NSLocalizedString(
+          "launcher_remove_accessibility",
+          value: "Remove %@",
+          comment: ""
+        ),
+        app.appDisplayName
+      )))
     }
     .padding(.vertical, 4)
+    .task(id: app.id) {
+      icon = await app.loadIcon()
+    }
   }
 }

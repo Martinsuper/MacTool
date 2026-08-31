@@ -10,6 +10,7 @@ import Settings
 import SwiftData
 
 @Observable
+@MainActor
 class History: ItemsContainer { // swiftlint:disable:this type_body_length
   static let shared = History()
   let logger = Logging.Logger(label: "com.mactool.MacTool.internal")
@@ -20,6 +21,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     }
   }
   var pasteStack: PasteStack?
+  var collections: [ClipboardCollection] = []
 
   // O(1) id → item lookup, kept in sync with `items`. Used by hover selection
   // which fires on every row the cursor passes over.
@@ -130,7 +132,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     Task {
       for await _ in Defaults.updates(.showSpecialSymbols, initial: false) {
         for item in items {
-          await updateTitle(item: item, title: item.item.generateTitle())
+          updateTitle(item: item, title: item.item.generateTitle())
         }
       }
     }
@@ -138,7 +140,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     Task {
       for await _ in Defaults.updates(.imageMaxHeight, initial: false) {
         for item in items {
-          await item.cleanupImages()
+          item.cleanupImages()
         }
       }
     }
@@ -146,26 +148,136 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   func load() async throws {
-    let descriptor = FetchDescriptor<HistoryItem>()
-    let results = try Storage.shared.context.fetch(descriptor)
+    let sortDescriptors = sorter.sortDescriptors()
+    let pinnedDescriptor = FetchDescriptor<HistoryItem>(
+      predicate: #Predicate { $0.pin != nil },
+      sortBy: sortDescriptors
+    )
+    let unpinnedDescriptor = FetchDescriptor<HistoryItem>(
+      predicate: #Predicate { $0.pin == nil },
+      sortBy: sortDescriptors
+    )
+    let unpinned = try Storage.shared.context.fetch(unpinnedDescriptor)
+    let protectedItems = unpinned.filter { !$0.memberships.isEmpty }
+    let recentItems = unpinned.filter { $0.memberships.isEmpty }.prefix(max(Defaults[.size], 0))
+    let results = try Storage.shared.context.fetch(pinnedDescriptor) + protectedItems + recentItems
     all = sorter.sort(results).map { HistoryItemDecorator($0) }
     items = all
+    collections = try Storage.shared.context.fetch(FetchDescriptor<ClipboardCollection>(
+      sortBy: [SortDescriptor(\ClipboardCollection.name)]
+    ))
 
-    limitHistorySize(to: Defaults[.size])
+    trimStoredHistory(to: Defaults[.size])
 
     updateShortcuts()
-    // Ensure that panel size is proper *after* loading all items.
     Task {
       AppState.shared.popup.needsResize = true
     }
   }
 
+  func createCollection(named name: String) -> ClipboardCollection? {
+    let normalizedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !normalizedName.isEmpty,
+          !collections.contains(where: { $0.name.localizedCaseInsensitiveCompare(normalizedName) == .orderedSame }) else {
+      return nil
+    }
+
+    let collection = ClipboardCollection(name: normalizedName)
+    Storage.shared.context.insert(collection)
+    try? Storage.shared.context.save()
+    collections.append(collection)
+    collections.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    logger.info("Created clipboard collection")
+    return collection
+  }
+
+  func rename(_ collection: ClipboardCollection, to name: String) -> Bool {
+    let normalizedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !normalizedName.isEmpty,
+          !collections.contains(where: { $0 != collection && $0.name.localizedCaseInsensitiveCompare(normalizedName) == .orderedSame }) else {
+      return false
+    }
+
+    collection.name = normalizedName
+    collection.updatedAt = .now
+    try? Storage.shared.context.save()
+    collections.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    return true
+  }
+
+  func delete(_ collection: ClipboardCollection) {
+    Storage.shared.context.delete(collection)
+    try? Storage.shared.context.save()
+    collections.removeAll { $0 == collection }
+    logger.info("Deleted clipboard collection")
+  }
+
+  func add(_ items: [HistoryItemDecorator], to collections: [ClipboardCollection]) {
+    guard !items.isEmpty, !collections.isEmpty else { return }
+
+    for collection in collections {
+      for item in items where !collection.memberships.contains(where: { $0.historyItem == item.item }) {
+        let membership = ClipboardCollectionMembership(collection: collection, historyItem: item.item)
+        collection.memberships.append(membership)
+        item.item.memberships.append(membership)
+        Storage.shared.context.insert(membership)
+      }
+      collection.updatedAt = .now
+    }
+    try? Storage.shared.context.save()
+    logger.info("Added \(items.count) clipboard items to \(collections.count) collections")
+  }
+
+  func remove(_ item: HistoryItemDecorator, from collection: ClipboardCollection) {
+    guard let membership = collection.memberships.first(where: { $0.historyItem == item.item }) else { return }
+    collection.memberships.removeAll { $0 == membership }
+    item.item.memberships.removeAll { $0 == membership }
+    Storage.shared.context.delete(membership)
+    collection.updatedAt = .now
+    try? Storage.shared.context.save()
+  }
+
+  func items(in collection: ClipboardCollection) -> [HistoryItemDecorator] {
+    let collectionItems = sorter.sort(collection.memberships.compactMap(\.historyItem)).map { historyItem in
+      all.first(where: { $0.item == historyItem }) ?? HistoryItemDecorator(historyItem)
+    }
+    let results = search.search(string: searchQuery, within: collectionItems)
+    if typeFilter == .all {
+      return results.map(\.object)
+    }
+    return results.map(\.object).filter { typeFilter.matches($0) }
+  }
+
   @MainActor
   private func limitHistorySize(to maxSize: Int) {
-    let unpinned = all.filter(\.isUnpinned)
-    if unpinned.count >= maxSize {
-      unpinned[maxSize...].forEach(delete)
+    let unpinned = all.filter { $0.isUnpinned && $0.item.memberships.isEmpty }
+    guard maxSize >= 0, unpinned.count > maxSize else { return }
+    let excess = Array(unpinned.dropFirst(maxSize))
+    let excessIDs = Set(excess.map(\.id))
+    excess.forEach { item in
+      cleanup(item)
+      Storage.shared.context.delete(item.item)
+      sessionLog.removeValues { $0 == item.item }
     }
+    all.removeAll { excessIDs.contains($0.id) }
+    items.removeAll { excessIDs.contains($0.id) }
+    Storage.shared.context.processPendingChanges()
+    try? Storage.shared.context.save()
+  }
+
+  @MainActor
+  private func trimStoredHistory(to maxSize: Int) {
+    guard maxSize >= 0 else { return }
+    let descriptor = FetchDescriptor<HistoryItem>(
+      predicate: #Predicate { $0.pin == nil },
+      sortBy: sorter.sortDescriptors()
+    )
+    guard let unpinned = try? Storage.shared.context.fetch(descriptor) else { return }
+    let excess = unpinned.filter { $0.memberships.isEmpty }.dropFirst(maxSize)
+    guard !excess.isEmpty else { return }
+    excess.forEach(Storage.shared.context.delete)
+    Storage.shared.context.processPendingChanges()
+    try? Storage.shared.context.save()
   }
 
   @MainActor
@@ -197,6 +309,9 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
       item.title = existingHistoryItem.title
       if !item.fromSelf {
         item.application = existingHistoryItem.application
+      }
+      for membership in existingHistoryItem.memberships {
+        membership.historyItem = item
       }
       logger.info("Removing duplicate item '\(item.title)'")
       Storage.shared.context.delete(existingHistoryItem)
@@ -241,6 +356,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
   @MainActor
   private func withLogging(_ msg: String, _ block: () throws -> Void) rethrows {
+    #if DEBUG
     func dataCounts() -> String {
       let historyItemCount = try? Storage.shared.context.fetchCount(FetchDescriptor<HistoryItem>())
       let historyContentCount = try? Storage.shared.context.fetchCount(FetchDescriptor<HistoryItemContent>())
@@ -248,33 +364,27 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     }
 
     logger.info("\(msg) Before: \(dataCounts())")
+    #else
+    logger.info("\(msg)")
+    #endif
     try? block()
+    #if DEBUG
     logger.info("\(msg) After: \(dataCounts())")
+    #endif
   }
 
   @MainActor
   func clear() {
     withLogging("Clearing history") {
-      all.forEach { item in
-        if item.isUnpinned {
-          cleanup(item)
-        }
-      }
-      all.removeAll(where: \.isUnpinned)
-      sessionLog.removeValues { $0.pin == nil }
-      items = all
+      let removable = all.filter { $0.isUnpinned && $0.item.memberships.isEmpty }
+      removable.forEach(cleanup)
+      let removableIDs = Set(removable.map(\.id))
+      all.removeAll { removableIDs.contains($0.id) }
+      items.removeAll { removableIDs.contains($0.id) }
+      sessionLog.removeValues { $0.pin == nil && $0.memberships.isEmpty }
       AppState.shared.navigator.clearMergeMarks()
 
-      try? Storage.shared.context.transaction {
-        try? Storage.shared.context.delete(
-          model: HistoryItem.self,
-          where: #Predicate { $0.pin == nil }
-        )
-        try? Storage.shared.context.delete(
-          model: HistoryItemContent.self,
-          where: #Predicate { $0.item?.pin == nil }
-        )
-      }
+      removable.forEach { Storage.shared.context.delete($0.item) }
       Storage.shared.context.processPendingChanges()
       try? Storage.shared.context.save()
     }
@@ -486,15 +596,15 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
 
     Task {
       if stack.modifierFlags.isEmpty {
-        await Clipboard.shared.copy(item.item, removeFormatting: Defaults[.removeFormattingByDefault])
+        Clipboard.shared.copy(item.item, removeFormatting: Defaults[.removeFormattingByDefault])
       } else {
         switch HistoryItemAction(stack.modifierFlags) {
         case .copy:
-          await Clipboard.shared.copy(item.item)
+          Clipboard.shared.copy(item.item)
         case .paste:
-          await Clipboard.shared.copy(item.item)
+          Clipboard.shared.copy(item.item)
         case .pasteWithoutFormatting:
-          await Clipboard.shared.copy(item.item, removeFormatting: true)
+          Clipboard.shared.copy(item.item, removeFormatting: true)
         case .unknown:
           return
         }

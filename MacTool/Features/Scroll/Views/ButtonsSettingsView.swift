@@ -8,31 +8,108 @@ import SwiftUI
 
 struct ButtonsSettingsView: View {
   @ObservedObject private var options = OptionsBindable.shared
+  /// 嵌入中心页时为 true:跳过自带 scaffold,只返回 sections,由 hub 统一滚动。
+  var embedded: Bool = false
+  @State private var isCreatingBinding = false
+  @State private var draftTrigger: RecordedEvent?
+  @State private var draftActionName = SystemShortcut.copy.identifier
+  @State private var creationError: String?
 
-  var body: some View {
-    MTSettingsScaffold {
-      MTSettingsSection(
-        "按键绑定",
-        footer: "为鼠标按键绑定系统动作。按下所绑定的按键即触发对应动作。"
-      ) {
-        if options.buttonBindings.isEmpty {
-          HStack {
-            Spacer()
-            Text("尚无按键绑定")
-              .foregroundStyle(.secondary)
-              .font(.system(size: 12))
-            Spacer()
-          }
-          .padding(.vertical, 12)
-        } else {
-          ForEach(options.buttonBindings, id: \.id) { binding in
-            bindingRow(binding)
-            if binding.id != options.buttonBindings.last?.id {
-              Divider()
-            }
+  private var availableActions: [SystemShortcut.Shortcut] {
+    SystemShortcut.shortcutsByCategory
+      .flatMap(\.shortcuts)
+      .filter(\.isAvailable)
+  }
+
+  @ViewBuilder
+  private var sections: some View {
+    MTSettingsSection(
+      "按键绑定",
+      footer: "为鼠标按键绑定系统动作。按下所绑定的按键即触发对应动作。"
+    ) {
+      HStack {
+        Spacer()
+        Button(action: beginCreatingBinding) {
+          Label("添加按键绑定", systemImage: "plus")
+        }
+        .accessibilityIdentifier("scroll-add-button-binding")
+      }
+
+      if options.buttonBindings.isEmpty {
+        HStack {
+          Spacer()
+          Text("尚无按键绑定")
+            .foregroundStyle(.secondary)
+            .font(.system(size: 12))
+          Spacer()
+        }
+        .padding(.vertical, 12)
+      } else {
+        ForEach(options.buttonBindings, id: \.id) { binding in
+          bindingRow(binding)
+          if binding.id != options.buttonBindings.last?.id {
+            Divider()
           }
         }
       }
+    }
+
+    if isCreatingBinding {
+      MTSettingsSection(
+        "新增按键绑定",
+        footer: "点按录制后，按下鼠标键、组合键或 Logitech 鼠标按键。"
+      ) {
+        MTSettingsRow("触发按键") {
+          ButtonBindingRecorderRepresentable(
+            trigger: draftTrigger,
+            canRecord: { !options.hasBinding(for: $0) },
+            onRecord: { event, isDuplicate in
+              draftTrigger = event
+              creationError = isDuplicate ? "该按键已绑定，请录制其他按键。" : nil
+            }
+          )
+          .frame(width: 160, height: 24)
+        }
+
+        MTSettingsRow("执行动作") {
+          Picker("执行动作", selection: $draftActionName) {
+            ForEach(SystemShortcut.shortcutsByCategory, id: \.category) { group in
+              Section(group.category) {
+                ForEach(group.shortcuts.filter(\.isAvailable), id: \.identifier) { shortcut in
+                  Text(shortcut.localizedName).tag(shortcut.identifier)
+                }
+              }
+            }
+          }
+          .labelsHidden()
+          .frame(width: 250, alignment: .leading)
+          .accessibilityIdentifier("scroll-binding-action")
+        }
+
+        if let creationError {
+          Text(creationError)
+            .font(.system(size: 11))
+            .foregroundStyle(.red)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+
+        HStack {
+          Spacer()
+          Button("取消", action: cancelCreatingBinding)
+          Button("保存", action: saveBinding)
+            .keyboardShortcut(.defaultAction)
+            .disabled(draftTrigger == nil || creationError != nil)
+            .accessibilityIdentifier("scroll-save-button-binding")
+        }
+      }
+    }
+  }
+
+  var body: some View {
+    if embedded {
+      sections
+    } else {
+      MTSettingsScaffold { sections }
     }
   }
 
@@ -41,7 +118,7 @@ struct ButtonsSettingsView: View {
       VStack(alignment: .leading, spacing: 2) {
         Text(binding.triggerEvent.displayComponents.joined(separator: " "))
           .font(.system(size: 13, weight: .medium))
-        Text(actionName(for: binding))
+        Text(LocalizedStringKey(actionName(for: binding)))
           .font(.system(size: 11))
           .foregroundStyle(.secondary)
       }
@@ -55,6 +132,7 @@ struct ButtonsSettingsView: View {
       .labelsHidden()
       .toggleStyle(.switch)
       .controlSize(.small)
+      .accessibilityIdentifier("scroll-toggle-button-binding-\(binding.id.uuidString)")
 
       Button(role: .destructive) {
         options.deleteBinding(id: binding.id)
@@ -63,6 +141,7 @@ struct ButtonsSettingsView: View {
       }
       .buttonStyle(.borderless)
       .help("删除")
+      .accessibilityLabel("删除")
     }
     .padding(.vertical, 4)
   }
@@ -79,5 +158,27 @@ struct ButtonsSettingsView: View {
       return "自定义快捷键"
     }
     return binding.systemShortcutName
+  }
+
+  private func beginCreatingBinding() {
+    draftTrigger = nil
+    draftActionName = availableActions.first?.identifier ?? SystemShortcut.copy.identifier
+    creationError = nil
+    isCreatingBinding = true
+  }
+
+  private func cancelCreatingBinding() {
+    isCreatingBinding = false
+    draftTrigger = nil
+    creationError = nil
+  }
+
+  private func saveBinding() {
+    guard let draftTrigger else { return }
+    guard options.addBinding(triggerEvent: draftTrigger, systemShortcutName: draftActionName) else {
+      creationError = "该按键已绑定，或所选动作不可用。"
+      return
+    }
+    cancelCreatingBinding()
   }
 }

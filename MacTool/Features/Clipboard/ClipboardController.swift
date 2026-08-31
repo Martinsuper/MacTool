@@ -8,7 +8,7 @@ import SwiftUI
 @MainActor
 final class ClipboardController: NSObject, Feature {
   let id: FeatureID = .clipboard
-  let title = "Clipboard History"
+  let title = NSLocalizedString("feature_clipboard", value: "Clipboard History", comment: "")
 
   var isEnabled: Bool {
     get { FeatureFlags.isEnabled(.clipboard) }
@@ -17,22 +17,11 @@ final class ClipboardController: NSObject, Feature {
 
   // nonisolated so Popup/SlideoutController (nonisolated) can read it, exactly
   // as they did against the original AppDelegate.panel.
-  nonisolated(unsafe) var panel: FloatingPanel<ContentView>!
-
-  /// The shared control status-bar button the popup anchors against.
-  /// Set by MacToolAppDelegate before boot().
-  weak var statusBarButton: NSStatusBarButton?
-
-  private var started = false
-
-  func boot() {
-    // Bridge FloatingPanel via AppState.
-    AppState.shared.appDelegate = self
-
-    migrateUserDefaults()
-    disableUnusedGlobalHotkeys()
-
-    panel = FloatingPanel(
+  private var storedPanel: FloatingPanel<ContentView>?
+  var panel: FloatingPanel<ContentView> {
+    if let storedPanel { return storedPanel }
+    precondition(Thread.isMainThread)
+    let panel = FloatingPanel(
       contentRect: NSRect(origin: .zero, size: Defaults[.windowSize]),
       identifier: Bundle.main.bundleIdentifier ?? "com.mactool.MacTool",
       statusBarButton: statusBarButton,
@@ -40,6 +29,30 @@ final class ClipboardController: NSObject, Feature {
     ) {
       ContentView()
     }
+    storedPanel = panel
+    return panel
+  }
+
+  /// The shared control status-bar button the popup anchors against.
+  /// Set by MacToolAppDelegate before boot().
+  weak var statusBarButton: NSStatusBarButton?
+
+  private var started = false
+  private var checkIntervalUpdatesTask: Task<Void, Never>?
+  private var historyLoadTask: Task<Void, Never>?
+  private var historyLoaded = false
+
+  func boot() {
+    // Bridge FloatingPanel via AppState.
+    AppState.shared.appDelegate = self
+
+    guard AppRuntime.shouldRunAppStartupSideEffects else {
+      NSLog("Running under UI test; skipping clipboard monitoring and shortcut migration")
+      return
+    }
+
+    migrateUserDefaults()
+    disableUnusedGlobalHotkeys()
 
     if isEnabled {
       start()
@@ -53,8 +66,10 @@ final class ClipboardController: NSObject, Feature {
     Clipboard.shared.onNewCopy { History.shared.add($0) }
     Clipboard.shared.start()
 
-    Task {
+    checkIntervalUpdatesTask?.cancel()
+    checkIntervalUpdatesTask = Task { [weak self] in
       for await _ in Defaults.updates(.clipboardCheckInterval, initial: false) {
+        guard !Task.isCancelled, self?.started == true else { continue }
         Clipboard.shared.restart()
       }
     }
@@ -63,14 +78,31 @@ final class ClipboardController: NSObject, Feature {
   func stop() {
     guard started else { return }
     started = false
+    checkIntervalUpdatesTask?.cancel()
+    checkIntervalUpdatesTask = nil
     Clipboard.shared.stop()
-    panel?.close()
+    storedPanel?.close()
   }
 
   /// Toggle the clipboard popup. Called on left-click of the control icon.
   func togglePopup() {
     guard isEnabled else { return }
     panel.toggle(height: AppState.shared.popup.height, at: .statusItem)
+    loadHistoryIfNeeded()
+  }
+
+  private func loadHistoryIfNeeded() {
+    guard !historyLoaded, historyLoadTask == nil else { return }
+    historyLoadTask = Task { [weak self] in
+      await Task.yield()
+      do {
+        try await History.shared.load()
+        self?.historyLoaded = true
+      } catch {
+        History.shared.logger.error("Unable to load clipboard history: \(error)")
+      }
+      self?.historyLoadTask = nil
+    }
   }
 
   func openSettings() {
@@ -88,6 +120,11 @@ final class ClipboardController: NSObject, Feature {
   }
 
   private func migrateUserDefaults() {
+    if Defaults[.migrations]["2026-08-28-split-clear-confirmation"] != true {
+      Defaults[.suppressClearUnpinnedAlert] = Defaults[.suppressClearAlert]
+      Defaults[.migrations]["2026-08-28-split-clear-confirmation"] = true
+    }
+
     if Defaults[.migrations]["2024-07-01-version-2"] != true {
       // Start 2.x from scratch.
       Defaults.reset(.migrations)

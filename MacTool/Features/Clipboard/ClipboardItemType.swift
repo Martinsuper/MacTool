@@ -64,6 +64,15 @@ enum ClipboardItemType: String, CaseIterable, Identifiable {
   // The decorator caches the result via `isLinkContent`; this stays the single
   // source of truth for the actual detection.
   static func isLink(_ item: HistoryItemDecorator) -> Bool {
+    #if DEBUG
+    let t0 = Date()
+    defer {
+      let ms = Date().timeIntervalSince(t0) * 1000
+      if ms > 30 {
+        probeLog("[PerfProbe] ClipboardItemType.isLink \(Int(ms))ms")
+      }
+    }
+    #endif
     guard !item.hasImage, item.item.fileURLs.isEmpty else { return false }
     let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty, text.count < 2_000, let detector = linkDetector else { return false }

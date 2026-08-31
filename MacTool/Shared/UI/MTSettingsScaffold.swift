@@ -6,22 +6,25 @@ import SwiftUI
 /// 迁移各功能页面时都应通过 `MTSettingsScaffold` / `MTSettingsSection` 落地这些常量。
 enum MTSettingsMetrics {
   /// 详情区内容宽度(所有页面统一)。
+  // The legacy clipboard panes still use the Settings package, whose 520pt
+  // content area includes 30pt horizontal padding on each side. Keep the
+  // shared canvas wide enough for those panes instead of clipping them.
   static let contentWidth: CGFloat = 520
 
   /// 侧栏宽度。
-  static let sidebarWidth: CGFloat = 190
+  static let sidebarWidth: CGFloat = 180
 
   /// 窗口固定内容高度。页面内部超出时自行滚动,高度永不驱动窗口尺寸。
-  static let windowContentHeight: CGFloat = 560
+  static let windowContentHeight: CGFloat = 480
 
-  /// 分组卡片之间的垂直间距。
-  static let sectionSpacing: CGFloat = 18
+  /// 分组之间的垂直间距。
+  static let sectionSpacing: CGFloat = 12
 
   /// 内容区四周内边距。
-  static let contentPadding: CGFloat = 20
+  static let contentPadding: CGFloat = 16
 
   /// 表单标签列宽度(标签右对齐,控件左对齐)。
-  static let labelColumnWidth: CGFloat = 160
+  static let labelColumnWidth: CGFloat = 140
 }
 
 /// 页面级脚手架:统一内容宽度 + 内边距 + 垂直滚动。

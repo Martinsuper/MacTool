@@ -20,7 +20,7 @@ final class UnifiedSettings {
   /// 当前选中的页面。`@Observable` 驱动 `SettingsRootView` 的侧栏选择与详情切换。
   @Observable
   final class Selection {
-    var pane: SettingsPaneID = .general
+    var pane: SettingsPaneID = .clipboardGeneral
   }
 
   private let selection = Selection()
@@ -28,29 +28,38 @@ final class UnifiedSettings {
   private lazy var window: NSWindow = makeWindow()
 
   private func makeWindow() -> NSWindow {
-    let root = SettingsRootView(
-      selection: Binding(
-        get: { [selection] in selection.pane },
-        set: { [selection] in selection.pane = $0 }
-      )
-    )
+    let root = SettingsRootView(selection: Binding(
+      get: { [selection] in selection.pane },
+      set: { [selection] in selection.pane = $0 }
+    ))
 
     let window = NSWindow(
       contentRect: .zero,
-      styleMask: [.titled, .closable, .fullSizeContentView],
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
       backing: .buffered,
       defer: false
     )
     window.contentViewController = NSHostingController(rootView: root)
-    window.title = "MacTool 设置"
+    window.title = NSLocalizedString(
+      "settings_window_title",
+      value: "MacTool Settings",
+      comment: "Settings window title"
+    )
     window.titlebarAppearsTransparent = false
     window.isReleasedWhenClosed = false
+    window.identifier = NSUserInterfaceItemIdentifier("mactool-settings-window")
     // 用确定的尺寸(与 SwiftUI 根视图 .frame 一致),不依赖尚未布局完成的 fittingSize。
     window.setContentSize(NSSize(
       width: MTSettingsMetrics.sidebarWidth + MTSettingsMetrics.contentWidth
         + MTSettingsMetrics.contentPadding * 2,
       height: MTSettingsMetrics.windowContentHeight
     ))
+    window.minSize = NSSize(
+      width: MTSettingsMetrics.sidebarWidth + MTSettingsMetrics.contentWidth
+        + MTSettingsMetrics.contentPadding * 2,
+      height: 520
+    )
+    window.setFrameAutosaveName("MacTool.SettingsWindow")
     return window
   }
 
@@ -58,8 +67,8 @@ final class UnifiedSettings {
   /// 参数类型用 `AppSettings.PaneIdentifier`(Settings 包的 typealias)以避开与
   /// `SwiftUI.Settings` 的命名冲突;调用点仍可传 `.launcherApps` 等既有值。
   func show(_ pane: AppSettings.PaneIdentifier? = nil) {
-    if let pane, let mapped = SettingsPaneID(rawValue: pane.rawValue) {
-      selection.pane = mapped
+    if let pane {
+      selection.pane = SettingsPaneID.pane(forLegacy: pane.rawValue)
     }
 
     window.makeKeyAndOrderFront(nil)
@@ -68,13 +77,21 @@ final class UnifiedSettings {
     NSApp.activate(ignoringOtherApps: true)
   }
 
-  /// 确保窗口落在某块屏幕的可见区域内;若在屏幕外(或与所有屏幕都不相交),则居中。
-  /// 修复 SwiftUI 托管窗口在布局时机不定时偶发定位到屏幕外(如 y=-940)的问题。
+  /// 把整个窗口约束在目标屏幕的 visibleFrame 内,避免被 Dock 或菜单栏遮挡。
   private func ensureOnScreen() {
-    let frame = window.frame
-    let visible = NSScreen.screens.contains { $0.visibleFrame.intersects(frame) }
-    if !visible {
-      window.center()
-    }
+    var frame = window.frame
+    guard let screen = window.screen
+      ?? NSScreen.screens.max(by: {
+        $0.visibleFrame.intersection(frame).width * $0.visibleFrame.intersection(frame).height
+          < $1.visibleFrame.intersection(frame).width * $1.visibleFrame.intersection(frame).height
+      })
+      ?? NSScreen.main else { return }
+
+    let visibleFrame = screen.visibleFrame
+    frame.size.width = min(frame.width, visibleFrame.width)
+    frame.size.height = min(frame.height, visibleFrame.height)
+    frame.origin.x = min(max(frame.minX, visibleFrame.minX), visibleFrame.maxX - frame.width)
+    frame.origin.y = min(max(frame.minY, visibleFrame.minY), visibleFrame.maxY - frame.height)
+    window.setFrame(frame, display: true)
   }
 }
