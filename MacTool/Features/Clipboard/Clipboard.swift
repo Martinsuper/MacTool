@@ -82,6 +82,17 @@ class Clipboard {
   }
 
   @MainActor
+  func copyShortcutText(_ string: String) {
+    pasteboard.clearContents()
+    pasteboard.setString(string, forType: .string)
+    pasteboard.setString("", forType: .fromSelf)
+    pasteboard.setString("", forType: .source)
+    changeCount = pasteboard.changeCount
+    sync()
+    Notifier.notify(body: string, sound: .knock)
+  }
+
+  @MainActor
   func copy(_ item: HistoryItem?, removeFormatting: Bool = false) {
     guard let item else { return }
 

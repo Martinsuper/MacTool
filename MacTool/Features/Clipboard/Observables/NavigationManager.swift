@@ -59,7 +59,12 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     markedForMerge.removeAll()
   }
 
+  var selectedShortcutPhraseCandidate: ShortcutPhraseCandidate?
+
   var leadSelection: UUID? {
+    if let candidate = selectedShortcutPhraseCandidate {
+      return candidate.id
+    }
     if let item = leadHistoryItem {
       return item.id
     }
@@ -111,7 +116,9 @@ class NavigationManager { // swiftlint:disable:this type_body_length
   }
 
   func select(id: UUID) {
-    if let item = history.item(withID: id) {
+    if let candidate = history.shortcutPhraseCandidates.first(where: { $0.id == id }) {
+      select(shortcutPhraseCandidate: candidate)
+    } else if let item = history.item(withID: id) {
       select(item: item, footerItem: nil)
     } else if let item = footer.items.first(where: { $0.id == id }) {
       select(item: nil, footerItem: item)
@@ -125,6 +132,20 @@ class NavigationManager { // swiftlint:disable:this type_body_length
       selectWithoutScrolling(item: item, footerItem: footerItem)
       scroll(to: item?.id, item: item)
     }
+  }
+
+  func select(shortcutPhraseCandidate: ShortcutPhraseCandidate) {
+    withTransaction(Transaction()) {
+      selectedShortcutPhraseCandidate = shortcutPhraseCandidate
+      leadHistoryItem = nil
+      selection = .init()
+      footer.selectedItem = nil
+      scrollTarget = shortcutPhraseCandidate.id
+    }
+  }
+
+  func isSelected(_ shortcutPhraseCandidate: ShortcutPhraseCandidate) -> Bool {
+    return selectedShortcutPhraseCandidate?.id == shortcutPhraseCandidate.id
   }
 
   func addToSelection(item: HistoryItemDecorator) {
@@ -181,6 +202,8 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     if let stack = history.pasteStack,
        stack.id == id {
       selectWithoutScrolling(item: nil, footerItem: nil)
+    } else if let candidate = history.shortcutPhraseCandidates.first(where: { $0.id == id }) {
+      select(shortcutPhraseCandidate: candidate)
     } else if let item = history.item(withID: id) {
       if !isMultiSelectInProgress {
         selectWithoutScrolling(item: item, footerItem: nil)
@@ -201,6 +224,7 @@ class NavigationManager { // swiftlint:disable:this type_body_length
     } else if let footerItem = footerItem {
       selectInFooter(footerItem)
     } else {
+      selectedShortcutPhraseCandidate = nil
       leadHistoryItem = nil
       selection = .init()
       footer.selectedItem = nil
@@ -208,12 +232,14 @@ class NavigationManager { // swiftlint:disable:this type_body_length
   }
 
   private func selectInHistory(_ item: HistoryItemDecorator) {
+    selectedShortcutPhraseCandidate = nil
     leadHistoryItem = item
     selection = .init(items: [item])
     footer.selectedItem = nil
   }
 
   private func selectInFooter(_ item: FooterItem) {
+    selectedShortcutPhraseCandidate = nil
     leadHistoryItem = nil
     if !isMultiSelectInProgress {
       selection = .init()
@@ -240,7 +266,11 @@ class NavigationManager { // swiftlint:disable:this type_body_length
   }
 
   func highlightFirst() {
-    if let item = history.firstVisibleItem {
+    if let candidate = history.shortcutPhraseCandidates.first {
+      isKeyboardNavigating = true
+      isManualMultiSelect = false
+      select(shortcutPhraseCandidate: candidate)
+    } else if let item = history.firstVisibleItem {
       selectFromKeyboardNavigation(item: item)
     } else {
       selectFromKeyboardNavigation(item: nil)
@@ -250,9 +280,17 @@ class NavigationManager { // swiftlint:disable:this type_body_length
   func highlightPrevious() {
     guard let lead = leadSelection else { return }
 
-    if let historyItem = history.firstVisibleItem(where: { $0.id == lead }) {
+    if let candidateIndex = history.shortcutPhraseCandidates.firstIndex(where: { $0.id == lead }) {
+      if candidateIndex > 0 {
+        select(shortcutPhraseCandidate: history.shortcutPhraseCandidates[candidateIndex - 1])
+      } else {
+        highlightFirst()
+      }
+    } else if let historyItem = history.firstVisibleItem(where: { $0.id == lead }) {
       if let nextItem = history.visibleItem(before: historyItem) {
         selectFromKeyboardNavigation(item: nextItem)
+      } else if let candidate = history.shortcutPhraseCandidates.last {
+        select(shortcutPhraseCandidate: candidate)
       } else if history.pasteStack != nil {
         selectWithoutScrolling(item: nil)
       } else {
@@ -263,6 +301,8 @@ class NavigationManager { // swiftlint:disable:this type_body_length
         selectFromKeyboardNavigation(footerItem: nextItem)
       } else if let nextItem = history.lastVisibleItem {
         selectFromKeyboardNavigation(item: nextItem)
+      } else if let candidate = history.shortcutPhraseCandidates.last {
+        select(shortcutPhraseCandidate: candidate)
       }
     }
   }
@@ -275,7 +315,17 @@ class NavigationManager { // swiftlint:disable:this type_body_length
       return
     }
 
-    if let historyItem = history.firstVisibleItem(where: { $0.id == lead }) {
+    if let candidateIndex = history.shortcutPhraseCandidates.firstIndex(where: { $0.id == lead }) {
+      if candidateIndex + 1 < history.shortcutPhraseCandidates.count {
+        select(shortcutPhraseCandidate: history.shortcutPhraseCandidates[candidateIndex + 1])
+      } else if let item = history.firstVisibleItem {
+        selectFromKeyboardNavigation(item: item)
+      } else if let item = footer.firstVisibleItem {
+        selectFromKeyboardNavigation(footerItem: item)
+      } else if allowCycle {
+        highlightFirst()
+      }
+    } else if let historyItem = history.firstVisibleItem(where: { $0.id == lead }) {
       if let nextItem = history.visibleItem(after: historyItem) {
         selectFromKeyboardNavigation(item: nextItem)
       } else if let nextItem = footer.firstVisibleItem {
@@ -289,7 +339,6 @@ class NavigationManager { // swiftlint:disable:this type_body_length
       } else if let nextItem = footer.firstVisibleItem {
         selectFromKeyboardNavigation(footerItem: nextItem)
       } else if allowCycle {
-        // End of footer; cycle to the beginning
         highlightFirst()
       }
     }
@@ -307,8 +356,12 @@ class NavigationManager { // swiftlint:disable:this type_body_length
       }
     } else if footer.selectedItem != nil {
       selectFromKeyboardNavigation(footerItem: footer.lastVisibleItem)
-    } else {
-      selectFromKeyboardNavigation(footerItem: footer.firstVisibleItem)
+    } else if let item = footer.firstVisibleItem {
+      selectFromKeyboardNavigation(footerItem: item)
+    } else if let item = history.lastVisibleItem {
+      selectFromKeyboardNavigation(item: item)
+    } else if let candidate = history.shortcutPhraseCandidates.last {
+      select(shortcutPhraseCandidate: candidate)
     }
   }
 

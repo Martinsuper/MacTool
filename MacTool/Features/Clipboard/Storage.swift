@@ -38,6 +38,8 @@ class Storage {
         HistoryItemContent.self,
         ClipboardCollection.self,
         ClipboardCollectionMembership.self,
+        ShortcutPhrase.self,
+        ShortcutPhraseCandidate.self,
         configurations: config
       )
     } catch let error {

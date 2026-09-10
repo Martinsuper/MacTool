@@ -254,6 +254,8 @@ private struct CompleteHistoryPanel: View {
           CollectionItemsView(collection: selectedCollection)
             .frame(maxHeight: .infinity, alignment: .top)
         } else {
+          ShortcutPhraseCandidatesView(candidates: appState.history.shortcutPhraseCandidates)
+
           HistoryListView(
             searchQuery: $searchQuery,
             searchFocused: searchFocused,

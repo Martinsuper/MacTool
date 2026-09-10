@@ -63,7 +63,9 @@ final class AppState {
 
   @MainActor
   func select() {
-    if !navigator.selection.isEmpty {
+    if let shortcutPhraseCandidate = navigator.selectedShortcutPhraseCandidate {
+      history.select(shortcutPhraseCandidate)
+    } else if !navigator.selection.isEmpty {
       if navigator.isMultiSelectInProgress {
         navigator.isManualMultiSelect = false
         history.startPasteStack(selection: &navigator.selection)

@@ -6,6 +6,7 @@ final class MacToolUITests: XCTestCase {
     case clipboardStorage
     case clipboardRules
     case clipboardPins
+    case clipboardQuickPhrases
     case clipboardAppearance
     case input
     case launcher
@@ -33,6 +34,40 @@ final class MacToolUITests: XCTestCase {
         "Could not open \(page.rawValue)"
       )
     }
+  }
+
+  func testQuickPhraseManagement() throws {
+    let app = XCUIApplication()
+    app.launchArguments = [
+      "--ui-test-mode", "--ui-test-open-settings", "enable-testing",
+      "-AppleLanguages", "(en)", "-AppleLocale", "en_US"
+    ]
+    app.launch()
+
+    navigate(
+      app,
+      sidebarIdentifier: "settings-sidebar-clipboardQuickPhrases",
+      expectedHubIdentifier: "settings-page-clipboardQuickPhrases"
+    )
+
+    let add = element("quick-phrase-add", in: app)
+    XCTAssertTrue(add.waitForExistence(timeout: 2))
+    add.click()
+
+    let trigger = element("quick-phrase-trigger", in: app)
+    let candidate = element("quick-phrase-candidate-0", in: app)
+    XCTAssertTrue(trigger.waitForExistence(timeout: 2))
+    XCTAssertTrue(candidate.exists)
+    trigger.click()
+    trigger.typeText("duanluyao")
+    candidate.click()
+    candidate.typeText("duanluyao1")
+    element("quick-phrase-save", in: app).click()
+    XCTAssertFalse(trigger.exists, "保存后编辑页应关闭")
+
+    let count = element("quick-phrase-count", in: app)
+    XCTAssertTrue(count.waitForExistence(timeout: 2))
+    XCTAssertEqual(count.value as? String, "1 条")
   }
 
   /// 逐页视觉审计：只做导航，不修改任何开关或用户偏好。

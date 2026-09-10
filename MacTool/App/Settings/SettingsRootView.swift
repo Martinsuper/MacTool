@@ -57,6 +57,13 @@ struct SettingsRootView: View {
           .modelContainer(Storage.shared.container)
           .mtLegacySettingsSurface()
       }
+    case .clipboardQuickPhrases:
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        QuickPhrasesSettingsPane()
+          .environment(AppState.shared)
+          .modelContainer(Storage.shared.container)
+          .mtLegacySettingsSurface()
+      }
     case .clipboardAppearance:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
         AppearanceSettingsPane().mtLegacySettingsSurface()

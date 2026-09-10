@@ -22,6 +22,13 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
   }
   var pasteStack: PasteStack?
   var collections: [ClipboardCollection] = []
+  var shortcutPhrases: [ShortcutPhrase] = []
+
+  var shortcutPhraseCandidates: [ShortcutPhraseCandidate] {
+    let normalizedQuery = ShortcutPhrase.normalize(searchQuery)
+    guard !normalizedQuery.isEmpty else { return [] }
+    return shortcutPhrases.first(where: { $0.normalizedTrigger == normalizedQuery })?.sortedCandidates ?? []
+  }
 
   // O(1) id → item lookup, kept in sync with `items`. Used by hover selection
   // which fires on every row the cursor passes over.
@@ -166,6 +173,7 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     collections = try Storage.shared.context.fetch(FetchDescriptor<ClipboardCollection>(
       sortBy: [SortDescriptor(\ClipboardCollection.name)]
     ))
+    try reloadShortcutPhrases()
 
     trimStoredHistory(to: Defaults[.size])
 
@@ -173,6 +181,13 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     Task {
       AppState.shared.popup.needsResize = true
     }
+  }
+
+  func reloadShortcutPhrases() throws {
+    shortcutPhrases = try Storage.shared.context.fetch(FetchDescriptor<ShortcutPhrase>(
+      sortBy: [SortDescriptor(\ShortcutPhrase.createdAt)]
+    ))
+    AppState.shared.popup.needsResize = true
   }
 
   func createCollection(named name: String) -> ClipboardCollection? {
@@ -493,6 +508,28 @@ class History: ItemsContainer { // swiftlint:disable:this type_body_length
     return NSApp.currentEvent?.modifierFlags
       .intersection(.deviceIndependentFlagsMask)
       .subtracting([.capsLock, .numericPad, .function]) ?? []
+  }
+
+  @MainActor
+  func select(_ shortcutPhraseCandidate: ShortcutPhraseCandidate) {
+    let modifierFlags = currentModifierFlags()
+    let action = HistoryItemAction(modifierFlags)
+    guard modifierFlags.isEmpty || action != .unknown else { return }
+
+    AppState.shared.popup.close()
+    Clipboard.shared.copyShortcutText(shortcutPhraseCandidate.content)
+
+    if modifierFlags.isEmpty {
+      if Defaults[.pasteByDefault] {
+        Clipboard.shared.paste()
+      }
+    } else if action != .copy {
+      Clipboard.shared.paste()
+    }
+
+    Task {
+      searchQuery = ""
+    }
   }
 
   @MainActor

@@ -5,6 +5,7 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
   case clipboardStorage
   case clipboardRules
   case clipboardPins
+  case clipboardQuickPhrases
   case clipboardAppearance
   case input
   case launcher
@@ -33,7 +34,7 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
 
   var group: Group {
     switch self {
-    case .clipboardGeneral, .clipboardStorage, .clipboardRules, .clipboardPins, .clipboardAppearance:
+    case .clipboardGeneral, .clipboardStorage, .clipboardRules, .clipboardPins, .clipboardQuickPhrases, .clipboardAppearance:
       return .clipboard
     case .input:
       return .input
@@ -50,6 +51,7 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .clipboardStorage: return appLocalized("settings_storage", "Storage")
     case .clipboardRules: return appLocalized("settings_rules", "Rules")
     case .clipboardPins: return appLocalized("settings_pins", "Pinned Items")
+    case .clipboardQuickPhrases: return appLocalized("settings_quick_phrases", "Quick Phrases")
     case .clipboardAppearance: return appLocalized("settings_appearance", "Appearance")
     case .input: return appLocalized("settings_input", "Mouse & Scrolling")
     case .launcher: return appLocalized("settings_launcher", "Launcher")
@@ -64,6 +66,7 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .clipboardStorage: return "externaldrive"
     case .clipboardRules: return "line.3.horizontal.decrease.circle"
     case .clipboardPins: return "pin"
+    case .clipboardQuickPhrases: return "text.badge.plus"
     case .clipboardAppearance: return "paintbrush"
     case .input: return "computermouse"
     case .launcher: return "app.dashed"
