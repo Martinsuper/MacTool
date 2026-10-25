@@ -57,7 +57,7 @@ final class UnifiedSettings {
     window.minSize = NSSize(
       width: MTSettingsMetrics.sidebarWidth + MTSettingsMetrics.contentWidth
         + MTSettingsMetrics.contentPadding * 2,
-      height: 520
+      height: MTSettingsMetrics.windowContentHeight
     )
     window.setFrameAutosaveName("MacTool.SettingsWindow")
     return window

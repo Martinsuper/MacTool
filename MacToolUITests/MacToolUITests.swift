@@ -9,7 +9,9 @@ final class MacToolUITests: XCTestCase {
     case clipboardQuickPhrases
     case clipboardAppearance
     case input
+    case buttons
     case launcher
+    case launcherShortcuts
     case menuBarGeneral
     case about
   }

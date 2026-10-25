@@ -28,21 +28,25 @@ struct MTSettingsSection<Content: View>: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 5) {
+    VStack(alignment: .leading, spacing: 9) {
       if let title {
         Text(title)
-          .font(.system(size: 12, weight: .medium))
+          .font(.system(size: 12, weight: .semibold))
           .foregroundStyle(.secondary)
       }
 
       VStack(alignment: .leading, spacing: 10) {
         content
       }
-      .padding(.vertical, 10)
-      .padding(.horizontal, 12)
+      .padding(.vertical, 16)
+      .padding(.horizontal, 18)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(Color(nsColor: .controlBackgroundColor).opacity(0.55), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+      .background(Color(nsColor: .controlBackgroundColor).opacity(0.85), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
+      .overlay {
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+          .strokeBorder(Color(nsColor: .separatorColor).opacity(0.25), lineWidth: 0.5)
+      }
       if let footer {
         Text(footer)
           .font(.system(size: 11))

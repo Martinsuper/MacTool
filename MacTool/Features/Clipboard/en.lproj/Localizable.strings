@@ -173,3 +173,10 @@
 "menu_panel_resume_tracking_detail" = "Start recording new clipboard copies again";
 "menu_panel_open_settings" = "Open Settings";
 "menu_panel_close" = "Close Menu";
+
+/* Unified settings navigation */
+"settings_group_input" = "Mouse & Trackpad";
+"settings_group_quick_access" = "Quick Launch";
+"settings_group_general" = "Application";
+"settings_launcher_apps" = "Applications";
+"settings_launcher_shortcuts" = "Launch & Shortcuts";

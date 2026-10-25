@@ -94,6 +94,7 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // 每个功能一个启用开关(设置统一到下方的「设置…」窗口)。
+    let featuresMenu = NSMenu(title: "功能开关")
     for feature in features {
       let featureItem = NSMenuItem(
         title: feature.title,
@@ -103,10 +104,14 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
       featureItem.target = self
       featureItem.state = feature.isEnabled ? .on : .off
       featureItem.representedObject = feature.id.rawValue
-      menu.addItem(featureItem)
+      featuresMenu.addItem(featureItem)
     }
 
     menu.addItem(.separator())
+
+    let featuresItem = NSMenuItem(title: "功能开关", action: nil, keyEquivalent: "")
+    featuresItem.submenu = featuresMenu
+    menu.insertItem(featuresItem, at: menu.items.count - 1)
 
     // 统一设置入口
     let settingsItem = NSMenuItem(

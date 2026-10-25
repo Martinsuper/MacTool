@@ -8,7 +8,9 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
   case clipboardQuickPhrases
   case clipboardAppearance
   case input
+  case buttons
   case launcher
+  case launcherShortcuts
   case menuBarGeneral
   case about
 
@@ -25,8 +27,8 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     var title: String {
       switch self {
       case .clipboard: return appLocalized("settings_group_clipboard", "Clipboard")
-      case .input: return appLocalized("settings_group_input", "Input")
-      case .quickAccess: return appLocalized("settings_group_quick_access", "Quick Access")
+      case .input: return appLocalized("settings_group_input", "Mouse & Trackpad")
+      case .quickAccess: return appLocalized("settings_group_quick_access", "Quick Launch")
       case .general: return appLocalized("settings_group_general", "General")
       }
     }
@@ -36,11 +38,11 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     switch self {
     case .clipboardGeneral, .clipboardStorage, .clipboardRules, .clipboardPins, .clipboardQuickPhrases, .clipboardAppearance:
       return .clipboard
-    case .input:
+    case .input, .buttons:
       return .input
-    case .launcher, .menuBarGeneral:
+    case .launcher, .launcherShortcuts:
       return .quickAccess
-    case .about:
+    case .menuBarGeneral, .about:
       return .general
     }
   }
@@ -53,8 +55,10 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .clipboardPins: return appLocalized("settings_pins", "Pinned Items")
     case .clipboardQuickPhrases: return appLocalized("settings_quick_phrases", "Quick Phrases")
     case .clipboardAppearance: return appLocalized("settings_appearance", "Appearance")
-    case .input: return appLocalized("settings_input", "Mouse & Scrolling")
-    case .launcher: return appLocalized("settings_launcher", "Launcher")
+    case .input: return appLocalized("settings_scrolling", "Scrolling")
+    case .buttons: return appLocalized("settings_buttons", "Mouse Buttons")
+    case .launcher: return appLocalized("settings_launcher_apps", "Applications")
+    case .launcherShortcuts: return appLocalized("settings_launcher_shortcuts", "Launch & Shortcuts")
     case .menuBarGeneral: return appLocalized("settings_menu_bar", "Menu Bar")
     case .about: return appLocalized("settings_about", "About")
     }
@@ -69,7 +73,9 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .clipboardQuickPhrases: return "text.badge.plus"
     case .clipboardAppearance: return "paintbrush"
     case .input: return "computermouse"
-    case .launcher: return "app.dashed"
+    case .buttons: return "cursorarrow.click.2"
+    case .launcher: return "square.grid.2x2"
+    case .launcherShortcuts: return "command"
     case .menuBarGeneral: return "menubar.rectangle"
     case .about: return "info.circle"
     }
@@ -82,8 +88,10 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case "ignore", "advanced": return .clipboardRules
     case "pins": return .clipboardPins
     case "appearance": return .clipboardAppearance
-    case "scrollScrolling", "scrollButtons": return .input
-    case "launcherApps", "launcherGeneral": return .launcher
+    case "scrollScrolling": return .input
+    case "scrollButtons": return .buttons
+    case "launcherApps": return .launcher
+    case "launcherGeneral": return .launcherShortcuts
     case "menuBarGeneral": return .menuBarGeneral
     default: return .clipboardGeneral
     }

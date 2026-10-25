@@ -75,6 +75,32 @@ struct MenuBarSettingsView: View {
         .disabled(!isShortcutSet)
     }
 
+    MTSettingsSection("图标") {
+      Toggle("启用「移除」图标", isOn: $removeIconEnabled)
+        .onChange(of: removeIconEnabled) { _, v in MenuBarIcons.shared.enableRemoveIcon = v }
+
+      Toggle("同时显示图标与菜单", isOn: $showIconAndMenu)
+        .onChange(of: showIconAndMenu) { _, v in MenuBarIcons.shared.enableIconAndMenu = v }
+
+      MTSettingsRow("图标字号") {
+        Picker("", selection: $iconSize) {
+          ForEach(fontSizeOptions, id: \.self) { s in Text("\(s) px").tag(s) }
+        }
+        .labelsHidden()
+        .frame(width: 100)
+        .onChange(of: iconSize) { _, v in MenuBarIcons.shared.iconFontSize = v }
+      }
+
+      MTSettingsRow("图标间距") {
+        Picker("", selection: $buttonPadding) {
+          ForEach(paddingOptions, id: \.self) { p in Text("\(Int(p)) px").tag(p) }
+        }
+        .labelsHidden()
+        .frame(width: 100)
+        .onChange(of: buttonPadding) { _, v in MenuBarIcons.shared.buttonPadding = v }
+      }
+    }
+    DisclosureGroup("高级 · 菜单栏诊断") {
     MTSettingsSection("实验性：指定图标诊断", footer: "仅扫描系统菜单栏可访问性元素及其可写属性，不会修改或隐藏任何图标。") {
       MTSettingsRow("辅助功能权限") {
         Text(hasAccessibilityPermission ? "已授权" : "未授权")
@@ -114,32 +140,8 @@ struct MenuBarSettingsView: View {
         }
       }
     }
-
-    MTSettingsSection("图标") {
-      Toggle("启用「移除」图标", isOn: $removeIconEnabled)
-        .onChange(of: removeIconEnabled) { _, v in MenuBarIcons.shared.enableRemoveIcon = v }
-
-      Toggle("同时显示图标与菜单", isOn: $showIconAndMenu)
-        .onChange(of: showIconAndMenu) { _, v in MenuBarIcons.shared.enableIconAndMenu = v }
-
-      MTSettingsRow("图标字号") {
-        Picker("", selection: $iconSize) {
-          ForEach(fontSizeOptions, id: \.self) { s in Text("\(s) px").tag(s) }
-        }
-        .labelsHidden()
-        .frame(width: 100)
-        .onChange(of: iconSize) { _, v in MenuBarIcons.shared.iconFontSize = v }
-      }
-
-      MTSettingsRow("图标间距") {
-        Picker("", selection: $buttonPadding) {
-          ForEach(paddingOptions, id: \.self) { p in Text("\(Int(p)) px").tag(p) }
-        }
-        .labelsHidden()
-        .frame(width: 100)
-        .onChange(of: buttonPadding) { _, v in MenuBarIcons.shared.buttonPadding = v }
-      }
     }
+
   }
 
   private func scanMenuBarItems() {

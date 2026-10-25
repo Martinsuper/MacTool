@@ -114,3 +114,14 @@
 "menu_panel_resume_tracking_detail" = "继续记录新的复制内容";
 "menu_panel_open_settings" = "打开设置";
 "menu_panel_close" = "关闭菜单";
+
+/* Unified settings navigation */
+"settings_group_input" = "鼠标与触控";
+"settings_group_quick_access" = "快捷启动";
+"settings_group_general" = "应用";
+"settings_launcher_apps" = "应用列表";
+"settings_launcher_shortcuts" = "启动与快捷键";
+
+"settings_rules" = "隐私与规则";
+"settings_quick_phrases" = "快捷短语";
+"settings_menu_bar" = "菜单栏";
