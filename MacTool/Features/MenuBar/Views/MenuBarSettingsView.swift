@@ -19,14 +19,10 @@ struct MenuBarSettingsView: View {
   @Default(.hideAfterDelay) private var hideAfterDelaySeconds
   @Default(.noIconMode) private var noIconMode
   @Default(.removeIconEnabled) private var removeIconEnabled
-  @Default(.showIconAndMenuEnabled) private var showIconAndMenu
   @Default(.smartRevealEnabled) private var smartReveal
   @Default(.iconSize) private var iconSize
   @Default(.buttonPadding) private var buttonPadding
   @Default(.isShortcutSet) private var isShortcutSet
-  @State private var hasAccessibilityPermission = AXIsProcessTrusted()
-  @State private var accessibilityItems: [MenuBarAccessibilityItem] = []
-  @State private var scanError: String?
   /// 嵌入中心页时为 true:跳过自带 scaffold,只返回 sections,由 hub 统一滚动。
   var embedded: Bool = false
 
@@ -75,12 +71,10 @@ struct MenuBarSettingsView: View {
         .disabled(!isShortcutSet)
     }
 
-    MTSettingsSection("图标") {
-      Toggle("启用「移除」图标", isOn: $removeIconEnabled)
+    DisclosureGroup("更多 · 分隔区布局") {
+    MTSettingsSection("分隔区") {
+      Toggle("显示额外的图标分隔区", isOn: $removeIconEnabled)
         .onChange(of: removeIconEnabled) { _, v in MenuBarIcons.shared.enableRemoveIcon = v }
-
-      Toggle("同时显示图标与菜单", isOn: $showIconAndMenu)
-        .onChange(of: showIconAndMenu) { _, v in MenuBarIcons.shared.enableIconAndMenu = v }
 
       MTSettingsRow("图标字号") {
         Picker("", selection: $iconSize) {
@@ -100,58 +94,7 @@ struct MenuBarSettingsView: View {
         .onChange(of: buttonPadding) { _, v in MenuBarIcons.shared.buttonPadding = v }
       }
     }
-    DisclosureGroup("高级 · 菜单栏诊断") {
-    MTSettingsSection("实验性：指定图标诊断", footer: "仅扫描系统菜单栏可访问性元素及其可写属性，不会修改或隐藏任何图标。") {
-      MTSettingsRow("辅助功能权限") {
-        Text(hasAccessibilityPermission ? "已授权" : "未授权")
-          .foregroundStyle(hasAccessibilityPermission ? .green : .secondary)
       }
-
-      HStack {
-        Button(hasAccessibilityPermission ? "扫描当前菜单栏图标" : "打开系统设置授权") {
-          if hasAccessibilityPermission {
-            scanMenuBarItems()
-          } else {
-            Utils.requireAccessibilityPermissions()
-            hasAccessibilityPermission = AXIsProcessTrusted()
-          }
-        }
-
-        if !hasAccessibilityPermission {
-          Button("重新检测") {
-            hasAccessibilityPermission = AXIsProcessTrusted()
-          }
-          .buttonStyle(.link)
-        }
-      }
-
-      if let scanError {
-        Text(scanError)
-          .font(.caption)
-          .foregroundStyle(.red)
-      }
-
-      ForEach(accessibilityItems) { item in
-        VStack(alignment: .leading, spacing: 2) {
-          Text(item.name)
-          Text("\(item.role) · x: \(Int(item.position.x)) · \(item.writableAttributes.isEmpty ? "无可写候选属性" : item.writableAttributes.joined(separator: ", "))")
-            .font(.caption)
-            .foregroundStyle(.secondary)
-        }
-      }
-    }
-    }
-
-  }
-
-  private func scanMenuBarItems() {
-    do {
-      accessibilityItems = try MenuBarAccessibilityInspector.scan()
-      scanError = nil
-    } catch {
-      accessibilityItems = []
-      scanError = error.localizedDescription
-    }
   }
 
   var body: some View {

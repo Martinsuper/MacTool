@@ -70,24 +70,7 @@ class Footer: ItemsContainer {
         Task { @MainActor in
           AppState.shared.openPreferences()
         }
-      },
-            FooterItem(
-                title: "about",
-                help: "about_tooltip"
-            ) {
-                Task { @MainActor in
-                    AppState.shared.openAbout()
-                }
-            },
-      FooterItem(
-        title: "quit",
-                shortcuts: [KeyShortcut(key: .q)],
-                help: "quit_tooltip"
-            ) {
-                Task { @MainActor in
-                    AppState.shared.quit()
-                }
-            }
+      }
     ]
   }
 }

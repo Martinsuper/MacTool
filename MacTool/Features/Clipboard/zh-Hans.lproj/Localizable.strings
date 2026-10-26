@@ -120,7 +120,7 @@
 "settings_group_quick_access" = "快捷启动";
 "settings_group_general" = "应用";
 "settings_launcher_apps" = "应用列表";
-"settings_launcher_shortcuts" = "启动与快捷键";
+"settings_launcher_shortcuts" = "快捷键与行为";
 
 "settings_rules" = "隐私与规则";
 "settings_quick_phrases" = "快捷短语";

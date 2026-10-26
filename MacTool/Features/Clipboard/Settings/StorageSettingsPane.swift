@@ -70,8 +70,8 @@ struct StorageSettingsPane: View {
   }()
 
   var body: some View {
-    Settings.Container(contentWidth: 520) {
-      Settings.Section(
+    VStack(alignment: .leading, spacing: MTSettingsMetrics.sectionSpacing) {
+      MTSettingsFormSection(
         bottomDivider: true,
         label: { Text("Save", tableName: "StorageSettings") }
       ) {
@@ -92,7 +92,7 @@ struct StorageSettingsPane: View {
           .foregroundStyle(.gray)
       }
 
-      Settings.Section(label: { Text("Size", tableName: "StorageSettings") }) {
+      MTSettingsFormSection(label: { Text("Size", tableName: "StorageSettings") }) {
         HStack {
           TextField("", value: $size, formatter: sizeFormatter)
             .frame(width: 80)
@@ -109,7 +109,7 @@ struct StorageSettingsPane: View {
         }
       }
 
-      Settings.Section(label: { Text("SortBy", tableName: "StorageSettings") }) {
+      MTSettingsFormSection(label: { Text("SortBy", tableName: "StorageSettings") }) {
         Picker("", selection: $sortBy) {
           ForEach(Sorter.By.allCases) { mode in
             Text(mode.description)

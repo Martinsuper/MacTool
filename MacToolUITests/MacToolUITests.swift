@@ -2,6 +2,8 @@ import XCTest
 
 final class MacToolUITests: XCTestCase {
   private enum SettingsPage: String, CaseIterable {
+    case appGeneral
+    case permissions
     case clipboardGeneral
     case clipboardStorage
     case clipboardRules
@@ -28,14 +30,26 @@ final class MacToolUITests: XCTestCase {
     XCTAssertTrue(element("mactool-settings-window", in: app).waitForExistence(timeout: 5))
 
     for page in SettingsPage.allCases {
-      let sidebar = element("settings-sidebar-\(page.rawValue)", in: app)
-      XCTAssertTrue(sidebar.waitForExistence(timeout: 2), "Missing \(page.rawValue)")
-      sidebar.click()
+      openPage(page.rawValue, in: app)
       XCTAssertTrue(
         element("settings-page-\(page.rawValue)", in: app).waitForExistence(timeout: 2),
         "Could not open \(page.rawValue)"
       )
     }
+  }
+
+  func testUnifiedPermissionCenterAndOverview() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-test-mode", "--ui-test-open-settings", "enable-testing"]
+    app.launch()
+    XCTAssertTrue(element("feature-toggle-clipboard", in: app).waitForExistence(timeout: 5))
+    XCTAssertTrue(element("feature-toggle-scroll", in: app).exists)
+    element("overview-permissions", in: app).click()
+    XCTAssertTrue(element("settings-page-permissions", in: app).waitForExistence(timeout: 2))
+    XCTAssertTrue(element("permissions-accessibility-settings", in: app).exists)
+    XCTAssertTrue(element("permissions-refresh", in: app).exists)
+    element("permissions-refresh", in: app).click()
+    XCTAssertEqual(app.windows.count, 1, "Permission checks must not open another window")
   }
 
   func testQuickPhraseManagement() throws {
@@ -82,12 +96,10 @@ final class MacToolUITests: XCTestCase {
     XCTAssertTrue(element("mactool-settings-window", in: app).waitForExistence(timeout: 5))
 
     for (index, page) in SettingsPage.allCases.enumerated() {
-      let sidebar = element("settings-sidebar-\(page.rawValue)", in: app)
-      XCTAssertTrue(sidebar.waitForExistence(timeout: 2), "Missing \(page.rawValue)")
-      sidebar.click()
+      openPage(page.rawValue, in: app)
       XCTAssertTrue(element("settings-page-\(page.rawValue)", in: app).waitForExistence(timeout: 2))
 
-      if page == .input {
+      if page == .buttons {
         XCTAssertTrue(element("scroll-add-button-binding", in: app).waitForExistence(timeout: 2))
         element("scroll-add-button-binding", in: app).click()
         XCTAssertTrue(element("scroll-record-button-trigger", in: app).waitForExistence(timeout: 2))
@@ -134,13 +146,24 @@ final class MacToolUITests: XCTestCase {
     sidebarIdentifier: String,
     expectedHubIdentifier: String
   ) {
-    let sidebarItem = element(sidebarIdentifier, in: app)
-    XCTAssertTrue(sidebarItem.waitForExistence(timeout: 2), "Missing \(sidebarIdentifier)")
-    sidebarItem.click()
+    openPage(String(sidebarIdentifier.dropFirst("settings-sidebar-".count)), in: app)
     XCTAssertTrue(
       element(expectedHubIdentifier, in: app).waitForExistence(timeout: 2),
       "Could not open \(expectedHubIdentifier)"
     )
+  }
+
+  private func openPage(_ page: String, in app: XCUIApplication) {
+    let root: String
+    if page.hasPrefix("clipboard") { root = "clipboardGeneral" }
+    else if page == "launcherShortcuts" { root = "launcher" }
+    else if page == "buttons" { root = "input" }
+    else { root = page }
+    let sidebar = element("settings-sidebar-\(root)", in: app)
+    XCTAssertTrue(sidebar.waitForExistence(timeout: 2), "Missing \(root)")
+    sidebar.click()
+    let tab = element("settings-tab-\(page)", in: app)
+    if tab.exists { tab.click() }
   }
 
   private func capture(_ name: String, app: XCUIApplication) {

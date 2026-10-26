@@ -42,7 +42,6 @@ final class ScrollController: NSObject, Feature {
         ShortcutExecutor.shared.modifierFlagsProvider = InputProcessor.shared
         LogiUsageBootstrap.installOptionsObservers()
         LogiUsageBootstrap.refreshAll()
-        UpdateManager.shared.scheduleCheckOnAppStartIfNeeded()
 
         booted = true
 
@@ -172,6 +171,12 @@ final class ScrollController: NSObject, Feature {
 
     // 检查是否有访问 accessibility 权限, 如果有则启动滚动处理, 并结束计时器
     @objc func startWithAccessibilityPermissionsChecker(_ timer: Timer?) {
+        guard booted, isEnabled else {
+            timer?.invalidate()
+            permissionRecoveryTimer?.invalidate()
+            permissionRecoveryTimer = nil
+            return
+        }
         if let validTimer = timer {
             if Utils.isHadAccessibilityPermissions() {
                 validTimer.invalidate()
@@ -188,11 +193,10 @@ final class ScrollController: NSObject, Feature {
                 ButtonCore.shared.enable()
                 LogiCenter.shared.start()
             } else {
-                // 如果应用不在辅助权限列表内, 则弹出引导窗口(SwiftUI)
-                ScrollIntroductionWindow.show()
+                // Permission status is explained in the shared settings, without a startup modal.
                 permissionRecoveryTimer?.invalidate()
                 permissionRecoveryTimer = Timer.scheduledTimer(
-                    timeInterval: 10.0,
+                    timeInterval: 2.0,
                     target: self,
                     selector: #selector(startWithAccessibilityPermissionsChecker(_:)),
                     userInfo: nil,
@@ -243,18 +247,18 @@ final class ScrollController: NSObject, Feature {
     /// 对该设备发送 HID 报文。
     @objc private func handleHIDDeviceAccessDenied() {
         guard isEnabled, Utils.isHadAccessibilityPermissions() else { return }
-        ScrollIntroductionWindow.show(.inputMonitoring)
+        AppPermissions.shared.reportDeviceAccessDenied()
     }
 
     @objc private func retryHIDDeviceAccess() {
         guard isEnabled else { return }
         guard Utils.isHadAccessibilityPermissions() else {
-            ScrollIntroductionWindow.show(.accessibility)
+            AppPermissions.shared.refresh()
             return
         }
 
         // Recreate the manager so macOS evaluates the newly granted TCC decision.
-        ScrollIntroductionWindow.close()
+        AppPermissions.shared.markDeviceAccessRecovered()
         LogiCenter.shared.stop()
         LogiCenter.shared.start()
     }

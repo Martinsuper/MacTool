@@ -74,9 +74,8 @@ final class LauncherController: NSObject, Feature {
     guard !started else { return }
     started = true
     registerAppShortcuts()
-    if defaults[.enableMenuBarIconShowHideKey] {
-      registerMenubarIconShortcut()
-    }
+    // The former icon hotkey has no role in the unified MacTool menu.
+    KeyboardShortcuts.disable(.launcherToggleMenuBarIcon)
     shortcutEnableMonitor()
   }
 
@@ -84,7 +83,7 @@ final class LauncherController: NSObject, Feature {
     guard started else { return }
     started = false
     unregisterAppShortcuts()
-    unregisterMenubarIconShortcut()
+    KeyboardShortcuts.disable(.launcherToggleMenuBarIcon)
     removeShortcutEnableMonitor()
   }
 
@@ -216,17 +215,4 @@ final class LauncherController: NSObject, Feature {
     registerAppShortcuts()
   }
 
-  func registerMenubarIconShortcut() {
-    KeyboardShortcuts.onKeyDown(for: .launcherToggleMenuBarIcon) {
-      // Menu-bar icon is unified in MacTool; this hotkey now toggles the
-      // launcher's app-shortcut enablement instead of hiding an icon.
-      defaults[.enableMenuBarIcon] = !defaults[.enableMenuBarIcon]
-      NotificationCenter.default.post(name: .updateMenuBarToggleState, object: nil)
-    }
-    KeyboardShortcuts.enable(.launcherToggleMenuBarIcon)
-  }
-
-  func unregisterMenubarIconShortcut() {
-    KeyboardShortcuts.disable(.launcherToggleMenuBarIcon)
-  }
 }

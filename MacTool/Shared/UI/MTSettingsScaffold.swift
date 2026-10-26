@@ -12,19 +12,19 @@ enum MTSettingsMetrics {
   static let contentWidth: CGFloat = 560
 
   /// 侧栏宽度。
-  static let sidebarWidth: CGFloat = 230
+  static let sidebarWidth: CGFloat = 190
 
   /// 窗口固定内容高度。页面内部超出时自行滚动,高度永不驱动窗口尺寸。
-  static let windowContentHeight: CGFloat = 740
+  static let windowContentHeight: CGFloat = 560
 
   /// 分组之间的垂直间距。
-  static let sectionSpacing: CGFloat = 24
+  static let sectionSpacing: CGFloat = 12
 
   /// 内容区四周内边距。
-  static let contentPadding: CGFloat = 22
+  static let contentPadding: CGFloat = 16
 
   /// 表单标签列宽度(标签右对齐,控件左对齐)。
-  static let labelColumnWidth: CGFloat = 140
+  static let labelColumnWidth: CGFloat = 120
 }
 
 /// 页面级脚手架:统一内容宽度 + 内边距 + 垂直滚动。

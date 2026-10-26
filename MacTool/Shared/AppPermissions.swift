@@ -1,0 +1,52 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Observation
+
+/// Permission checks never prompt. Requests happen only from an explicit user action.
+@MainActor
+@Observable
+final class AppPermissions {
+  static let shared = AppPermissions()
+
+  private(set) var accessibility = AXIsProcessTrusted()
+  private(set) var inputMonitoring = CGPreflightListenEventAccess()
+  private(set) var deviceAccessNeedsAttention = false
+
+  func refresh() {
+    accessibility = AXIsProcessTrusted()
+    inputMonitoring = CGPreflightListenEventAccess()
+  }
+
+  func reportDeviceAccessDenied() {
+    deviceAccessNeedsAttention = true
+    refresh()
+  }
+
+  func requestAccessibility() {
+    let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+    _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
+    openSettings("Privacy_Accessibility")
+    refresh()
+  }
+
+  func requestInputMonitoring() {
+    _ = CGRequestListenEventAccess()
+    openSettings("Privacy_ListenEvent")
+    refresh()
+  }
+
+  func retryDeviceAccess() {
+    refresh()
+    NotificationCenter.default.post(name: .mtHIDDeviceAccessRetryRequested, object: nil)
+  }
+
+  func markDeviceAccessRecovered() {
+    deviceAccessNeedsAttention = false
+  }
+
+  private func openSettings(_ anchor: String) {
+    guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)") else { return }
+    NSWorkspace.shared.open(url)
+  }
+}

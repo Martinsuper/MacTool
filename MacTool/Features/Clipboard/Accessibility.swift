@@ -1,11 +1,12 @@
 import AppKit
 
 struct Accessibility {
-  private static var allowed: Bool { AXIsProcessTrustedWithOptions(nil) }
+  static var isAllowed: Bool { AXIsProcessTrusted() }
 
-  static func check() {
-    guard !allowed else {
-      return
-    }
+  @discardableResult
+  static func check() -> Bool {
+    guard !isAllowed else { return true }
+    Task { @MainActor in UnifiedSettings.shared.showPermissions() }
+    return false
   }
 }

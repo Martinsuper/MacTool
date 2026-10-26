@@ -2,6 +2,7 @@ import SwiftUI
 import Defaults
 
 struct AdvancedSettingsPane: View {
+  var showCleanup = true
   var body: some View {
     VStack(alignment: .leading) {
       Defaults.Toggle(key: .ignoreEvents) {
@@ -28,6 +29,7 @@ struct AdvancedSettingsPane: View {
         .controlSize(.small)
         .padding(.vertical, 2)
 
+      if showCleanup {
       Divider()
 
       Defaults.Toggle(key: .clearOnQuit) {
@@ -37,6 +39,7 @@ struct AdvancedSettingsPane: View {
       Defaults.Toggle(key: .clearSystemClipboard) {
         Text("ClearSystemClipboard", tableName: "AdvancedSettings")
       }.help(Text("ClearSystemClipboardTooltip", tableName: "AdvancedSettings"))
+      }
     }
     .frame(minWidth: 350, maxWidth: 450)
     .padding()

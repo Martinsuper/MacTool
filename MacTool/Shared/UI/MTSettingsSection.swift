@@ -28,23 +28,23 @@ struct MTSettingsSection<Content: View>: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 9) {
+    VStack(alignment: .leading, spacing: 5) {
       if let title {
         Text(title)
           .font(.system(size: 12, weight: .semibold))
           .foregroundStyle(.secondary)
       }
 
-      VStack(alignment: .leading, spacing: 10) {
+      VStack(alignment: .leading, spacing: 7) {
         content
       }
-      .padding(.vertical, 16)
-      .padding(.horizontal, 18)
+      .padding(.vertical, 10)
+      .padding(.horizontal, 12)
       .frame(maxWidth: .infinity, alignment: .leading)
-      .background(Color(nsColor: .controlBackgroundColor).opacity(0.85), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .background(Color(nsColor: .controlBackgroundColor).opacity(0.85), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
       .overlay {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
           .strokeBorder(Color(nsColor: .separatorColor).opacity(0.25), lineWidth: 0.5)
       }
       if let footer {
@@ -69,7 +69,7 @@ struct MTSettingsRow<Control: View>: View {
   }
 
   var body: some View {
-    HStack(alignment: .firstTextBaseline, spacing: 10) {
+    HStack(alignment: .firstTextBaseline, spacing: 7) {
       Text(label)
         .frame(width: MTSettingsMetrics.labelColumnWidth, alignment: .trailing)
       control

@@ -148,15 +148,12 @@ private struct CompactMenuPanel: View {
         .help(menuPanelLocalized("menu_panel_view_all", value: "View Complete History"))
         .accessibilityIdentifier("clipboard-show-full-history")
 
-        Menu {
-          Button(menuPanelLocalized("menu_panel_open_settings", value: "Open Settings"), action: onOpenSettings)
-          Divider()
-          Button(menuPanelLocalized("menu_panel_close", value: "Close Menu"), action: onClose)
-        } label: {
-          Image(systemName: "gearshape")
-        }
-        .menuStyle(.borderlessButton)
-        .accessibilityIdentifier("clipboard-menu-actions")
+        Button(action: onOpenSettings) {
+        Image(systemName: "gearshape")
+      }
+      .buttonStyle(.borderless)
+      .help("MacTool 设置")
+      .accessibilityIdentifier("clipboard-menu-actions")
       }
       .padding(.horizontal, Popup.horizontalPadding)
       .padding(.top, Popup.verticalPadding)

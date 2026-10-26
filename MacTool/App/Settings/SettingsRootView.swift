@@ -1,4 +1,6 @@
 import SwiftUI
+import LaunchAtLogin
+import Defaults
 
 struct SettingsRootView: View {
   @Binding var selection: SettingsPaneID
@@ -6,46 +8,70 @@ struct SettingsRootView: View {
   var body: some View {
     NavigationSplitView {
       VStack(alignment: .leading, spacing: 0) {
-        HStack(spacing: 11) {
-          Image(systemName: "square.stack.3d.up.fill")
-            .font(.system(size: 22, weight: .semibold))
-            .foregroundStyle(.white)
-            .frame(width: 42, height: 42)
-            .background(Color.accentColor.gradient, in: RoundedRectangle(cornerRadius: 13))
+        HStack(spacing: 8) {
+          MTBrandMark(size: 30)
           VStack(alignment: .leading, spacing: 3) {
-            Text("MacTool").font(.system(size: 17, weight: .bold))
-            Text("你的 Mac，得心应手").font(.system(size: 11)).foregroundStyle(.secondary)
+            Text("MacTool").font(.system(size: 15, weight: .bold))
           }
         }
-        .padding(.horizontal, 20).padding(.top, 16).padding(.bottom, 16)
-        List(selection: $selection) {
-          ForEach(SettingsPaneID.Group.allCases) { group in
-            Section(group.title) {
-              ForEach(panes(in: group)) { pane in
+        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
+        List(selection: Binding(
+          get: { selection.sidebarPane },
+          set: { selection = $0 }
+        )) {
+          Section {
+              ForEach(SettingsPaneID.sidebarPanes) { pane in
                 Label {
-                  Text(pane.title).font(.system(size: 13, weight: selection == pane ? .semibold : .regular))
+                  Text(pane.sidebarTitle).font(.system(size: 13, weight: selection.sidebarPane == pane ? .semibold : .regular))
                 } icon: {
                   Image(systemName: pane.systemImage)
-                    .foregroundStyle(selection == pane ? Color.white : .secondary)
+                    .foregroundStyle(selection.sidebarPane == pane ? Color.white : .secondary)
                     .frame(width: 22)
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, 0)
                 .tag(pane)
                 .accessibilityIdentifier("settings-sidebar-\(pane.rawValue)")
               }
-            }
           }
         }
         .listStyle(.sidebar)
         .accessibilityIdentifier("settings-sidebar")
-        Divider().padding(.horizontal, 20)
-        Label("所有偏好，集中于此", systemImage: "slider.horizontal.3")
-          .font(.system(size: 11)).foregroundStyle(.tertiary)
-          .padding(20)
       }
-      .navigationSplitViewColumnWidth(min: 220, ideal: 230, max: 260)
+      .navigationSplitViewColumnWidth(min: 180, ideal: 190, max: 220)
     } detail: {
-      detail
+      VStack(spacing: 0) {
+        if !selection.tabs.isEmpty {
+          HStack(spacing: 4) {
+            ForEach(selection.tabs) { pane in
+              Button {
+                selection = pane
+              } label: {
+                Text(pane.title)
+                  .lineLimit(1)
+                  .font(.system(size: 12, weight: selection == pane ? .semibold : .regular))
+                  .padding(.horizontal, 9).padding(.vertical, 6)
+                  .background(selection == pane ? Color.accentColor.opacity(0.12) : .clear,
+                              in: RoundedRectangle(cornerRadius: 8))
+                  .foregroundStyle(selection == pane ? Color.accentColor : .secondary)
+              }
+              .buttonStyle(.plain)
+              .accessibilityIdentifier("settings-tab-\(pane.rawValue)")
+              .accessibilityAddTraits(selection == pane ? [.isSelected] : [])
+            }
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 16).padding(.vertical, 8)
+          Divider()
+        }
+        VStack(spacing: 0) {
+          if let feature = selection.feature {
+            FeatureStatusView(id: feature, onOpenPermissions: { selection = .permissions })
+              .id(feature.rawValue)
+              .padding(.horizontal, 16).padding(.top, 8)
+          }
+          detail
+        }
+      }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .windowBackgroundColor))
     }
@@ -54,15 +80,22 @@ struct SettingsRootView: View {
       minHeight: MTSettingsMetrics.windowContentHeight
     )
     .accessibilityIdentifier("settings-root")
-  }
-
-  private func panes(in group: SettingsPaneID.Group) -> [SettingsPaneID] {
-    SettingsPaneID.allCases.filter { $0.group == group }
+    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+      AppPermissions.shared.refresh()
+    }
   }
 
   @ViewBuilder
   private var detail: some View {
     switch selection {
+    case .appGeneral:
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        AppOverviewView(onOpenPermissions: { selection = .permissions })
+      }
+    case .permissions:
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        PermissionsSettingsView()
+      }
     case .clipboardGeneral:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
         GeneralSettingsPane().mtLegacySettingsSurface()
@@ -70,11 +103,15 @@ struct SettingsRootView: View {
     case .clipboardStorage:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
         StorageSettingsPane().mtLegacySettingsSurface()
+        MTSettingsSection("清理策略", footer: "这些选项决定退出应用和清空历史时如何处理剪贴板数据。") {
+          Defaults.Toggle(key: .clearOnQuit) { Text("退出时清空历史记录") }
+          Defaults.Toggle(key: .clearSystemClipboard) { Text("清理时同时清空系统剪贴板") }
+        }
       }
     case .clipboardRules:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
         IgnoreSettingsPane().mtLegacySettingsSurface()
-        AdvancedSettingsPane().mtLegacySettingsSurface()
+
       }
     case .clipboardPins:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
@@ -131,7 +168,9 @@ private struct SettingsPage<Content: View>: View {
 
   private var pageDescription: String {
     switch SettingsPaneID(rawValue: identifier) {
-    case .clipboardGeneral: return "让每一次复制与粘贴，都更顺手。"
+    case .appGeneral: return "一个 MacTool，管理你的日常效率工具。"
+    case .permissions: return "按需授权，所有功能共用一套系统权限。"
+    case .clipboardGeneral: return "配置剪贴板的唤出、搜索和粘贴行为。"
     case .clipboardStorage: return "管理历史记录的容量、保留时间与数据。"
     case .clipboardRules: return "选择需要记录的内容，保护不想留下的信息。"
     case .clipboardPins: return "把常用内容固定下来，随时取用。"
@@ -140,7 +179,7 @@ private struct SettingsPage<Content: View>: View {
     case .input: return "找到适合你的滚动方向、速度与流畅度。"
     case .buttons: return "为鼠标按键分配更高效的操作。"
     case .launcher: return "整理常用应用，让下一次启动更直接。"
-    case .launcherShortcuts: return "配置启动方式、快捷键与修饰键行为。"
+    case .launcherShortcuts: return "配置应用快捷键及临时停用方式。"
     case .menuBarGeneral: return "收起不常用的图标，保持菜单栏清爽。"
     default: return "为更轻松的 Mac 日常而打造。"
     }
@@ -148,13 +187,11 @@ private struct SettingsPage<Content: View>: View {
 
   var body: some View {
     MTSettingsScaffold {
-      VStack(alignment: .leading, spacing: 8) {
-        Text("设置 / " + (SettingsPaneID(rawValue: identifier)?.group.title ?? "MacTool"))
-          .font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-        Text(title).font(.system(size: 28, weight: .bold, design: .rounded))
-        Text(pageDescription).font(.system(size: 13)).foregroundStyle(.secondary)
+      VStack(alignment: .leading, spacing: 4) {
+        Text(title).font(.system(size: 20, weight: .semibold))
+        Text(pageDescription).font(.system(size: 12)).foregroundStyle(.secondary)
       }
-      .padding(.top, 8).padding(.bottom, 12)
+      .padding(.bottom, 2)
       content
     }
     .navigationTitle(title)
@@ -164,14 +201,15 @@ private struct SettingsPage<Content: View>: View {
 
 private struct AboutPage: View {
   var body: some View {
-    Form {
-      Section {
-        LabeledContent("Version", value: appVersion)
-        LabeledContent("Data & Privacy", value: "Local-first")
-        LabeledContent("Keyboard Shortcuts", value: "Configured in each feature")
+    MTSettingsSection("MacTool") {
+      LabeledContent("版本", value: appVersion)
+      Divider()
+      LabeledContent("数据与隐私", value: "本地存储")
+      LabeledContent("快捷键", value: "在各功能页面中配置")
+      if let releasesURL = URL(string: "https://github.com/Martinsuper/MacTool/releases") {
+        Link("查看版本与下载…", destination: releasesURL)
       }
     }
-    .formStyle(.grouped)
   }
 
   private var appVersion: String {

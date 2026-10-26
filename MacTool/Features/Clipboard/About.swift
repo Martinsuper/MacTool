@@ -1,9 +1,8 @@
-import Cocoa
+import AppKit
 
+@MainActor
 class About {
-  @objc
   func openAbout(_ sender: NSMenuItem?) {
-    NSApp.activate(ignoringOtherApps: true)
-    NSApp.orderFrontStandardAboutPanel(options: [:])
+    UnifiedSettings.shared.showAbout()
   }
 }

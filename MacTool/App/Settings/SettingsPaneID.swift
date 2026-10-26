@@ -1,6 +1,8 @@
 import AppKit
 
 enum SettingsPaneID: String, CaseIterable, Identifiable {
+  case appGeneral
+  case permissions
   case clipboardGeneral
   case clipboardStorage
   case clipboardRules
@@ -42,14 +44,16 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
       return .input
     case .launcher, .launcherShortcuts:
       return .quickAccess
-    case .menuBarGeneral, .about:
+    case .appGeneral, .permissions, .menuBarGeneral, .about:
       return .general
     }
   }
 
   var title: String {
     switch self {
-    case .clipboardGeneral: return appLocalized("settings_general", "General")
+    case .appGeneral: return "概览"
+    case .permissions: return "权限与系统"
+    case .clipboardGeneral: return "使用与快捷键"
     case .clipboardStorage: return appLocalized("settings_storage", "Storage")
     case .clipboardRules: return appLocalized("settings_rules", "Rules")
     case .clipboardPins: return appLocalized("settings_pins", "Pinned Items")
@@ -66,7 +70,9 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
 
   var systemImage: String {
     switch self {
-    case .clipboardGeneral: return "gearshape"
+    case .appGeneral: return "square.grid.2x2"
+    case .permissions: return "lock.shield"
+    case .clipboardGeneral: return "doc.on.clipboard"
     case .clipboardStorage: return "externaldrive"
     case .clipboardRules: return "line.3.horizontal.decrease.circle"
     case .clipboardPins: return "pin"
@@ -78,6 +84,51 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .launcherShortcuts: return "command"
     case .menuBarGeneral: return "menubar.rectangle"
     case .about: return "info.circle"
+    }
+  }
+
+  /// 侧栏仅保留功能入口，详细选项放在功能内的分页中。
+  static let sidebarPanes: [SettingsPaneID] = [
+    .appGeneral, .permissions, .clipboardGeneral, .input, .launcher, .menuBarGeneral, .about
+  ]
+
+  var sidebarPane: SettingsPaneID {
+    switch self {
+    case .clipboardGeneral, .clipboardStorage, .clipboardRules, .clipboardPins,
+         .clipboardQuickPhrases, .clipboardAppearance: return .clipboardGeneral
+    case .launcher, .launcherShortcuts: return .launcher
+    case .input, .buttons: return .input
+    default: return self
+    }
+  }
+
+  var sidebarTitle: String {
+    switch self {
+    case .clipboardGeneral: return "剪贴板"
+    case .input: return "鼠标与滚动"
+    case .launcher: return "启动器"
+    default: return title
+    }
+  }
+
+  var tabs: [SettingsPaneID] {
+    switch sidebarPane {
+    case .clipboardGeneral:
+      return [.clipboardGeneral, .clipboardAppearance, .clipboardStorage,
+              .clipboardRules, .clipboardPins, .clipboardQuickPhrases]
+    case .input: return [.input, .buttons]
+    case .launcher: return [.launcher, .launcherShortcuts]
+    default: return []
+    }
+  }
+
+  var feature: FeatureID? {
+    switch sidebarPane {
+    case .clipboardGeneral: return .clipboard
+    case .input: return .scroll
+    case .launcher: return .launcher
+    case .menuBarGeneral: return .menuBar
+    default: return nil
     }
   }
 

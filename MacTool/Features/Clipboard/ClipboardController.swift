@@ -62,6 +62,7 @@ final class ClipboardController: NSObject, Feature {
   func start() {
     guard !started else { return }
     started = true
+    KeyboardShortcuts.enable(.popup)
 
     Clipboard.shared.onNewCopy { History.shared.add($0) }
     Clipboard.shared.start()
@@ -82,6 +83,7 @@ final class ClipboardController: NSObject, Feature {
     checkIntervalUpdatesTask = nil
     Clipboard.shared.stop()
     storedPanel?.close()
+    KeyboardShortcuts.disable(.popup)
   }
 
   /// Toggle the clipboard popup. Called on left-click of the control icon.

@@ -28,6 +28,13 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
       feature.boot()
     }
 
+    if AppRuntime.shouldRunAppStartupSideEffects,
+       (ProcessInfo.processInfo.arguments.contains("--show-settings") ||
+        !UserDefaults.standard.bool(forKey: "mactool.hasShownOverview")) {
+      UserDefaults.standard.set(true, forKey: "mactool.hasShownOverview")
+      DispatchQueue.main.async { UnifiedSettings.shared.show() }
+    }
+
     // Menu-bar-only apps do not expose a normal window for accessibility tools
     // before their status item is clicked. UI tests use explicit launch
     // contracts to exercise real settings and panel hierarchies without global
@@ -46,12 +53,17 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    UnifiedSettings.shared.show()
+    return true
+  }
+
   // MARK: - Control status item
 
   private func setupStatusItem() {
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     let button = statusItem.button
-    button?.image = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "MacTool")
+    button?.image = NSImage(systemSymbolName: MTBrand.symbol, accessibilityDescription: "MacTool")
     button?.image?.isTemplate = true
     button?.setAccessibilityIdentifier("mactool-status-button")
     button?.toolTip = NSLocalizedString(
@@ -94,25 +106,6 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     // 每个功能一个启用开关(设置统一到下方的「设置…」窗口)。
-    let featuresMenu = NSMenu(title: "功能开关")
-    for feature in features {
-      let featureItem = NSMenuItem(
-        title: feature.title,
-        action: #selector(toggleFeature(_:)),
-        keyEquivalent: ""
-      )
-      featureItem.target = self
-      featureItem.state = feature.isEnabled ? .on : .off
-      featureItem.representedObject = feature.id.rawValue
-      featuresMenu.addItem(featureItem)
-    }
-
-    menu.addItem(.separator())
-
-    let featuresItem = NSMenuItem(title: "功能开关", action: nil, keyEquivalent: "")
-    featuresItem.submenu = featuresMenu
-    menu.insertItem(featuresItem, at: menu.items.count - 1)
-
     // 统一设置入口
     let settingsItem = NSMenuItem(
       title: NSLocalizedString("menu_settings", value: "Settings…", comment: ""),
@@ -139,11 +132,11 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     clipboard?.togglePopup()
   }
 
-  @objc private func toggleFeature(_ sender: NSMenuItem) {
-    guard let raw = sender.representedObject as? String,
-          let feature = features.first(where: { $0.id.rawValue == raw }) else { return }
-    feature.isEnabled.toggle()
-    if feature.isEnabled { feature.start() } else { feature.stop() }
+  func setFeatureEnabled(_ id: FeatureID, enabled: Bool) {
+    guard let feature = features.first(where: { $0.id == id }), feature.isEnabled != enabled else { return }
+    feature.isEnabled = enabled
+    guard AppRuntime.shouldRunAppStartupSideEffects else { return }
+    if enabled { feature.start() } else { feature.stop() }
   }
 
   @objc private func openSettings() {

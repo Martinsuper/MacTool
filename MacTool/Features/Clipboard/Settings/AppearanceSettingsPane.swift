@@ -50,8 +50,8 @@ struct AppearanceSettingsPane: View {
   }()
 
   var body: some View {
-    Settings.Container(contentWidth: 520) {
-      Settings.Section(label: { Text("PopupAt", tableName: "AppearanceSettings") }) {
+    VStack(alignment: .leading, spacing: MTSettingsMetrics.sectionSpacing) {
+      MTSettingsFormSection(label: { Text("PopupAt", tableName: "AppearanceSettings") }) {
         HStack {
           Picker("", selection: $popupAt) {
             ForEach(PopupPosition.allCases) { position in
@@ -80,7 +80,7 @@ struct AppearanceSettingsPane: View {
         }
       }
 
-      Settings.Section(label: { Text("PinTo", tableName: "AppearanceSettings") }) {
+      MTSettingsFormSection(label: { Text("PinTo", tableName: "AppearanceSettings") }) {
         Picker("", selection: $pinTo) {
           ForEach(PinsPosition.allCases) { position in
             Text(position.description)
@@ -91,7 +91,7 @@ struct AppearanceSettingsPane: View {
         .help(Text("PinToTooltip", tableName: "AppearanceSettings"))
       }
 
-      Settings.Section(label: { Text("ImageHeight", tableName: "AppearanceSettings") }) {
+      MTSettingsFormSection(label: { Text("ImageHeight", tableName: "AppearanceSettings") }) {
         HStack {
           TextField("", value: $imageHeight, formatter: imageHeightFormatter)
             .frame(width: 120)
@@ -101,13 +101,13 @@ struct AppearanceSettingsPane: View {
         }
       }
 
-      Settings.Section(title: "") {
+      MTSettingsFormSection(title: "") {
         Defaults.Toggle(key: .openPreviewAutomatically) {
           Text("OpenPreviewAutomatically", tableName: "AppearanceSettings")
         }
       }
 
-      Settings.Section(label: { Text("PreviewDelay", tableName: "AppearanceSettings") }) {
+      MTSettingsFormSection(label: { Text("PreviewDelay", tableName: "AppearanceSettings") }) {
         HStack {
           TextField("", value: $previewDelay, formatter: previewDelayFormatter)
             .frame(width: 120)
@@ -118,7 +118,7 @@ struct AppearanceSettingsPane: View {
         .disabled(!openPreviewAutomatically)
       }
 
-      Settings.Section(
+      MTSettingsFormSection(
         bottomDivider: true,
         label: { Text("HighlightMatches", tableName: "AppearanceSettings") }
       ) {
@@ -132,7 +132,7 @@ struct AppearanceSettingsPane: View {
         .help(Text("HighlightMatchesTooltip", tableName: "AppearanceSettings"))
       }
 
-      Settings.Section(title: "") {
+      MTSettingsFormSection(title: "") {
         Defaults.Toggle(key: .showSpecialSymbols) {
           Text("ShowSpecialSymbols", tableName: "AppearanceSettings")
         }

@@ -20,7 +20,7 @@ final class UnifiedSettings {
   /// 当前选中的页面。`@Observable` 驱动 `SettingsRootView` 的侧栏选择与详情切换。
   @Observable
   final class Selection {
-    var pane: SettingsPaneID = .clipboardGeneral
+    var pane: SettingsPaneID = .appGeneral
   }
 
   private let selection = Selection()
@@ -59,13 +59,23 @@ final class UnifiedSettings {
         + MTSettingsMetrics.contentPadding * 2,
       height: MTSettingsMetrics.windowContentHeight
     )
-    window.setFrameAutosaveName("MacTool.SettingsWindow")
+    window.setFrameAutosaveName("MacTool.SettingsWindow.Compact")
     return window
   }
 
   /// 打开统一设置窗口;传入 paneIdentifier 可直接跳到对应标签。
   /// 参数类型用 `AppSettings.PaneIdentifier`(Settings 包的 typealias)以避开与
   /// `SwiftUI.Settings` 的命名冲突;调用点仍可传 `.launcherApps` 等既有值。
+    func showPermissions() {
+        selection.pane = .permissions
+        show()
+    }
+
+    func showAbout() {
+        selection.pane = .about
+        show()
+    }
+
   func show(_ pane: AppSettings.PaneIdentifier? = nil) {
     if let pane {
       selection.pane = SettingsPaneID.pane(forLegacy: pane.rawValue)

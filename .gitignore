@@ -20,3 +20,6 @@ MacTool.xcodeproj/
 # 用户/IDE 本地文件
 *.xcuserstate
 xcuserdata/
+
+# Local coverage output
+*.profraw

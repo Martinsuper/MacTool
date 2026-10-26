@@ -63,6 +63,7 @@ class Popup {
   init() {
     KeyboardShortcuts.onKeyDown(for: .popup, action: handleFirstKeyDown)
     initEventsMonitor()
+    if !FeatureFlags.isEnabled(.clipboard) { KeyboardShortcuts.disable(.popup) }
   }
 
   func initEventsMonitor() {
@@ -78,15 +79,18 @@ class Popup {
     guard let eventsMonitor else { return }
 
     NSEvent.removeMonitor(eventsMonitor)
+    self.eventsMonitor = nil
   }
 
   func open(height: CGFloat, at popupPosition: PopupPosition = Defaults[.popupPosition]) {
+    guard FeatureFlags.isEnabled(.clipboard) else { return }
     AppState.shared.appDelegate?.panel.open(height: height, at: popupPosition)
   }
 
   func reset() {
     state = .toggle
-    KeyboardShortcuts.enable(.popup)
+    if FeatureFlags.isEnabled(.clipboard) { KeyboardShortcuts.enable(.popup) }
+    else { KeyboardShortcuts.disable(.popup) }
   }
 
   func close() {
@@ -122,6 +126,7 @@ class Popup {
   }
 
   private func handleFirstKeyDown() {
+    guard FeatureFlags.isEnabled(.clipboard) else { return }
     if isClosed() {
       open(height: height)
       state = .opening
@@ -134,6 +139,7 @@ class Popup {
   }
 
   private func handleEvent(_ event: NSEvent) -> NSEvent? {
+    guard FeatureFlags.isEnabled(.clipboard) else { return event }
     switch event.type {
     case .keyDown:
       return handleKeyDown(event)

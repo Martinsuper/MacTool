@@ -8,9 +8,7 @@ import KeyboardShortcuts
 import LaunchAtLogin
 
 struct LauncherGeneralView: View {
-  @State private var launchAtLogin = LaunchAtLogin.isEnabled
   @State private var enableShortcut = defaults[.EnableShortcut]
-  @State private var enableToggleHotkey = defaults[.enableMenuBarIconShowHideKey]
   @State private var enableDeactivateKey = defaults[.EnableDeactivateKey]
   @State private var deactivateKeyIndex = defaults[.DeactivateKey]
   @State private var delayInterval = defaults[.DelayInterval]
@@ -23,11 +21,6 @@ struct LauncherGeneralView: View {
   @ViewBuilder
   private var sections: some View {
     MTSettingsSection("通用") {
-      Toggle("开机时启动", isOn: $launchAtLogin)
-        .onChange(of: launchAtLogin) { _, newValue in
-          LaunchAtLogin.isEnabled = newValue
-        }
-
       Toggle("启用应用启动快捷键", isOn: $enableShortcut)
         .onChange(of: enableShortcut) { _, newValue in
           defaults[.EnableShortcut] = newValue
@@ -37,24 +30,6 @@ struct LauncherGeneralView: View {
             LauncherController.shared?.unregisterAppShortcuts()
           }
         }
-    }
-
-    MTSettingsSection("切换热键") {
-      Toggle("启用切换热键", isOn: $enableToggleHotkey)
-        .onChange(of: enableToggleHotkey) { _, newValue in
-          defaults[.enableMenuBarIconShowHideKey] = newValue
-          if newValue {
-            LauncherController.shared?.registerMenubarIconShortcut()
-          } else {
-            LauncherController.shared?.unregisterMenubarIconShortcut()
-          }
-        }
-
-      if enableToggleHotkey {
-        MTSettingsRow("切换热键") {
-          KeyboardShortcuts.Recorder(for: .launcherToggleMenuBarIcon)
-        }
-      }
     }
 
     MTSettingsSection(
