@@ -9,6 +9,8 @@ MacTool.xcodeproj/
 
 # 打包产物
 *.dmg
+MacTool-*.zip
+MacTool-*-SHA256SUMS.txt
 
 # macOS
 .DS_Store

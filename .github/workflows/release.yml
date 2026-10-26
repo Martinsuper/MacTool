@@ -39,26 +39,32 @@ jobs:
         run: |
           xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Release \
             -destination 'platform=macOS' -derivedDataPath ./DerivedDataRelease \
-            CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES \
             clean build
 
-      - name: Package DMG
+      - name: Sign, package and verify distribution artifacts
         run: ./make-dmg.sh
-
-      - name: Locate DMG
-        id: dmg
-        run: echo "path=$(ls *.dmg | head -1)" >> "$GITHUB_OUTPUT"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: MacTool-dmg
-          path: "*.dmg"
+          name: MacTool-distribution
+          if-no-files-found: error
+          path: |
+            MacTool-*.dmg
+            MacTool-*.zip
+            MacTool-*-SHA256SUMS.txt
+            docs/INSTALL.txt
 
       # 仅在 tag 触发时创建 GitHub Release 并附上 DMG
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: "*.dmg"
+          files: |
+            MacTool-*.dmg
+            MacTool-*.zip
+            MacTool-*-SHA256SUMS.txt
+            docs/INSTALL.txt
+          body_path: docs/INSTALL.txt
           generate_release_notes: true

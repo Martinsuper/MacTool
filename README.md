@@ -26,8 +26,10 @@ MacTool 是一款 macOS 菜单栏效率工具，将剪贴板历史、鼠标与�
 
 1. 从 [Releases](https://github.com/Martinsuper/MacTool/releases) 下载对应版本的 DMG。
 2. 打开 DMG，将 `MacTool.app` 拖入“应用程序”文件夹。
-3. 从“应用程序”启动 MacTool，首次运行会显示概览页。
+3. 从“应用程序”启动 MacTool。若提示无法验证开发者或无法检查恶意软件，在“系统设置 → 隐私与安全性”中找到 MacTool，点击“仍要打开”并确认。首次运行会显示概览页。
 4. 按需开启功能，并在“权限与系统”中查看授权状态。
+
+也可下载 ZIP，解压后将应用移入“应用程序”。详细步骤见 [安装说明](docs/INSTALL.txt)。发布版未经 Apple 公证，首次打开仍可能受系统拦截；若提示“已损坏”，请重新下载并核对同版本 SHA-256，仍失败时反馈完整提示和 macOS 版本。
 
 MacTool 主要驻留在菜单栏，不显示常规 Dock 图标：
 
@@ -178,20 +180,24 @@ xcodebuild \
 ./make-dmg.sh
 ```
 
-产物位于仓库根目录，命名为 `MacTool-<版本号>.dmg`。
+产物位于仓库根目录：`MacTool-<版本号>.dmg`、`.zip` 和 `MacTool-<版本号>-SHA256SUMS.txt`。
+
+打包脚本使用 `ditto` 创建暂存副本，清除副本的扩展属性，对所有 Mach-O 文件、嵌套 bundle 和主应用依次执行 ad-hoc 签名。签名后不再修改应用内容。DMG 挂载后和 ZIP 解压后均执行 `codesign --verify --deep --strict`，失败即停止发布。DMG 内包含安装说明。此流程验证完整性，不代表已通过 Gatekeeper 或 Apple 公证。
+
+本地验收还需通过浏览器下载实际发布包，再安装并确认系统拦截提示和“仍要打开”流程；本机构建成功不能代替下载验收。CI 不把 ad-hoc 应用的 `spctl` 拒绝作为完整性校验失败。
 
 ### GitHub Actions
 
 [Release 工作流](.github/workflows/release.yml) 支持两种触发方式：
 
-- 推送 `v*` 标签：构建 Release、打包 DMG、上传构建产物，并创建 GitHub Release。
-- 在 Actions 页面手动运行：构建并上传 DMG artifact，不创建 GitHub Release。
+- 推送 `v*` 标签：构建 Release、签名并校验 DMG / ZIP、上传构建产物，并创建 GitHub Release。
+- 在 Actions 页面手动运行：构建并上传 DMG / ZIP、校验和与安装说明，不创建 GitHub Release。
 
-发布前，先在 `project.yml` 中更新 `MARKETING_VERSION` 与 `CURRENT_PROJECT_VERSION`，提交需要发布的代码，然后推送匹配的版本标签。例如，准备发布 `1.0.2` 时：
+发布前，先在 `project.yml` 中更新 `MARKETING_VERSION` 与 `CURRENT_PROJECT_VERSION`，提交需要发布的代码，然后推送匹配的版本标签。例如，准备发布 `1.0.3` 时：
 
 ```bash
-git tag -a v1.0.2 -m "MacTool v1.0.2"
-git push origin main v1.0.2
+git tag -a v1.0.3 -m "MacTool v1.0.3"
+git push origin main v1.0.3
 ```
 
 目前没有应用内自动更新源；可在“关于”页打开 GitHub Releases 下载新版。

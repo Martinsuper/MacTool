@@ -1,36 +1,44 @@
 #!/bin/bash
-# 把 Release 版 MacTool.app 打包成拖拽式安装 .dmg。
-# 假设已经构建并签名好 Release app(见 build-and-run.sh / 手动 codesign)。
+# Package a finalized ad-hoc signed distribution copy, then verify the DMG copy.
 set -euo pipefail
-
 cd "$(dirname "$0")"
-
-APP_PATH="./DerivedDataRelease/Build/Products/Release/MacTool.app"
+APP_PATH="${MACTOOL_APP_PATH:-./DerivedDataRelease/Build/Products/Release/MacTool.app}"
 APP_NAME="MacTool"
-VERSION="$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Contents/Info.plist")"
-DMG_NAME="${APP_NAME}-${VERSION}.dmg"
-STAGING="$(mktemp -d)"
-VOL_NAME="${APP_NAME} ${VERSION}"
-
 if [ ! -d "$APP_PATH" ]; then
-  echo "找不到 $APP_PATH,请先构建 Release 版。" >&2
+  echo "找不到 $APP_PATH，请先构建 Release 版。" >&2
   exit 1
 fi
-
-echo "==> 准备 DMG 内容(临时目录 $STAGING)"
-cp -R "$APP_PATH" "$STAGING/"
-ln -s /Applications "$STAGING/Applications"
-
-echo "==> 生成 $DMG_NAME"
-rm -f "$DMG_NAME"
-hdiutil create \
-  -volname "$VOL_NAME" \
-  -srcfolder "$STAGING" \
-  -ov \
-  -format UDZO \
-  "$DMG_NAME"
-
-rm -rf "$STAGING"
-
-echo "==> 完成: $(pwd)/$DMG_NAME"
-ls -lh "$DMG_NAME"
+codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")"
+DMG_NAME="${APP_NAME}-${VERSION}.dmg"
+ZIP_NAME="${APP_NAME}-${VERSION}.zip"
+SUMS_NAME="${APP_NAME}-${VERSION}-SHA256SUMS.txt"
+WORK="$(mktemp -d)"
+MOUNT="$WORK/mount"
+MOUNTED=false
+cleanup() {
+  if [ "$MOUNTED" = true ]; then hdiutil detach "$MOUNT" >/dev/null || true; fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+mkdir -p "$WORK/staging" "$MOUNT" "$WORK/unpacked"
+ditto "$APP_PATH" "$WORK/staging/$APP_NAME.app"
+./Scripts/sign-release.sh "$WORK/staging/$APP_NAME.app"
+ln -s /Applications "$WORK/staging/Applications"
+cp docs/INSTALL.txt "$WORK/staging/安装说明.txt"
+hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$WORK/staging" -ov -format UDZO "$WORK/$DMG_NAME"
+hdiutil verify "$WORK/$DMG_NAME"
+hdiutil attach "$WORK/$DMG_NAME" -readonly -nobrowse -mountpoint "$MOUNT"
+MOUNTED=true
+# Verify the bytes actually distributed, rather than just the build directory.
+codesign --verify --deep --strict --verbose=2 "$MOUNT/$APP_NAME.app"
+hdiutil detach "$MOUNT"
+MOUNTED=false
+ditto -c -k --sequesterRsrc --keepParent "$WORK/staging/$APP_NAME.app" "$WORK/$ZIP_NAME"
+ditto -x -k "$WORK/$ZIP_NAME" "$WORK/unpacked"
+codesign --verify --deep --strict --verbose=2 "$WORK/unpacked/$APP_NAME.app"
+# Publish artifacts only after both round trips pass.
+mv -f "$WORK/$DMG_NAME" "$DMG_NAME"
+mv -f "$WORK/$ZIP_NAME" "$ZIP_NAME"
+shasum -a 256 "$DMG_NAME" "$ZIP_NAME" > "$SUMS_NAME"
+echo "完成：${DMG_NAME}、${ZIP_NAME}、${SUMS_NAME}"
