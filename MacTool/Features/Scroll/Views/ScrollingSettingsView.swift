@@ -12,9 +12,22 @@ struct ScrollingSettingsView: View {
 
   @ViewBuilder
   private var sections: some View {
-    MTSettingsSection("滚动") {
+    MTSettingsSection("滚动", footer: "反转适用于普通鼠标滚轮；触控板、Magic Mouse 和已平滑的远程滚动不受此设置影响。") {
       Toggle("启用平滑滚动", isOn: options.smooth)
       Toggle("反转滚动方向", isOn: options.reverse)
+      if options.reverseValue {
+        Toggle("反转垂直滚动", isOn: options.reverseVertical)
+        Toggle("反转水平滚动", isOn: options.reverseHorizontal)
+      }
+    }
+
+    if options.scrollAllowlist.wrappedValue || !options.scrollApplications.isEmpty {
+      MTSettingsSection("应用滚动设置", footer: "白名单开启时，仅列表中的应用使用滚动增强。关闭独立设置可让该应用继承全局滚动设置。") {
+        Toggle("仅对列表中的应用生效", isOn: options.scrollAllowlist)
+        ForEach(options.scrollApplications, id: \.path) { application in
+          Toggle(application.getName() + "：继承全局设置", isOn: options.inheritScrollSettings(application))
+        }
+      }
     }
 
     MTSettingsSection("修饰键", footer: "按住对应按键可临时改变滚动行为。点按录制,或用清除按钮移除。") {

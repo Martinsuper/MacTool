@@ -392,9 +392,10 @@ class ScrollCore: ScrollActionPort {
     
     // MARK: - 事件运行管理
     // 启动
-    func enable() {
+    @discardableResult
+    func enable() -> Bool {
         // Guard
-        if isActive { return }
+        if isActive { return true }
         isActive = true
         // 启动事件拦截层
         do {
@@ -425,8 +426,11 @@ class ScrollCore: ScrollActionPort {
             // 初始化滚动事件发送器
             ScrollPoster.shared.create()
             ScrollPoster.shared.startKeeper()
+            return true
         } catch {
             print("[ScrollCore] Create Interceptor failure: \(error)")
+            disable()
+            return false
         }
     }
     // 停止

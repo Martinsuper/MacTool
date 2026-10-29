@@ -50,36 +50,22 @@ class ScrollEvent {
 // MARK: - 工具方法
 extension ScrollEvent {
     // 类型判断
-    static var isTrackpadCallSamplingRate = 3
-    static var isTrackpadCallCount = 2
-    static var isTrackpadCallCache = true
     class func isTrackpad(with event: CGEvent) -> Bool {
-        ScrollEvent.isTrackpadCallCount += 1
-        if isTrackpadCallCount % isTrackpadCallSamplingRate == 0 {
-            ScrollEvent.isTrackpadCallCache = false
-            // 根据滚动特征值判定
-            if (event.getDoubleValueField(.scrollWheelEventMomentumPhase) != 0.0) || (event.getDoubleValueField(.scrollWheelEventScrollPhase) != 0.0) {
-                // MomentumPhase 或 ScrollPhase 任一不为零, 则为触控板
-                ScrollEvent.isTrackpadCallCache = true
-            } else if event.getDoubleValueField(.scrollWheelEventScrollCount) != 0.0 {
-                // 累计加速度不为零, 则为触控板
-                ScrollEvent.isTrackpadCallCache = true
-            }
-            // 根据输入事件源增强判断
-            if ScrollEvent.isTrackpadCallCache {
-                if let specialProcessID = Utils.getRunningApplicationProcessIdentifier(withBundleIdentifier: SPECIAL_EVENT_SOURCE_APPLICATION.logitechOptions)?.processIdentifier {
-                    let sourceProcessID = event.getIntegerValueField(.eventSourceUnixProcessID)
-                    if sourceProcessID == specialProcessID {
-                        ScrollEvent.isTrackpadCallCache = false
-                    }
-                }
-            }
-            // 判定完成后归零计数器: 下次起需再累计满 samplingRate 次才重新判定。
-            // 原写法重置为 samplingRate-1, 会使下一次 +1 立刻再次整除,
-            // 导致每个滚轮事件都执行完整判定, 采样优化形同虚设。
-            ScrollEvent.isTrackpadCallCount = 0
+        var isTrackpad = false
+        // 根据滚动特征值判定
+        if (event.getDoubleValueField(.scrollWheelEventMomentumPhase) != 0.0) || (event.getDoubleValueField(.scrollWheelEventScrollPhase) != 0.0) {
+            isTrackpad = true
+        } else if event.getDoubleValueField(.scrollWheelEventScrollCount) != 0.0 {
+            isTrackpad = true
         }
-        return ScrollEvent.isTrackpadCallCache
+        // Logitech Options 生成的鼠标事件可能带有触控板特征。
+        if isTrackpad,
+           let specialProcessID = Utils.getRunningApplicationProcessIdentifier(withBundleIdentifier: SPECIAL_EVENT_SOURCE_APPLICATION.logitechOptions)?.processIdentifier {
+            if event.getIntegerValueField(.eventSourceUnixProcessID) == specialProcessID {
+                isTrackpad = false
+            }
+        }
+        return isTrackpad
     }
     
     // 初始化轴数据

@@ -177,32 +177,25 @@ final class ScrollController: NSObject, Feature {
             permissionRecoveryTimer = nil
             return
         }
-        if let validTimer = timer {
-            if Utils.isHadAccessibilityPermissions() {
-                validTimer.invalidate()
-                permissionRecoveryTimer = nil
-                NSLog("First Initialization (Accessibility Authorization Needed)")
-                ScrollCore.shared.enable()
-                ButtonCore.shared.enable()
-                LogiCenter.shared.start()
-            }
-        } else {
-            if Utils.isHadAccessibilityPermissions() {
-                NSLog("Regular Initialization")
-                ScrollCore.shared.enable()
-                ButtonCore.shared.enable()
-                LogiCenter.shared.start()
-            } else {
-                // Permission status is explained in the shared settings, without a startup modal.
+        if Utils.isHadAccessibilityPermissions() {
+            let scrollStarted = ScrollCore.shared.enable()
+            ButtonCore.shared.enable()
+            LogiCenter.shared.start()
+            if scrollStarted {
+                timer?.invalidate()
                 permissionRecoveryTimer?.invalidate()
-                permissionRecoveryTimer = Timer.scheduledTimer(
-                    timeInterval: 2.0,
-                    target: self,
-                    selector: #selector(startWithAccessibilityPermissionsChecker(_:)),
-                    userInfo: nil,
-                    repeats: true
-                )
+                permissionRecoveryTimer = nil
+                return
             }
+        }
+        if permissionRecoveryTimer == nil {
+            permissionRecoveryTimer = Timer.scheduledTimer(
+                timeInterval: 5.0,
+                target: self,
+                selector: #selector(startWithAccessibilityPermissionsChecker(_:)),
+                userInfo: nil,
+                repeats: true
+            )
         }
     }
 

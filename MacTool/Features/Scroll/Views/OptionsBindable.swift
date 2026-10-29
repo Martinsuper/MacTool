@@ -48,6 +48,25 @@ final class OptionsBindable: ObservableObject {
   var smoothValue: Bool { scroll.smooth }
   var reverseValue: Bool { scroll.reverse }
 
+  var scrollAllowlist: Binding<Bool> {
+    Binding(get: { Options.shared.application.allowlist }, set: { value in
+      Options.shared.application.allowlist = value
+      self.objectWillChange.send()
+    })
+  }
+
+  var scrollApplications: [Application] {
+    let applications = Options.shared.application.applications
+    return (0..<applications.count).compactMap { applications.get(by: $0) }
+  }
+
+  func inheritScrollSettings(_ application: Application) -> Binding<Bool> {
+    Binding(get: { application.inherit }, set: { value in
+      application.inherit = value
+      self.objectWillChange.send()
+    })
+  }
+
   // MARK: 按键绑定
 
   var buttonBindings: [ButtonBinding] {
