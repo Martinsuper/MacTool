@@ -12,7 +12,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-14
+    # macos-14 镜像已于 2026-11 退役;macos-26 为 arm64 runner,
+    # x86_64 通过 ARCHS 交叉编译,无需 Intel runner。
+    runs-on: macos-26
     steps:
       - name: Checkout
         uses: actions/checkout@v4
