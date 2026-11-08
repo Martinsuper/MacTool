@@ -35,10 +35,13 @@ jobs:
 
       # CI runner 上没有 "MacTool Self-Signed" 证书(私钥仅在开发者本机),
       # 故用 ad-hoc 签名(-s -):产物可运行,但未用开发者证书签名。
-      - name: Build (Release, ad-hoc signed)
+      # ARCHS 指定双架构,在 ARM runner 上交叉编译出 arm64 + x86_64 通用二进制,
+      # 否则默认只构建 runner 本机架构,Intel Mac 无法运行。
+      - name: Build (Release, universal binary, ad-hoc signed)
         run: |
           xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Release \
             -destination 'platform=macOS' -derivedDataPath ./DerivedDataRelease \
+            ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES \
             clean build
 

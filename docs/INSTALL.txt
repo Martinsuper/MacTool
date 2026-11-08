@@ -1,4 +1,4 @@
-MacTool 安装说明（macOS 14 及以上）
+MacTool 安装说明（macOS 14 及以上，Apple Silicon 与 Intel 芯片通用）
 
 1. 打开 DMG，把 MacTool.app 拖入“应用程序”；也可解压 ZIP 后移入“应用程序”。
 2. 从“应用程序”打开 MacTool。

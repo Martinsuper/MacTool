@@ -9,6 +9,15 @@ if [ ! -d "$APP_PATH" ]; then
   exit 1
 fi
 codesign --verify --deep --strict --verbose=2 "$APP_PATH"
+# The distribution is a universal binary (Apple Silicon + Intel);
+# fail before packaging if either architecture is missing.
+ARCHS_FOUND="$(lipo -archs "$APP_PATH/Contents/MacOS/$APP_NAME")"
+for arch in arm64 x86_64; do
+  case "$ARCHS_FOUND" in
+    *"$arch"*) ;;
+    *) echo "缺少 $arch 架构（实际：${ARCHS_FOUND}），请用 ARCHS=\"arm64 x86_64\" 重新构建。" >&2; exit 1 ;;
+  esac
+done
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")"
 DMG_NAME="${APP_NAME}-${VERSION}.dmg"
 ZIP_NAME="${APP_NAME}-${VERSION}.zip"

@@ -6,7 +6,7 @@
 
 MacTool 是一款 macOS 菜单栏效率工具，将剪贴板历史、鼠标与滚动增强、应用快捷启动和菜单栏整理放进同一个应用，以统一的设置面板和权限中心管理。
 
-**系统要求：macOS 14.0 或更高版本。**
+**系统要求：macOS 14.0 或更高版本。** 提供 Apple Silicon 与 Intel 芯片通用的 Universal Binary。
 
 [下载 Release](https://github.com/Martinsuper/MacTool/releases) · [构建记录](https://github.com/Martinsuper/MacTool/actions) · [反馈问题](https://github.com/Martinsuper/MacTool/issues)
 
