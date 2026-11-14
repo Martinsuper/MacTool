@@ -14,6 +14,7 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
   case launcher
   case launcherShortcuts
   case menuBarGeneral
+  case screenshotGeneral
   case about
 
   var id: String { rawValue }
@@ -44,7 +45,7 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
       return .input
     case .launcher, .launcherShortcuts:
       return .quickAccess
-    case .appGeneral, .permissions, .menuBarGeneral, .about:
+    case .appGeneral, .permissions, .menuBarGeneral, .screenshotGeneral, .about:
       return .general
     }
   }
@@ -64,6 +65,7 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .launcher: return appLocalized("settings_launcher_apps", "Applications")
     case .launcherShortcuts: return appLocalized("settings_launcher_shortcuts", "Launch & Shortcuts")
     case .menuBarGeneral: return appLocalized("settings_menu_bar", "Menu Bar")
+    case .screenshotGeneral: return appLocalized("settings_screenshot", "Screenshot")
     case .about: return appLocalized("settings_about", "About")
     }
   }
@@ -83,13 +85,14 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .launcher: return "square.grid.2x2"
     case .launcherShortcuts: return "command"
     case .menuBarGeneral: return "menubar.rectangle"
+    case .screenshotGeneral: return "camera.viewfinder"
     case .about: return "info.circle"
     }
   }
 
   /// 侧栏仅保留功能入口，详细选项放在功能内的分页中。
   static let sidebarPanes: [SettingsPaneID] = [
-    .appGeneral, .permissions, .clipboardGeneral, .input, .launcher, .menuBarGeneral, .about
+    .appGeneral, .permissions, .clipboardGeneral, .input, .launcher, .menuBarGeneral, .screenshotGeneral, .about
   ]
 
   var sidebarPane: SettingsPaneID {
@@ -107,6 +110,7 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .clipboardGeneral: return "剪贴板"
     case .input: return "鼠标与滚动"
     case .launcher: return "启动器"
+    case .screenshotGeneral: return "截图"
     default: return title
     }
   }
@@ -128,6 +132,7 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .input: return .scroll
     case .launcher: return .launcher
     case .menuBarGeneral: return .menuBar
+    case .screenshotGeneral: return .screenshot
     default: return nil
     }
   }

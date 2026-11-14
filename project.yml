@@ -11,8 +11,8 @@ settings:
     SWIFT_VERSION: "5"
     MACOSX_DEPLOYMENT_TARGET: "14.0"
     PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacTool
-    MARKETING_VERSION: "1.0.4"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "1.0.5"
+    CURRENT_PROJECT_VERSION: "6"
     ENABLE_HARDENED_RUNTIME: false
     ENABLE_USER_SCRIPT_SANDBOXING: false
     DEAD_CODE_STRIPPING: true
@@ -82,6 +82,7 @@ targets:
       - path: MacTool/Features/MenuBar
       - path: MacTool/Features/Launcher
       - path: MacTool/Features/Scroll
+      - path: MacTool/Features/Screenshot
     dependencies:
       - package: Defaults
       - package: KeyboardShortcuts

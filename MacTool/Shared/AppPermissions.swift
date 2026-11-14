@@ -11,11 +11,13 @@ final class AppPermissions {
 
   private(set) var accessibility = AXIsProcessTrusted()
   private(set) var inputMonitoring = CGPreflightListenEventAccess()
+  private(set) var screenRecording = CGPreflightScreenCaptureAccess()
   private(set) var deviceAccessNeedsAttention = false
 
   func refresh() {
     accessibility = AXIsProcessTrusted()
     inputMonitoring = CGPreflightListenEventAccess()
+    screenRecording = CGPreflightScreenCaptureAccess()
   }
 
   func reportDeviceAccessDenied() {
@@ -33,6 +35,12 @@ final class AppPermissions {
   func requestInputMonitoring() {
     _ = CGRequestListenEventAccess()
     openSettings("Privacy_ListenEvent")
+    refresh()
+  }
+
+  func requestScreenRecording() {
+    _ = CGRequestScreenCaptureAccess()
+    openSettings("Privacy_ScreenCapture")
     refresh()
   }
 

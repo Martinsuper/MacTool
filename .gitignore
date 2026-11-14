@@ -22,6 +22,7 @@ MacTool-*-SHA256SUMS.txt
 # 用户/IDE 本地文件
 *.xcuserstate
 xcuserdata/
+.zcode/
 
 # Local coverage output
 *.profraw

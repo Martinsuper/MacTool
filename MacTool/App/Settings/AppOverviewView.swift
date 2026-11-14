@@ -18,6 +18,9 @@ struct AppOverviewView: View {
       Divider()
       FeatureToggleRow(id: .menuBar, title: "菜单栏整理", symbol: "menubar.rectangle",
                        detail: "收起不常用的菜单栏图标")
+      Divider()
+      FeatureToggleRow(id: .screenshot, title: "截图", symbol: "camera.viewfinder",
+                       detail: "快捷键截取屏幕区域或窗口，自动进入剪贴板历史")
     }
     MTSettingsSection("系统权限") {
       HStack(spacing: 10) {
@@ -97,6 +100,10 @@ struct FeatureStatusView: View {
           MacToolAppDelegate.shared?.setFeatureEnabled(id, enabled: true)
           enabled = FeatureFlags.isEnabled(id)
         }
+      }
+    } else if id == .screenshot && !permissions.screenRecording {
+      status("截图等待“屏幕录制”授权。", symbol: "lock.shield") {
+        Button("管理权限…", action: onOpenPermissions)
       }
     } else if (id == .scroll || id == .clipboard) && !permissions.accessibility {
       status(id == .scroll ? "鼠标增强等待辅助功能授权。" : "历史记录可用；自动粘贴需要辅助功能授权。",

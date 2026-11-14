@@ -28,6 +28,16 @@ struct PermissionsSettingsView: View {
           .font(.caption).foregroundStyle(.secondary)
       }
     }
+    MTSettingsSection("屏幕录制", footer: "截取屏幕画面时需要。未授权时截图功能不可用，其他功能不受影响。") {
+      permissionHeader("允许 MacTool 读取屏幕画面以完成截图。", granted: permissions.screenRecording)
+      HStack {
+        Button("打开屏幕录制设置…") { permissions.requestScreenRecording() }
+          .accessibilityIdentifier("permissions-screen-recording-settings")
+        Spacer()
+        Text("系统设置 → 隐私与安全性 → 屏幕录制")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+    }
     MTSettingsSection("通知 · 可选", footer: "系统通知不影响剪贴板记录、应用启动和鼠标增强。") {
       Button("开启通知…") { Notifier.authorize() }
       if let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications?id=\(Bundle.main.bundleIdentifier ?? "")") {

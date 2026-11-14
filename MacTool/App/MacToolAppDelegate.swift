@@ -6,9 +6,22 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
 
   private var statusItem: NSStatusItem!
   private(set) var features: [Feature] = []
+  /// Strong ref while a pin-window image-edit session is on screen.
+  private var presetOverlayController: OverlayWindowController?
 
   private var clipboard: ClipboardController? {
     features.compactMap { $0 as? ClipboardController }.first
+  }
+
+  /// 打开钉图窗口上的「编辑」请求：以图片编辑模式唤起截图编辑器。
+  func handlePinnedImageEditRequest(_ image: NSImage, completion: @escaping () -> Void) {
+    presetOverlayController?.cancel()
+    let controller = OverlayWindowController(presetImage: image) { [weak self] _ in
+      self?.presetOverlayController = nil
+      completion()
+    }
+    presetOverlayController = controller
+    controller.activate()
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -94,19 +107,38 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   private func showMenu() {
     let menu = NSMenu()
 
-    if let clipboard, clipboard.isEnabled {
-      let popupItem = NSMenuItem(
-        title: NSLocalizedString("menu_show_clipboard", value: "Show Clipboard History", comment: ""),
-        action: #selector(showClipboard),
-        keyEquivalent: ""
-      )
-      popupItem.target = self
-      menu.addItem(popupItem)
-      menu.addItem(.separator())
+    // 各已启用功能自报的动作条目(剪贴板/截图/菜单栏图标/启动器/滚动)。
+    for feature in features where feature.isEnabled {
+      for item in feature.menuActions() {
+        menu.addItem(item)
+      }
     }
 
-    // 每个功能一个启用开关(设置统一到下方的「设置…」窗口)。
+    // 功能设置子菜单:聚合全部功能(含已停用的),直达各自设置页。
+    if !menu.items.isEmpty {
+      menu.addItem(.separator())
+    }
+    let settingsSubmenu = NSMenu()
+    for feature in features {
+      let item = NSMenuItem(
+        title: feature.title,
+        action: #selector(openFeatureSettings(_:)),
+        keyEquivalent: ""
+      )
+      item.target = self
+      item.representedObject = feature.id.rawValue
+      settingsSubmenu.addItem(item)
+    }
+    let featureSettingsItem = NSMenuItem(
+      title: NSLocalizedString("menu_feature_settings", value: "Feature Settings", comment: ""),
+      action: nil,
+      keyEquivalent: ""
+    )
+    featureSettingsItem.submenu = settingsSubmenu
+    menu.addItem(featureSettingsItem)
+
     // 统一设置入口
+    menu.addItem(.separator())
     let settingsItem = NSMenuItem(
       title: NSLocalizedString("menu_settings", value: "Settings…", comment: ""),
       action: #selector(openSettings),
@@ -128,8 +160,11 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     statusItem.menu = nil
   }
 
-  @objc private func showClipboard() {
-    clipboard?.togglePopup()
+  @objc private func openFeatureSettings(_ sender: NSMenuItem) {
+    guard let rawID = sender.representedObject as? String,
+          let id = FeatureID(rawValue: rawID),
+          let feature = features.first(where: { $0.id == id }) else { return }
+    feature.openSettings()
   }
 
   func setFeatureEnabled(_ id: FeatureID, enabled: Bool) {
@@ -157,6 +192,7 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     features.append(MenuBarController())
     features.append(LauncherController())
     features.append(ScrollController())
+    features.append(ScreenshotController())
   }
 
   func applicationWillTerminate(_ notification: Notification) {

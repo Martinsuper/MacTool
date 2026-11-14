@@ -153,6 +153,10 @@ struct SettingsRootView: View {
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
         MenuBarSettingsView(embedded: true)
       }
+    case .screenshotGeneral:
+      SettingsPage(title: selection.title, identifier: selection.rawValue) {
+        ScreenshotSettingsView(embedded: true)
+      }
     case .about:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
         AboutPage()
@@ -181,6 +185,7 @@ private struct SettingsPage<Content: View>: View {
     case .launcher: return "整理常用应用，让下一次启动更直接。"
     case .launcherShortcuts: return "配置应用快捷键及临时停用方式。"
     case .menuBarGeneral: return "收起不常用的图标，保持菜单栏清爽。"
+    case .screenshotGeneral: return "用快捷键截取屏幕区域或窗口，自动进入剪贴板历史。"
     default: return "为更轻松的 Mac 日常而打造。"
     }
   }

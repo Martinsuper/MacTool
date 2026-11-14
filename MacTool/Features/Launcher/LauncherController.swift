@@ -91,6 +91,52 @@ final class LauncherController: NSObject, Feature {
     UnifiedSettings.shared.show(.launcherApps)
   }
 
+  func menuActions() -> [NSMenuItem] {
+    let apps = AppsManager.manager.selectedApps
+    guard !apps.isEmpty else {
+      // 未配置任何应用时退化为设置入口。
+      let item = NSMenuItem(
+        title: NSLocalizedString("menu_launcher_settings", value: "App Launcher Settings…", comment: ""),
+        action: #selector(openLauncherSettings),
+        keyEquivalent: ""
+      )
+      item.target = self
+      return [item]
+    }
+
+    // 子菜单直接列出已配置的应用,点击即启动/隐藏。
+    let submenu = NSMenu()
+    for app in apps {
+      let item = NSMenuItem(
+        title: app.appDisplayName,
+        action: #selector(launchApp(_:)),
+        keyEquivalent: ""
+      )
+      item.target = self
+      item.representedObject = app.appBundleURL.absoluteString
+      item.image = NSWorkspace.shared.icon(forFile: app.appBundleURL.path)
+      submenu.addItem(item)
+    }
+
+    let parent = NSMenuItem(
+      title: NSLocalizedString("menu_app_launcher", value: "App Launcher", comment: ""),
+      action: nil,
+      keyEquivalent: ""
+    )
+    parent.submenu = submenu
+    return [parent]
+  }
+
+  @objc private func launchApp(_ sender: NSMenuItem) {
+    guard let urlString = sender.representedObject as? String,
+          let bundleURL = URL(string: urlString) else { return }
+    Self.launchOrHide(bundleURL)
+  }
+
+  @objc private func openLauncherSettings() {
+    openSettings()
+  }
+
   // MARK: App-launch hotkeys (KeyboardShortcuts, one per app)
 
   /// (重新)注册所有应用的启动热键。增删/排序后由 AppsManager 调用。
@@ -118,7 +164,8 @@ final class LauncherController: NSObject, Feature {
   }
 
   /// 前台则隐藏,否则启动/激活。等价于旧 ShortcutMonitor 的行为。
-  private static func launchOrHide(_ bundleURL: URL) {
+  /// 右键菜单的应用子菜单与热键共用此入口。
+  static func launchOrHide(_ bundleURL: URL) {
     if let frontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier,
        let target = Bundle(url: bundleURL)?.bundleIdentifier,
        frontmost == target {

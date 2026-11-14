@@ -71,6 +71,11 @@ final class UnifiedSettings {
         show()
     }
 
+    func showScreenshot() {
+        selection.pane = .screenshotGeneral
+        show()
+    }
+
     func showAbout() {
         selection.pane = .about
         show()

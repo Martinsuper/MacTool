@@ -71,6 +71,22 @@ final class ScrollController: NSObject, Feature {
         UnifiedSettings.shared.show(.scrollScrolling)
     }
 
+    func menuActions() -> [NSMenuItem] {
+        let item = NSMenuItem(
+            title: NSLocalizedString("menu_smooth_scroll", value: "Smooth Scrolling", comment: ""),
+            action: #selector(toggleSmoothScrolling),
+            keyEquivalent: ""
+        )
+        item.target = self
+        // 与设置页同一数据源;smooth 的 didSet 已自动 markChanged 持久化。
+        item.state = Options.shared.scroll.smooth ? .on : .off
+        return [item]
+    }
+
+    @objc private func toggleSmoothScrolling() {
+        Options.shared.scroll.smooth.toggle()
+    }
+
     func applicationWillTerminate() {
         guard AppRuntime.shouldRunAppStartupSideEffects else { return }
         LogiCenter.shared.stop()

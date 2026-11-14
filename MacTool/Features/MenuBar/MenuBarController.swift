@@ -65,4 +65,18 @@ final class MenuBarController: NSObject, Feature {
   func openSettings() {
     UnifiedSettings.shared.show(.menuBarGeneral)
   }
+
+  func menuActions() -> [NSMenuItem] {
+    let item = NSMenuItem(
+      title: NSLocalizedString("menu_toggle_menubar_icons", value: "Show/Hide Menu Bar Icons", comment: ""),
+      action: #selector(toggleMenuBarIcons),
+      keyEquivalent: ""
+    )
+    item.target = self
+    return [item]
+  }
+
+  @objc private func toggleMenuBarIcons() {
+    MenuBarIcons.shared.toggle()
+  }
 }

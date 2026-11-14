@@ -24,12 +24,18 @@ protocol Feature: AnyObject {
   /// Open this feature's native settings window.
   func openSettings()
 
+  /// Menu items this feature contributes to the right-click control menu.
+  /// Only asked while `isEnabled`; return `[]` for no entries. Items are built
+  /// fresh on every menu open, so toggle state and dynamic titles stay current.
+  func menuActions() -> [NSMenuItem]
+
   /// Called on app termination so the feature can flush state / release taps.
   func applicationWillTerminate()
 }
 
 extension Feature {
   var hasSettings: Bool { true }
+  func menuActions() -> [NSMenuItem] { [] }
   func applicationWillTerminate() {}
 }
 
@@ -38,6 +44,7 @@ enum FeatureID: String, CaseIterable {
   case scroll
   case launcher
   case menuBar
+  case screenshot
 
   var enabledDefaultsKey: String { "feature.\(rawValue).enabled" }
 }

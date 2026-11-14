@@ -86,8 +86,9 @@ final class ClipboardController: NSObject, Feature {
     KeyboardShortcuts.disable(.popup)
   }
 
-  /// Toggle the clipboard popup. Called on left-click of the control icon.
-  func togglePopup() {
+  /// Toggle the clipboard popup. Called on left-click of the control icon
+  /// and from the right-click menu's "Show Clipboard History" entry.
+  @objc func togglePopup() {
     guard isEnabled else { return }
     panel.toggle(height: AppState.shared.popup.height, at: .statusItem)
     loadHistoryIfNeeded()
@@ -109,6 +110,16 @@ final class ClipboardController: NSObject, Feature {
 
   func openSettings() {
     UnifiedSettings.shared.show(.general)
+  }
+
+  func menuActions() -> [NSMenuItem] {
+    let item = NSMenuItem(
+      title: NSLocalizedString("menu_show_clipboard", value: "Show Clipboard History", comment: ""),
+      action: #selector(togglePopup),
+      keyEquivalent: ""
+    )
+    item.target = self
+    return [item]
   }
 
   func clearOnQuitIfNeeded() {
