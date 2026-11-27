@@ -1,7 +1,7 @@
 import CryptoKit
 import Foundation
 
-enum ScreenshotUpload: String, CaseIterable, Identifiable {
+enum ScreenshotUpload: String, CaseIterable, Identifiable, Codable {
     case tencent, qiniu, aliyun, s3, r2
     var id: Self { self }
 
@@ -65,7 +65,8 @@ enum ScreenshotUpload: String, CaseIterable, Identifiable {
         allCases.filter { $0.isEnabled && UserDefaults.standard.data(forKey: $0.settings.key) != nil }
     }
 
-    func upload(data: Data, name: String, type: String) async throws -> URL {
+    func upload(data: Data, name: String, type: String,
+                progress: (@Sendable (Double) -> Void)? = nil) async throws -> URL {
         guard isEnabled, let config = try settings.load(),
               fields.filter(\.required).allSatisfy({ !value(config, $0.id).isEmpty }),
               !data.isEmpty, data.count <= 100 * 1024 * 1024 else { throw CaptureError.configuration }
@@ -77,13 +78,17 @@ enum ScreenshotUpload: String, CaseIterable, Identifiable {
         let url: URL
         switch self {
         case .s3, .r2:
-            url = try await uploadS3(data, object: object, bucket: bucket, type: type, config: config)
+            url = try await uploadS3(data, object: object, bucket: bucket, type: type,
+                                     config: config, progress: progress)
         case .tencent:
-            url = try await uploadCOS(data, object: object, bucket: bucket, type: type, config: config)
+            url = try await uploadCOS(data, object: object, bucket: bucket, type: type,
+                                      config: config, progress: progress)
         case .aliyun:
-            url = try await uploadOSS(data, object: object, bucket: bucket, type: type, config: config)
+            url = try await uploadOSS(data, object: object, bucket: bucket, type: type,
+                                      config: config, progress: progress)
         case .qiniu:
-            url = try await uploadQiniu(data, object: object, bucket: bucket, type: type, config: config)
+            url = try await uploadQiniu(data, object: object, bucket: bucket, type: type,
+                                        config: config, progress: progress)
         }
         let publicAddress = value(config, "customUrl")
         if !publicAddress.isEmpty {
@@ -92,7 +97,8 @@ enum ScreenshotUpload: String, CaseIterable, Identifiable {
         return url
     }
 
-    private func uploadS3(_ data: Data, object: String, bucket: String, type: String, config: [String: String]) async throws -> URL {
+    private func uploadS3(_ data: Data, object: String, bucket: String, type: String, config: [String: String],
+                          progress: (@Sendable (Double) -> Void)?) async throws -> URL {
         let region = self == .r2 ? "auto" : value(config, "region")
         let account = value(config, "accountId")
         guard Self.hostName(region), self != .r2 || Self.hostName(account) else { throw CaptureError.configuration }
@@ -116,11 +122,14 @@ enum ScreenshotUpload: String, CaseIterable, Identifiable {
         let headers = try AWSObjectSignature.headers(url: url, region: region, data: data,
                                                      key: value(config, "accessKeyId"), secret: value(config, "secretAccessKey"),
                                                      token: value(config, "sessionToken"), now: Date())
-        _ = try await ScreenshotHTTP.shared.send(url, method: "PUT", headers: headers.merging(["Content-Type": type]) { _, new in new }, body: data)
+        let typeHeaders = headers.merging(["Content-Type": type]) { _, new in new }
+        _ = try await ScreenshotHTTP.shared.send(url, method: "PUT", headers: typeHeaders,
+                                                 body: data, progress: progress)
         return url
     }
 
-    private func uploadCOS(_ data: Data, object: String, bucket: String, type: String, config: [String: String]) async throws -> URL {
+    private func uploadCOS(_ data: Data, object: String, bucket: String, type: String, config: [String: String],
+                           progress: (@Sendable (Double) -> Void)?) async throws -> URL {
         let region = value(config, "region")
         guard Self.hostName(region) else { throw CaptureError.configuration }
         let host = "\(bucket).cos.\(region).myqcloud.com"
@@ -137,11 +146,12 @@ enum ScreenshotUpload: String, CaseIterable, Identifiable {
         let authorization = "q-sign-algorithm=sha1&q-ak=\(key)&q-sign-time=\(duration)&q-key-time=\(duration)&q-header-list=host&q-url-param-list=&q-signature=\(signature)"
         _ = try await ScreenshotHTTP.shared.send(url, method: "PUT", headers: [
             "Authorization": authorization, "Content-Type": type
-        ], body: data)
+        ], body: data, progress: progress)
         return url
     }
 
-    private func uploadOSS(_ data: Data, object: String, bucket: String, type: String, config: [String: String]) async throws -> URL {
+    private func uploadOSS(_ data: Data, object: String, bucket: String, type: String, config: [String: String],
+                           progress: (@Sendable (Double) -> Void)?) async throws -> URL {
         var region = value(config, "area").replacingOccurrences(of: ".aliyuncs.com", with: "")
         if !region.hasPrefix("oss-") { region = "oss-" + region }
         guard Self.hostName(region) else { throw CaptureError.configuration }
@@ -153,11 +163,12 @@ enum ScreenshotUpload: String, CaseIterable, Identifiable {
         let key = value(config, "accessKeyId")
         _ = try await ScreenshotHTTP.shared.send(url, method: "PUT", headers: [
             "Authorization": "OSS \(key):\(signature)", "Content-Type": type, "Date": date
-        ], body: data)
+        ], body: data, progress: progress)
         return url
     }
 
-    private func uploadQiniu(_ data: Data, object: String, bucket: String, type: String, config: [String: String]) async throws -> URL {
+    private func uploadQiniu(_ data: Data, object: String, bucket: String, type: String, config: [String: String],
+                             progress: (@Sendable (Double) -> Void)?) async throws -> URL {
         let region = value(config, "region")
         let hosts = ["z1": "upload-z1.qiniup.com", "z2": "upload-z2.qiniup.com",
                      "na0": "upload-na0.qiniup.com", "as0": "upload-as0.qiniup.com", "cn-east-2": "upload-cn-east-2.qiniup.com"]
@@ -180,7 +191,8 @@ enum ScreenshotUpload: String, CaseIterable, Identifiable {
         multipart.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"upload\"\r\nContent-Type: \(type)\r\n\r\n".utf8))
         multipart.append(data)
         multipart.append(Data("\r\n--\(boundary)--\r\n".utf8))
-        _ = try await ScreenshotHTTP.shared.send(url, headers: ["Content-Type": "multipart/form-data; boundary=\(boundary)"], body: multipart)
+        _ = try await ScreenshotHTTP.shared.send(url, headers: ["Content-Type": "multipart/form-data; boundary=\(boundary)"],
+                                                 body: multipart, progress: progress)
         let domain = value(config, "domain")
         let endpoint = try ScreenshotHTTP.endpoint(domain.contains("://") ? domain : "https://\(domain)")
         return try Self.objectURL(base: endpoint, object: object)

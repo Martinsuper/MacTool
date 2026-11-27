@@ -51,6 +51,7 @@ final class ScreenshotController: NSObject, Feature {
             menu("编辑剪贴板图片…", #selector(editClipboardImage)),
             menu("钉住 Finder 图片…", #selector(pinFinderImages)),
             menu("上传 Finder 文件…", #selector(uploadFinderFiles)),
+            menu("上传历史…", #selector(showUploadHistory)),
             menu("屏幕取色…", #selector(pickColor))
         ]
     }
@@ -115,19 +116,40 @@ final class ScreenshotController: NSObject, Feature {
         do {
             let files = try Self.finderFiles()
             guard !files.isEmpty else { throw CaptureError.selection }
-            let host = NSHostingController(rootView: FinderUploadPanel(files: files))
-            let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
-            panel.contentViewController = host
-            pinnedWindows.removeAll { !$0.isVisible }
-            panel.isReleasedWhenClosed = false
-            panel.title = "上传 Finder 文件"
-            panel.center()
-            panel.makeKeyAndOrderFront(nil)
-            pinnedWindows.append(panel)
-            NSApp.activate(ignoringOtherApps: true)
+            showPanel("上传 Finder 文件", content: FinderUploadPanel(files: files))
         } catch {
             present(error)
         }
+    }
+
+    @objc private func showUploadHistory() {
+        let panel = makePanel("MacTool · 上传历史")
+        panel.contentViewController = NSHostingController(
+            rootView: UploadHistoryView(onClose: { [weak panel] in panel?.close() })
+        )
+        present(panel)
+    }
+
+    private func showPanel<Content: View>(_ title: String, content: Content) {
+        let panel = makePanel(title)
+        panel.contentViewController = NSHostingController(rootView: content)
+        present(panel)
+    }
+
+    private func makePanel(_ title: String) -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .utilityWindow],
+                            backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.title = title
+        return panel
+    }
+
+    private func present(_ panel: NSPanel) {
+        pinnedWindows.removeAll { !$0.isVisible }
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        pinnedWindows.append(panel)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     @objc private func pickColor() {
