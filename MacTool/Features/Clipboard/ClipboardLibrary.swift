@@ -44,13 +44,19 @@ final class ClipboardLibrary {
                 try Self.prepare(directory: directory, destination: current)
             }
             database = try SQLiteDatabase(path: current.path, flags: SQLITE_OPEN_READWRITE)
-            guard try database.scalar("PRAGMA user_version") == 1 else { throw ClipboardDataError.incompatibleVersion }
+            let version = try database.scalar("PRAGMA user_version")
+            guard version <= Self.schemaVersion else { throw ClipboardDataError.incompatibleVersion }
             try database.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
+            if version < Self.schemaVersion { try Self.upgrade(database, from: version) }
         } else {
             database = try SQLiteDatabase(path: ":memory:", flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
             try database.exec(Self.schema)
         }
     }
+
+    static let schemaVersion: Int64 = 2
+
+    var databaseURL: URL? { location }
 
     var fileSize: String {
         guard let location else { return "" }
@@ -89,6 +95,7 @@ final class ClipboardLibrary {
             let target = try SQLiteDatabase(path: staged.path, flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
             try target.exec(schema)
             if let snapshot { try importLibrary(snapshot, into: target) }
+            try rebuildSearchIndex(target)
             try target.validate()
         }
         try manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staged.path)
@@ -100,7 +107,7 @@ final class ClipboardLibrary {
         CREATE TABLE IF NOT EXISTS entry (
             id TEXT PRIMARY KEY, title TEXT NOT NULL, origin TEXT NOT NULL DEFAULT '',
             created REAL NOT NULL, last_used REAL NOT NULL, pinned INTEGER NOT NULL DEFAULT 0,
-            kind TEXT NOT NULL, fingerprint TEXT UNIQUE
+            kind TEXT NOT NULL, fingerprint TEXT UNIQUE, search TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS format (
             entry_id TEXT NOT NULL REFERENCES entry(id) ON DELETE CASCADE,
@@ -117,8 +124,61 @@ final class ClipboardLibrary {
         CREATE TABLE IF NOT EXISTS phrase_value (
             phrase_id TEXT REFERENCES phrase(id) ON DELETE CASCADE, position INTEGER NOT NULL, value TEXT NOT NULL
         );
-        PRAGMA user_version=1;
+        PRAGMA user_version=2;
+        """ + searchIndexTable + searchTriggers
+
+    /// FTS5 index over the tokenized title. External content keeps the index in
+    /// lockstep with `entry` through triggers, so deleting or trimming a row
+    /// never leaves a dangling index entry.
+    private static let searchIndexTable = """
+        CREATE VIRTUAL TABLE IF NOT EXISTS entry_fts USING fts5(
+            search, content='entry', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
+        );
         """
+
+    private static let searchTriggers = """
+        CREATE TRIGGER IF NOT EXISTS entry_ai AFTER INSERT ON entry BEGIN
+            INSERT INTO entry_fts(rowid, search) VALUES (new.rowid, new.search);
+        END;
+        CREATE TRIGGER IF NOT EXISTS entry_ad AFTER DELETE ON entry BEGIN
+            INSERT INTO entry_fts(entry_fts, rowid, search) VALUES ('delete', old.rowid, old.search);
+        END;
+        CREATE TRIGGER IF NOT EXISTS entry_au AFTER UPDATE OF search ON entry BEGIN
+            INSERT INTO entry_fts(entry_fts, rowid, search) VALUES ('delete', old.rowid, old.search);
+            INSERT INTO entry_fts(rowid, search) VALUES (new.rowid, new.search);
+        END;
+        """
+
+    private static let dropSearchTriggers = """
+        DROP TRIGGER IF EXISTS entry_ai;
+        DROP TRIGGER IF EXISTS entry_ad;
+        DROP TRIGGER IF EXISTS entry_au;
+        """
+
+    private static func upgrade(_ database: SQLiteDatabase, from version: Int64) throws {
+        try database.transaction {
+            if try database.scalar("SELECT count(*) FROM pragma_table_info('entry') WHERE name='search'") == 0 {
+                try database.exec("ALTER TABLE entry ADD COLUMN search TEXT NOT NULL DEFAULT ''")
+            }
+            try rebuildSearchIndex(database)
+            try database.exec("PRAGMA user_version=\(schemaVersion)")
+        }
+    }
+
+    /// Recomputes the tokenized search column and rebuilds the FTS index from
+    /// scratch. Triggers are dropped while rows change so FTS5 never receives a
+    /// delete for a row it has not indexed yet.
+    private static func rebuildSearchIndex(_ database: SQLiteDatabase) throws {
+        try database.exec(dropSearchTriggers)
+        let rows = try database.rows("SELECT rowid,title FROM entry") { ($0.integer(0), $0.string(1)) }
+        for (rowid, title) in rows {
+            try database.run("UPDATE entry SET search=? WHERE rowid=?",
+                             [.text(ClipboardSearchTokenizer.indexed(title)), .integer(rowid)])
+        }
+        try database.exec(searchIndexTable)
+        try database.exec("INSERT INTO entry_fts(entry_fts) VALUES('rebuild')")
+        try database.exec(searchTriggers)
+    }
 
     private static func importLibrary(_ source: URL, into target: SQLiteDatabase) throws {
         var snapshot = URLComponents(url: source, resolvingAgainstBaseURL: false)
@@ -165,11 +225,129 @@ final class ClipboardLibrary {
     }
 
     func entries() throws -> [ClipEntry] {
-        try database.rows("SELECT id,title,origin,last_used,pinned,kind FROM entry ORDER BY pinned DESC,last_used DESC") { row in
-            ClipEntry(id: row.string(0), title: row.string(1), source: row.string(2),
-                      date: Date(timeIntervalSinceReferenceDate: row.double(3)), pinned: row.integer(4) != 0,
-                      kind: ClipEntry.Kind(rawValue: row.string(5)) ?? .text)
+        try database.rows("SELECT id,title,origin,last_used,pinned,kind FROM entry ORDER BY pinned DESC,last_used DESC") {
+            Self.entry(from: $0)
         }
+    }
+
+    private static func entry(from row: SQLiteDatabase.Row) -> ClipEntry {
+        ClipEntry(id: row.string(0), title: row.string(1), source: row.string(2),
+                  date: Date(timeIntervalSinceReferenceDate: row.double(3)), pinned: row.integer(4) != 0,
+                  kind: ClipEntry.Kind(rawValue: row.string(5)) ?? .text)
+    }
+
+    /// FTS5 powered search: Chinese substring and latin prefix matching in a
+    /// single indexed query. Falls back to a substring scan if SQLite refuses
+    /// the MATCH expression, so a search never fails silently.
+    func search(_ query: String, limit: Int = 500) throws -> [ClipEntry] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return try entries() }
+        let match = ClipboardSearchTokenizer.matchExpression(for: trimmed)
+        guard !match.isEmpty else { return [] }
+        do {
+            return try database.rows("""
+                SELECT e.id,e.title,e.origin,e.last_used,e.pinned,e.kind
+                FROM entry_fts JOIN entry AS e ON e.rowid=entry_fts.rowid
+                WHERE entry_fts MATCH ?
+                ORDER BY e.pinned DESC, e.last_used DESC LIMIT ?
+                """, [.text(match), .integer(Int64(max(1, limit)))]) { Self.entry(from: $0) }
+        } catch {
+            return try database.rows("""
+                SELECT id,title,origin,last_used,pinned,kind FROM entry
+                WHERE instr(lower(title), lower(?)) > 0
+                ORDER BY pinned DESC,last_used DESC LIMIT ?
+                """, [.text(trimmed), .integer(Int64(max(1, limit)))]) { Self.entry(from: $0) }
+        }
+    }
+
+    /// Snapshot of the whole library, including pasteboard payloads, pins,
+    /// collections and quick phrases, ready to be serialized.
+    func makeArchive() throws -> ClipboardArchive {
+        var entryRows = try database.rows("""
+            SELECT id,title,origin,created,last_used,pinned,kind,fingerprint FROM entry ORDER BY created
+            """) { row in
+            ClipboardArchive.Entry(id: row.string(0), title: row.string(1), source: row.string(2),
+                                   created: row.double(3), lastUsed: row.double(4), pinned: row.integer(5) != 0,
+                                   kind: row.string(6), fingerprint: row.string(7).isEmpty ? nil : row.string(7),
+                                   formats: [])
+        }
+        let payloads = try database.rows("SELECT entry_id,position,uti,payload FROM format ORDER BY entry_id,position,rowid") {
+            ($0.string(0), Int($0.integer(1)), $0.string(2), $0.data(3))
+        }
+        var grouped: [String: [Int: [String: Data]]] = [:]
+        for (entry, position, uti, payload) in payloads {
+            grouped[entry, default: [:]][position, default: [:]][uti] = payload
+        }
+        for index in entryRows.indices {
+            guard let items = grouped[entryRows[index].id] else { continue }
+            entryRows[index].formats = items.keys.sorted().compactMap { items[$0] }
+        }
+        let collections = try collections().map { ClipboardArchive.Collection(id: $0.id, name: $0.name) }
+        let links = try database.rows("SELECT collection_id,entry_id FROM membership") {
+            ClipboardArchive.Membership(collection: $0.string(0), entry: $0.string(1))
+        }
+        let phrases = try phrases().map { ClipboardArchive.Phrase(id: $0.id, trigger: $0.trigger, values: $0.values) }
+        return ClipboardArchive(entries: entryRows, collections: collections, membership: links, phrases: phrases)
+    }
+
+    func writeArchive(to url: URL) throws {
+        try makeArchive().encoded().write(to: url, options: .atomic)
+    }
+
+    @discardableResult
+    func importArchive(_ archive: ClipboardArchive) throws -> ClipboardImportSummary {
+        guard archive.isSupported else { throw ClipboardDataError.unsupportedArchive }
+        var summary = ClipboardImportSummary()
+        try database.transaction {
+            for entry in archive.entries {
+                if let fingerprint = entry.fingerprint {
+                    try database.run("UPDATE entry SET fingerprint=NULL WHERE fingerprint=? AND id<>?",
+                                     [.text(fingerprint), .text(entry.id)])
+                }
+                try database.run("""
+                    INSERT INTO entry (id,title,origin,created,last_used,pinned,kind,fingerprint,search)
+                    VALUES (?,?,?,?,?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET title=excluded.title, origin=excluded.origin,
+                        created=excluded.created, last_used=excluded.last_used, pinned=excluded.pinned,
+                        kind=excluded.kind, fingerprint=excluded.fingerprint, search=excluded.search
+                    """,
+                                 [.text(entry.id), .text(entry.title), .text(entry.source), .real(entry.created),
+                                  .real(entry.lastUsed), .integer(entry.pinned ? 1 : 0), .text(entry.kind),
+                                  entry.fingerprint.map(SQLiteDatabase.Value.text) ?? .null,
+                                  .text(ClipboardSearchTokenizer.indexed(entry.title))])
+                try database.run("DELETE FROM format WHERE entry_id=?", [.text(entry.id)])
+                for (position, item) in entry.formats.enumerated() {
+                    for type in item.keys.sorted() {
+                        guard let data = item[type] else { continue }
+                        try database.run("INSERT INTO format VALUES (?,?,?,?)",
+                                         [.text(entry.id), .integer(Int64(position)), .text(type), .blob(data)])
+                    }
+                }
+                summary.entries += 1
+            }
+            for collection in archive.collections {
+                try database.run("INSERT INTO collection VALUES (?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name",
+                                 [.text(collection.id), .text(collection.name)])
+                summary.collections += 1
+            }
+            for link in archive.membership {
+                try database.run("""
+                    INSERT OR IGNORE INTO membership SELECT ?,? WHERE EXISTS(SELECT 1 FROM entry WHERE id=?)
+                    AND EXISTS(SELECT 1 FROM collection WHERE id=?)
+                    """, [.text(link.collection), .text(link.entry), .text(link.entry), .text(link.collection)])
+            }
+            for phrase in archive.phrases {
+                try database.run("INSERT INTO phrase VALUES (?,?) ON CONFLICT(id) DO UPDATE SET trigger=excluded.trigger",
+                                 [.text(phrase.id), .text(phrase.trigger)])
+                try database.run("DELETE FROM phrase_value WHERE phrase_id=?", [.text(phrase.id)])
+                for (index, value) in phrase.values.enumerated() {
+                    try database.run("INSERT INTO phrase_value VALUES (?,?,?)",
+                                     [.text(phrase.id), .integer(Int64(index)), .text(value)])
+                }
+                summary.phrases += 1
+            }
+        }
+        return summary
     }
 
     func formats(id: String) throws -> [[String: Data]] {
@@ -186,10 +364,14 @@ final class ClipboardLibrary {
         try database.transaction {
             if let id = try database.rows("SELECT id FROM entry WHERE fingerprint=?", [.text(fingerprint)], { $0.string(0) }).first {
                 try database.run("UPDATE entry SET last_used=? WHERE id=?", [.real(now), .text(id)])
-            } else {
-                let id = UUID().uuidString
-                try database.run("INSERT INTO entry (id,title,origin,created,last_used,kind,fingerprint) VALUES (?,?,?,?,?,?,?)",
-                                 [.text(id), .text(title), .text(source), .real(now), .real(now), .text(kind.rawValue), .text(fingerprint)])
+            } else {                let id = UUID().uuidString
+                try database.run("""
+                    INSERT INTO entry (id,title,origin,created,last_used,kind,fingerprint,search)
+                    VALUES (?,?,?,?,?,?,?,?)
+                    """,
+                                 [.text(id), .text(title), .text(source), .real(now), .real(now),
+                                  .text(kind.rawValue), .text(fingerprint),
+                                  .text(ClipboardSearchTokenizer.indexed(title))])
                 for (position, item) in formats.enumerated() {
                     for type in item.keys.sorted() {
                         if let data = item[type] {
@@ -199,7 +381,13 @@ final class ClipboardLibrary {
                     }
                 }
             }
-            try trim(limit: limit, retentionDays: retentionDays)
+            // Trimming sorts the whole library. Only pay for it when the limit
+            // can actually be exceeded, so a copy below the cap stays a single
+            // insert.
+            let count = try database.scalar("SELECT count(*) FROM entry")
+            if count > limit || retentionDays > 0 {
+                try trim(limit: limit, retentionDays: retentionDays)
+            }
         }
     }
 
@@ -291,13 +479,19 @@ final class ClipboardLibrary {
 
 private enum ClipboardDataError: LocalizedError {
     case incompatibleVersion
-    var errorDescription: String? { "剪贴板数据库版本不受支持。" }
+    case unsupportedArchive
+    var errorDescription: String? {
+        switch self {
+        case .incompatibleVersion: "剪贴板数据库版本不受支持。"
+        case .unsupportedArchive: "剪贴板归档版本不受支持。"
+        }
+    }
 }
 
 @MainActor
 private final class SQLiteDatabase {
     enum Value {
-        case text(String), real(Double), integer(Int64), blob(Data)
+        case text(String), real(Double), integer(Int64), blob(Data), null
     }
 
     struct Row {
@@ -379,6 +573,8 @@ private final class SQLiteDatabase {
                 let status = data.isEmpty ? sqlite3_bind_zeroblob(statement, index, 0) :
                     data.withUnsafeBytes { sqlite3_bind_blob(statement, index, $0.baseAddress, Int32(data.count), Self.transient) }
                 try require(status)
+            case .null:
+                try require(sqlite3_bind_null(statement, index))
             }
         }
         var result: [T] = []
