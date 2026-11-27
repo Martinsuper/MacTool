@@ -9,6 +9,7 @@ let brandFolder = assets.appendingPathComponent("MacToolBrand.imageset")
 for folder in [assets, iconFolder, brandFolder] {
   try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 }
+
 func render(_ pixels: Int) -> Data {
   let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -39,6 +40,7 @@ func render(_ pixels: Int) -> Data {
   NSGraphicsContext.restoreGraphicsState()
   return bitmap.representation(using: .png, properties: [:])!
 }
+
 var icons: [[String: String]] = []
 for size in [16, 32, 128, 256, 512] {
   for scale in [1, 2] {
@@ -47,11 +49,13 @@ for size in [16, 32, 128, 256, 512] {
     icons.append(["idiom": "mac", "size": "\(size)x\(size)", "scale": "\(scale)x", "filename": name])
   }
 }
+
 let info: [String: Any] = ["author": "xcode", "version": 1]
 func writeJSON(_ object: [String: Any], to folder: URL) throws {
   try JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys])
     .write(to: folder.appendingPathComponent("Contents.json"))
 }
+
 try writeJSON(["images": icons, "info": info], to: iconFolder)
 try render(256).write(to: brandFolder.appendingPathComponent("brand.png"))
 try writeJSON(["images": [["idiom": "universal", "filename": "brand.png"]], "info": info], to: brandFolder)

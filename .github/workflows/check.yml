@@ -8,12 +8,36 @@ on:
 permissions:
   contents: read
 
+# lint 工具固定版本：与本地基线一致，避免上游新增规则让 check.yml 无端变红。
+env:
+  SWIFTLINT_VERSION: 0.65.1
+  SWIFTFORMAT_VERSION: 0.64.7
+
 jobs:
   build:
     runs-on: macos-26
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Install linters
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/lint-tools"
+          mkdir -p "$tools"
+          curl -fsSL -o "$tools/swiftlint.zip" \
+            "https://github.com/realm/SwiftLint/releases/download/${SWIFTLINT_VERSION}/portable_swiftlint.zip"
+          curl -fsSL -o "$tools/swiftformat.zip" \
+            "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat.zip"
+          unzip -oq "$tools/swiftlint.zip" -d "$tools/swiftlint"
+          unzip -oq "$tools/swiftformat.zip" -d "$tools/swiftformat"
+          chmod +x "$tools/swiftlint/swiftlint" "$tools/swiftformat/swiftformat"
+          echo "$tools/swiftlint" >> "$GITHUB_PATH"
+          echo "$tools/swiftformat" >> "$GITHUB_PATH"
+      - name: Lint (SwiftLint + SwiftFormat)
+        run: |
+          set -euo pipefail
+          swiftlint lint --strict
+          swiftformat --lint .
       - name: Run core tests and compile UI tests
         run: |
           set -euo pipefail
