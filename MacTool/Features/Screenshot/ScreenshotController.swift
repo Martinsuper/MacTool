@@ -1,191 +1,232 @@
-//  ScreenshotController.swift
-//  MacTool
-//
-//  截图功能：全局快捷键唤起全屏选区 Overlay，支持窗口悬停磁吸与拖拽选区。
-//  选区/窗口捕获层改编自 capcap (https://github.com/realskyrin/capcap)，
-//  Copyright (c) 2026 realskyrin — MIT License。
-//  完成后图片自动复制进系统剪贴板（随之进入剪贴板历史），可另存 PNG 到桌面。
-
 import AppKit
-import KeyboardShortcuts
+import SwiftUI
+import UniformTypeIdentifiers
 
-extension KeyboardShortcuts.Name {
-    /// 截图全局快捷键(⇧⌃⌥⌘S)。可在设置中重新录制。
-    static let screenshotCapture = Self(
-        "screenshot.capture",
-        default: .init(.s, modifiers: [.shift, .control, .option, .command])
-    )
+extension GlobalHotkeys.Name {
+    static let screenshotCapture = Self("screenshot.capture", initial: .init(key: 1, modifiers: [.shift, .control, .option, .command]))
 }
 
-/// 截图功能的用户级设置项，存于 UserDefaults。
-enum ScreenshotSettings {
-    static var savePNGToDesktop: Bool {
-        get {
-            if UserDefaults.standard.object(forKey: "screenshot.savePNGToDesktop") == nil {
-                return true
-            }
-            return UserDefaults.standard.bool(forKey: "screenshot.savePNGToDesktop")
-        }
-        set { UserDefaults.standard.set(newValue, forKey: "screenshot.savePNGToDesktop") }
-    }
-}
-
+@MainActor
 final class ScreenshotController: NSObject, Feature {
-    static private(set) var shared: ScreenshotController?
-
     let id: FeatureID = .screenshot
-    let title = NSLocalizedString("feature_screenshot", value: "Screenshot", comment: "")
-    var hasSettings: Bool { true }
+    let title = String(localized: "截图")
 
     var isEnabled: Bool {
-        get { FeatureFlags.isEnabled(.screenshot) }
-        set { FeatureFlags.setEnabled(.screenshot, newValue) }
+        get { FeatureFlags.isEnabled(id) }
+        set { FeatureFlags.setEnabled(id, newValue) }
     }
 
-    private let snapshotProvider = ScreenSnapshotProvider()
-    private var activeOverlay: OverlayWindowController?
-    private var hasPrewarmed = false
-    private var screenChangeObserver: NSObjectProtocol?
+    private var overlay: ScreenSelectionOverlay?
+    private var captureTask: Task<Void, Never>?
+    private var editor: NSWindow?
+    private var editorSession: ScreenshotSession?
+    private var pinnedWindows: [NSPanel] = []
 
     func boot() {
-        ScreenshotController.shared = self
-        if isEnabled {
-            start()
-        }
+        if !AppRuntime.shouldRunAppStartupSideEffects { return }
+        GlobalHotkeys.shared.onKeyDown(for: .screenshotCapture) { [weak self] in self?.beginCapture() }
+        if isEnabled { start() }
     }
 
-    func start() {
-        registerCaptureHotkey()
-        observeScreenParameterChanges()
-        prewarmIfNeeded()
-    }
+    func start() { GlobalHotkeys.shared.enable(.screenshotCapture) }
 
     func stop() {
-        KeyboardShortcuts.disable(.screenshotCapture)
-        if let observer = screenChangeObserver {
-            NotificationCenter.default.removeObserver(observer)
-            screenChangeObserver = nil
-        }
-        activeOverlay?.cancel()
-        activeOverlay = nil
+        GlobalHotkeys.shared.disable(.screenshotCapture)
+        overlay?.close()
+        overlay = nil
+        captureTask?.cancel()
+        editorSession?.stop()
+        editor?.close()
+        for panel in pinnedWindows { panel.close() }
+        pinnedWindows.removeAll()
     }
 
-    func openSettings() {
-        UnifiedSettings.shared.showScreenshot()
-    }
+    func applicationWillTerminate() { stop() }
 
-    private func registerCaptureHotkey() {
-        KeyboardShortcuts.onKeyDown(for: .screenshotCapture) { [weak self] in
-            self?.beginCapture()
-        }
-    }
-
-    /// 冻结桌面快照与 Overlay 面板池都支持预热；权限未授予时不预热。
-    func prewarmIfNeeded() {
-        guard isEnabled, AppPermissions.shared.screenRecording, !hasPrewarmed else { return }
-        hasPrewarmed = true
-        snapshotProvider.prewarm()
-        OverlayWindowController.prewarmPresentationSurfaces()
-    }
-
-    /// 屏幕 hot-plug 后：Overlay 面板池可能产生新的窗口号，SCShareableContent
-    /// 缓存也随之过期，需要失效并重建（对齐 capcap 的 didChangeScreenParameters
-    /// 处理）。进行中的选区会话直接取消。
-    private func observeScreenParameterChanges() {
-        guard screenChangeObserver == nil else { return }
-        screenChangeObserver = NotificationCenter.default.addObserver(
-            forName: NSApplication.didChangeScreenParametersNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            guard let self, self.isEnabled else { return }
-            self.activeOverlay?.cancel()
-            self.activeOverlay = nil
-            self.hasPrewarmed = false
-            let displayIDs = Set(NSScreen.screens.compactMap {
-                $0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
-            })
-            self.snapshotProvider.invalidateAndPrewarm(displayIDs: displayIDs)
-            OverlayPanelPool.shared.invalidateAndPrewarm(screens: NSScreen.screens)
-            self.hasPrewarmed = true
-        }
-    }
+    func openSettings() { UnifiedSettings.shared.showPane(.screenshotGeneral) }
 
     func menuActions() -> [NSMenuItem] {
-        var title = NSLocalizedString("menu_take_screenshot", value: "Take Screenshot", comment: "")
-        // 顺带展示当前录制的截图快捷键。KeyboardShortcuts 的 keyEquivalent 是
-        // internal,改用公开的 description(如 "⇧⌃⌥⌘S")拼进标题。
-        if let shortcut = KeyboardShortcuts.getShortcut(for: .screenshotCapture), shortcut.key != nil {
-            title += " (\(shortcut.description))"
-        }
-        let item = NSMenuItem(
-            title: title,
-            action: #selector(beginCapture),
-            keyEquivalent: ""
-        )
-        item.target = self
-        return [item]
+        [
+            menu("开始截图…", #selector(beginCapture)),
+            menu("编辑剪贴板图片…", #selector(editClipboardImage)),
+            menu("钉住 Finder 图片…", #selector(pinFinderImages)),
+            menu("上传 Finder 文件…", #selector(uploadFinderFiles)),
+            menu("屏幕取色…", #selector(pickColor))
+        ]
     }
 
-    // MARK: - Capture session
+    private func menu(_ title: String, _ action: Selector) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        return item
+    }
 
-    @objc func beginCapture() {
+    @objc private func beginCapture() {
         guard isEnabled else { return }
+        AppPermissions.shared.refresh()
         guard AppPermissions.shared.screenRecording else {
-            // 未授权：引导到权限中心，而不是静默失败。
-            AppPermissions.shared.requestScreenRecording()
+            UnifiedSettings.shared.showPermissions()
             return
         }
-        prewarmIfNeeded()
-
-        if let existing = activeOverlay {
-            existing.cancel()
-            activeOverlay = nil
+        if let overlay {
+            overlay.close()
+            return
         }
-
-        let controller = OverlayWindowController(snapshotProvider: snapshotProvider) { [weak self] image in
-            self?.activeOverlay = nil
-            guard let image else { return }
-            self?.deliver(image)
+        captureTask?.cancel()
+        let priorApplication = NSWorkspace.shared.frontmostApplication
+        let selector = ScreenSelectionOverlay { [weak self] chosen in
+            guard let self else { return }
+            self.overlay = nil
+            guard let chosen else { return }
+            self.captureTask = Task {
+                do {
+                    let image = try await ScreenImageSource.capture(chosen)
+                    self.openEditor(image, source: chosen, previousApplication: priorApplication)
+                } catch is CancellationError {
+                } catch {
+                    self.present(error)
+                }
+            }
         }
-        activeOverlay = controller
-        controller.activate()
+        overlay = selector
+        selector.show()
     }
 
-    /// 复制进剪贴板（剪贴板历史自动捕获），按设置另存 PNG。
-    private func deliver(_ image: NSImage) {
-        copyToClipboard(image)
-
-        if ScreenshotSettings.savePNGToDesktop {
-            savePNGToDesktop(image)
+    @objc private func editClipboardImage() {
+        guard let image = NSImage(pasteboard: .general),
+              let bitmap = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            present(CaptureError.missingSource)
+            return
         }
+        openEditor(bitmap)
     }
 
-    private func copyToClipboard(_ image: NSImage) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        if let pngData = image.pngDataPreservingBacking() {
-            pasteboard.setData(pngData, forType: .png)
-        }
-        if let tiffData = image.bitmapImageRepPreservingBacking()?.tiffRepresentation {
-            pasteboard.setData(tiffData, forType: .tiff)
-        }
-    }
-
-    private func savePNGToDesktop(_ image: NSImage) {
-        guard let pngData = image.pngDataPreservingBacking() else { return }
-        let desktop = FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask).first
-        guard let desktop else { return }
-
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss"
-        let fileName = "MacTool Screenshot \(formatter.string(from: Date())).png"
-        let fileURL = desktop.appendingPathComponent(fileName)
-
+    @objc private func pinFinderImages() {
         do {
-            try pngData.write(to: fileURL)
+            let images = try Self.finderFiles().compactMap(CaptureFiles.read)
+            guard !images.isEmpty else { throw CaptureError.selection }
+            images.forEach(pin)
         } catch {
-            NSLog("MacTool screenshot save failed: \(error.localizedDescription)")
+            present(error)
         }
+    }
+
+    @objc private func uploadFinderFiles() {
+        do {
+            let files = try Self.finderFiles()
+            guard !files.isEmpty else { throw CaptureError.selection }
+            let host = NSHostingController(rootView: FinderUploadPanel(files: files))
+            let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .utilityWindow], backing: .buffered, defer: false)
+            panel.contentViewController = host
+            pinnedWindows.removeAll { !$0.isVisible }
+            panel.isReleasedWhenClosed = false
+            panel.title = "上传 Finder 文件"
+            panel.center()
+            panel.makeKeyAndOrderFront(nil)
+            pinnedWindows.append(panel)
+            NSApp.activate(ignoringOtherApps: true)
+        } catch {
+            present(error)
+        }
+    }
+
+    @objc private func pickColor() {
+        NSColorSampler().show { color in
+            guard let rgb = color?.usingColorSpace(.sRGB) else { return }
+            let values = [rgb.redComponent, rgb.greenComponent, rgb.blueComponent]
+            let hex = "#" + values.map { String(format: "%02X", Int(($0 * 255).rounded())) }.joined()
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(hex, forType: .string)
+        }
+    }
+
+    func openEditor(_ image: CGImage, source: ScreenSelection? = nil, previousApplication: NSRunningApplication? = nil) {
+        editorSession?.stop()
+        editor?.close()
+
+        let session = ScreenshotSession(image: image, source: source, previousApplication: previousApplication, controller: self)
+        editorSession = session
+        let host = NSHostingController(rootView: ScreenshotEditor(session: session))
+        let window = NSWindow(contentViewController: host)
+        window.title = "MacTool · 截图编辑"
+        window.identifier = NSUserInterfaceItemIdentifier("screenshot-editor-window")
+        window.styleMask = [.titled, .closable, .resizable, .miniaturizable]
+        window.setContentSize(NSSize(width: 900, height: 660))
+        window.minSize = NSSize(width: 620, height: 420)
+        window.isReleasedWhenClosed = false
+        window.delegate = session
+        editor = window
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func closeEditor(for session: ScreenshotSession) {
+        guard editorSession === session else { return }
+        editor?.close()
+    }
+
+    func releaseEditor(for session: ScreenshotSession) {
+        guard editorSession === session else { return }
+        editorSession = nil
+        editor = nil
+    }
+
+    func pin(_ image: CGImage) {
+        let view = NSHostingController(rootView: PinnedScreenshot(image: image) { [weak self] in self?.openEditor(image) })
+        let panel = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .resizable, .utilityWindow], backing: .buffered, defer: false)
+        panel.title = "MacTool · 钉图"
+        panel.contentViewController = view
+        panel.isReleasedWhenClosed = false
+        panel.level = .floating
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let scale = min(1, min(800 / Double(image.width), 580 / Double(image.height)))
+        panel.setContentSize(NSSize(width: Double(image.width) * scale, height: Double(image.height) * scale))
+        panel.center()
+        panel.orderFrontRegardless()
+        pinnedWindows.removeAll { !$0.isVisible }
+        pinnedWindows.append(panel)
+    }
+
+    private func present(_ problem: Error) {
+        let dialog = NSAlert()
+        dialog.messageText = "MacTool · 截图"
+        dialog.informativeText = problem.localizedDescription
+        NSApp.activate(ignoringOtherApps: true)
+        dialog.runModal()
+    }
+
+    private static func finderFiles() throws -> [URL] {
+        let code = """
+        tell application id "com.apple.finder"
+            set selectedFiles to selection as alias list
+        end tell
+        set filePaths to {}
+        repeat with aFile in selectedFiles
+            set end of filePaths to POSIX path of aFile
+        end repeat
+        return filePaths
+        """
+        var error: NSDictionary?
+        let response = NSAppleScript(source: code)?.executeAndReturnError(&error)
+        guard error == nil, let response, response.numberOfItems > 0 else { throw CaptureError.selection }
+        return (1...response.numberOfItems).compactMap { response.atIndex($0)?.stringValue }
+            .map { URL(filePath: $0) }
+            .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+    }
+}
+
+private struct PinnedScreenshot: View {
+    let image: CGImage
+    let edit: () -> Void
+
+    var body: some View {
+        Image(decorative: image, scale: 1)
+            .resizable().scaledToFit()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contextMenu {
+                Button("打开编辑器", action: edit)
+                Button("复制图像") { try? CaptureFiles.copy(image) }
+            }
     }
 }

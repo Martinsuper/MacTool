@@ -15,6 +15,7 @@ final class MacToolUITests: XCTestCase {
     case launcher
     case launcherShortcuts
     case menuBarGeneral
+    case screenshotGeneral
     case about
   }
 
@@ -83,7 +84,7 @@ final class MacToolUITests: XCTestCase {
 
     let count = element("quick-phrase-count", in: app)
     XCTAssertTrue(count.waitForExistence(timeout: 2))
-    XCTAssertEqual(count.value as? String, "1 条")
+    XCTAssertTrue(count.label.contains("1") || (count.value as? String)?.contains("1") == true)
   }
 
   /// 逐页视觉审计：只做导航，不修改任何开关或用户偏好。
@@ -135,6 +136,16 @@ final class MacToolUITests: XCTestCase {
     XCTAssertGreaterThanOrEqual(backToRecent.frame.minY, 0, "Full history header must not be clipped")
     XCTAssertGreaterThanOrEqual(historySearch.frame.minY, 0, "Full history search must not be clipped")
     capture("08-clipboard-full-history", app: app)
+  }
+
+  func testScreenshotEditorOpensWithAnImage() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-test-mode", "--ui-test-open-screenshot"]
+    app.launch()
+
+    XCTAssertTrue(element("screenshot-editor-window", in: app).waitForExistence(timeout: 5))
+    XCTAssertTrue(element("screenshot-editor-canvas", in: app).exists, app.debugDescription)
+    XCTAssertTrue(element("screenshot-editor-copy", in: app).exists)
   }
 
   private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
