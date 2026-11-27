@@ -137,21 +137,7 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     }
   }
 
-  static func pane(forLegacy rawValue: String) -> SettingsPaneID {
-    switch rawValue {
-    case "general": return .clipboardGeneral
-    case "storage": return .clipboardStorage
-    case "ignore", "advanced": return .clipboardRules
-    case "pins": return .clipboardPins
-    case "appearance": return .clipboardAppearance
-    case "scrollScrolling": return .input
-    case "scrollButtons": return .buttons
-    case "launcherApps": return .launcher
-    case "launcherGeneral": return .launcherShortcuts
-    case "menuBarGeneral": return .menuBarGeneral
-    default: return .clipboardGeneral
-    }
-  }
+
 }
 
 private func appLocalized(_ key: String, _ fallback: String) -> String {
