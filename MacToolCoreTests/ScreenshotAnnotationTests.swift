@@ -29,9 +29,11 @@ final class ScreenshotAnnotationTests: XCTestCase {
         edits.finish()
 
         XCTAssertEqual(edits.marks.map(\.tool), [.arrow, .number, .mosaic, .blur])
-        XCTAssertEqual(edits.marks.first(where: { $0.tool == .number })?.text, "1")
-        XCTAssertNotNil(edits.pixelated)
-        XCTAssertNotNil(edits.blurred)
+        XCTAssertEqual(edits.marks.first(where: { $0.tool == .number })?.number, 1)
+        XCTAssertEqual(edits.marks.first(where: { $0.tool == .number })?.text, "")
+        XCTAssertNotNil(edits.redactions[PrivacyKey(tool: .mosaic, privacy: .medium)])
+        XCTAssertNotNil(edits.redactions[PrivacyKey(tool: .blur, privacy: .medium)])
+        XCTAssertEqual(edits.nextNumber, 2)
         XCTAssertTrue(edits.canUndo)
 
         for _ in 0..<4 { edits.undo() }
@@ -59,7 +61,65 @@ final class ScreenshotAnnotationTests: XCTestCase {
             edits.begin(at: CGPoint(x: 0.1 * CGFloat(index), y: 0.2))
             edits.finish()
         }
-        XCTAssertEqual(edits.marks.map(\.text), ["1", "2", "3"])
+        XCTAssertEqual(edits.marks.compactMap(\.number), [1, 2, 3])
+        XCTAssertEqual(edits.nextNumber, 4)
+    }
+
+    @MainActor
+    func testNumberCursorIsRestoredByUndoAndRedo() throws {
+        let edits = CaptureEdits(try makeImage())
+        edits.tool = .number
+        for index in 1...3 {
+            edits.begin(at: CGPoint(x: 0.1 * CGFloat(index), y: 0.2))
+            edits.finish()
+        }
+        edits.undo()
+        edits.undo()
+        XCTAssertEqual(edits.nextNumber, 2)
+
+        edits.begin(at: CGPoint(x: 0.5, y: 0.5))
+        edits.finish()
+        XCTAssertEqual(edits.marks.compactMap(\.number), [1, 2])
+        XCTAssertEqual(edits.nextNumber, 3)
+
+        edits.undo()
+        edits.redo()
+        XCTAssertEqual(edits.marks.compactMap(\.number), [1, 2])
+        XCTAssertEqual(edits.nextNumber, 3)
+    }
+
+    @MainActor
+    func testPrivacyStrengthChangesRedactionAndCacheStaysCapped() throws {
+        let base = try makeImage()
+        let region = CGRect(x: 30, y: 20, width: 90, height: 70)
+
+        let light = CaptureEdits(base)
+        light.privacy = .light
+        light.tool = .blur
+        light.begin(at: CGPoint(x: 0.1, y: 0.1))
+        light.extend(to: CGPoint(x: 0.9, y: 0.9))
+        light.finish()
+        let lightImage = try XCTUnwrap(light.render(beautified: false))
+
+        let strong = CaptureEdits(base)
+        strong.privacy = .strong
+        strong.tool = .blur
+        strong.begin(at: CGPoint(x: 0.1, y: 0.1))
+        strong.extend(to: CGPoint(x: 0.9, y: 0.9))
+        strong.finish()
+        let strongImage = try XCTUnwrap(strong.render(beautified: false))
+
+        XCTAssertLessThan(try variance(strongImage, in: region), try variance(lightImage, in: region))
+
+        for privacy in Privacy.allCases {
+            light.privacy = privacy
+            light.tool = .mosaic
+            light.begin(at: CGPoint(x: 0.2, y: 0.2))
+            light.extend(to: CGPoint(x: 0.4, y: 0.4))
+            light.finish()
+        }
+        XCTAssertLessThanOrEqual(light.redactions.count, 2, "Redaction cache must stay bounded")
+        XCTAssertEqual(light.privacy, .strong)
     }
 
     @MainActor

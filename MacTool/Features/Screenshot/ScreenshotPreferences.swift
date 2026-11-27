@@ -191,14 +191,15 @@ private struct ProviderFormView: View {
 
 struct ScreenshotResultView: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var document: OCRResultText
+    @State private var document: OCRResultModel
     @State private var provider = ScreenshotTranslation.allCases.first(where: \.enabled)
     @AppStorage("mactool.screenshot.translationLanguage") private var language = "zh-Hans"
-    @AppStorage(ScreenshotSearch.defaultsKey) private var engine = ScreenshotSearch.Engine.bing
+    @AppStorage(SearchEngine.defaultsKey) private var engine = SearchEngine.bing
     @State private var translation = ""
     @State private var error: String?
-    @State private var busy = false
     @State private var translateTask: Task<Void, Never>?
+
+    private var busy: Bool { document.state == .translating }
 
     private let languages = [
         ("zh-Hans", "简体中文"), ("zh-Hant", "繁體中文"), ("en", "English"),
@@ -206,7 +207,7 @@ struct ScreenshotResultView: View {
     ]
 
     init(text: String) {
-        _document = State(initialValue: OCRResultText(text))
+        _document = State(initialValue: OCRResultModel(text))
     }
 
     var body: some View {
@@ -218,14 +219,14 @@ struct ScreenshotResultView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("搜索") { ScreenshotSearch.open(document.current, using: engine) }
+                Button("搜索") { document.search(engine: engine) }
                     .help("在 \(engine.label) 中搜索识别内容")
-                    .disabled(ScreenshotSearch.query(for: document.current).isEmpty)
+                    .disabled(ScreenshotSearch.query(for: document.displayed).isEmpty)
                 Menu {
-                    ForEach(ScreenshotSearch.Engine.allCases) { item in
+                    ForEach(SearchEngine.allCases) { item in
                         Button("在 \(item.label) 搜索") {
                             engine = item
-                            ScreenshotSearch.open(document.current, using: item)
+                            document.search(engine: item)
                         }
                     }
                 } label: {
@@ -237,12 +238,12 @@ struct ScreenshotResultView: View {
                 .help("选择搜索网站")
             }
             ScrollView {
-                Text(document.current)
+                Text(document.displayed)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if document.isWrittenBack {
-                Button("恢复原文") { document.restoreOriginal() }
+                Button("恢复原文") { document.revertToOriginal() }
                     .buttonStyle(.link)
             }
             if ScreenshotTranslation.allCases.contains(where: \.enabled) {
@@ -273,14 +274,14 @@ struct ScreenshotResultView: View {
                     }
                     .frame(maxHeight: 130)
                     HStack {
-                        Button("回写译文") { document.applyTranslation(translation) }
+                        Button("回写译文") { document.writeBackTranslation(translation) }
                             .help("用译文替换识别结果，可随时恢复原文")
                         Button("复制译文") { copy(translation) }
                     }
                 }
             }
             HStack {
-                Button(document.isWrittenBack ? "复制当前文字" : "复制原文") { copy(document.current) }
+                Button(document.isWrittenBack ? "复制当前文字" : "复制原文") { document.copyDisplayed() }
                 if document.isWrittenBack { Button("复制原文") { copy(document.original) } }
                 Spacer()
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
@@ -292,7 +293,7 @@ struct ScreenshotResultView: View {
             translateTask?.cancel()
             translation = ""
             error = nil
-            busy = false
+            document.clearTranslation()
         }
     }
 
@@ -300,18 +301,21 @@ struct ScreenshotResultView: View {
         guard let provider else { return }
         let language = language
         let text = document.original
-        busy = true
+        document.state = .translating
+        document.provider = provider.rawValue
         error = nil
         translation = ""
         translateTask = Task {
-            defer { busy = false }
             do {
                 let result = try await ScreenshotServices.translate(text, into: language, provider: provider)
                 try Task.checkCancellation()
                 translation = result
+                document.state = .translated
             } catch is CancellationError {
+                document.state = .idle
             } catch let failure {
                 error = failure.localizedDescription
+                document.state = .failed
             }
         }
     }

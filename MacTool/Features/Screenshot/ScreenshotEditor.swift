@@ -283,6 +283,17 @@ struct ScreenshotEditor: View {
                 TextField("在此输入文字，再点击图片定位", text: $edits.label)
                     .textFieldStyle(.roundedBorder).padding([.horizontal, .bottom], 8)
             }
+            if edits.tool == .mosaic || edits.tool == .blur {
+                HStack(spacing: 8) {
+                    Text("强度").font(.caption).foregroundStyle(.secondary)
+                    Picker("强度", selection: $edits.privacy) {
+                        ForEach(Privacy.allCases) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(width: 150)
+                    Spacer()
+                }
+                .padding([.horizontal, .bottom], 8)
+            }
             if edits.beautify {
                 HStack(spacing: 15) {
                     ColorPicker("背景颜色", selection: $edits.background)
@@ -296,7 +307,7 @@ struct ScreenshotEditor: View {
                 let ratio = min(maxWidth / CGFloat(edits.image.width), maxHeight / CGFloat(edits.image.height))
                 let size = CGSize(width: CGFloat(edits.image.width) * ratio, height: CGFloat(edits.image.height) * ratio)
                 let marks = edits.marks + [edits.draft].compactMap { $0 }
-                ScreenshotCanvas(image: edits.image, pixelated: edits.pixelated, blurred: edits.blurred, marks: marks)
+                ScreenshotCanvas(image: edits.image, redactions: edits.redactions, marks: marks)
                     .frame(width: size.width, height: size.height)
                     .contentShape(Rectangle())
                     .gesture(drawGesture(in: size))
