@@ -44,8 +44,7 @@ final class ScreenshotHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
             } else {
                 result = try await networkSession().data(for: request)
             }
-        }
-        catch is CancellationError { throw CancellationError() }
+        } catch is CancellationError { throw CancellationError() }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
         catch { throw CaptureError.offline }
         guard let response = result.1 as? HTTPURLResponse else { throw CaptureError.offline }

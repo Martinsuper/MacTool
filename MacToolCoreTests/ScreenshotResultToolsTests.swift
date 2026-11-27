@@ -1,6 +1,6 @@
 import Foundation
-import XCTest
 @testable import MacTool
+import XCTest
 
 final class ScreenshotResultToolsTests: XCTestCase {
     func testSearchURLPercentEncodesQuery() throws {
