@@ -44,9 +44,11 @@ final class AppPermissions {
     refresh()
   }
 
+  func openAutomationSettings() { openSettings("Privacy_Automation") }
+
   func retryDeviceAccess() {
     refresh()
-    NotificationCenter.default.post(name: .mtHIDDeviceAccessRetryRequested, object: nil)
+    MacToolAppDelegate.shared?.features.compactMap { $0 as? ScrollController }.first?.reconnect()
   }
 
   func markDeviceAccessRecovered() {
