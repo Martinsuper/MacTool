@@ -2,6 +2,7 @@ import AppKit
 import CryptoKit
 import Observation
 import SwiftUI
+import UniformTypeIdentifiers
 
 extension GlobalHotkeys.Name {
     static let clipboardHistory = Self("popup", initial: Hotkey(key: 8, modifiers: [.command, .shift]))
@@ -24,7 +25,12 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     private(set) var relations: [String: Set<String>] = [:]
     private(set) var phrases: [ClipPhrase] = []
     private(set) var recoveryError: String?
+    /// FTS results for the current panel query; `nil` means the unfiltered list.
+    private(set) var searchResults: [ClipEntry]?
+    private(set) var lastSearchDuration: TimeInterval = 0
+    private var activeQuery = ""
     var operationError: String?
+    var noticeMessage: String?
     var fullHistory = false
     var fileSize: String { library?.fileSize ?? "" }
 
@@ -32,13 +38,20 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     private var panel: NSPanel?
     private var priorApplication: NSRunningApplication?
     private var timer: Timer?
+    private var backupTimer: Timer?
+    private var sequenceTask: Task<Void, Never>?
+    private var monitoring = false
+    private var entriesStale = false
+    private var schedule = ClipboardPollPolicy()
     private var lastPasteboardChange = -1
     private let preferences = UserDefaults.standard
     private let pasteboard = NSPasteboard.general
 
     func boot() {
         preferences.register(defaults: [
-            "historySize": 200, "clipboardCheckInterval": 0.5, "pasteByDefault": false
+            "historySize": 200, "clipboardCheckInterval": 0.15, "pasteByDefault": false,
+            "mactool.clipboard.backupIntervalHours": 24, "mactool.clipboard.backupRetention": 7,
+            "mactool.clipboard.pasteSequenceInterval": 0.6
         ])
         if AppRuntime.shouldRunAppStartupSideEffects,
            preferences.object(forKey: "mactool.clipboard.types") == nil,
@@ -68,15 +81,24 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     }
 
     func start() {
-        guard timer == nil, library != nil else { return }
+        guard !monitoring, library != nil else { return }
         GlobalHotkeys.shared.enable(.clipboardHistory)
         lastPasteboardChange = pasteboard.changeCount
-        restartTimer()
+        schedule = makeSchedule()
+        monitoring = true
+        scheduleNextPoll(in: schedule.delay(at: now))
+        startBackupTimer()
+        runScheduledBackupIfDue()
     }
 
     func stop() {
+        monitoring = false
         timer?.invalidate()
         timer = nil
+        backupTimer?.invalidate()
+        backupTimer = nil
+        sequenceTask?.cancel()
+        sequenceTask = nil
         GlobalHotkeys.shared.disable(.clipboardHistory)
         panel?.close()
     }
@@ -105,6 +127,7 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
             return
         }
         fullHistory = false
+        if entriesStale { reload() }
         priorApplication = NSWorkspace.shared.frontmostApplication
         let panel = panel ?? makePanel()
         self.panel = panel
@@ -121,11 +144,16 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) { fullHistory = false }
 
     func refreshTimer() {
-        if timer != nil { restartTimer() }
+        guard monitoring else { return }
+        schedule = makeSchedule()
+        scheduleNextPoll(in: schedule.delay(at: now))
     }
 
     func revealFiles() { NSWorkspace.shared.open(ClipboardLibrary.directory) }
 
+    /// Reloads entries, collections and phrases. Called on panel open and after
+    /// structural edits; the capture path avoids it so a copy never pays for a
+    /// full library read.
     func reload() {
         guard let library else { return }
         do {
@@ -133,9 +161,35 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
             collections = try library.collections()
             relations = try library.membership()
             phrases = try library.phrases()
+            entriesStale = false
+            if !activeQuery.isEmpty { updateSearch(activeQuery) }
         } catch {
             operationError = error.localizedDescription
         }
+    }
+
+    /// Runs a full-text search for the panel. Kept on the controller so the
+    /// query cost and last results are observable.
+    func updateSearch(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        activeQuery = trimmed
+        guard !trimmed.isEmpty else {
+            searchResults = nil
+            lastSearchDuration = 0
+            return
+        }
+        guard let library else {
+            searchResults = []
+            return
+        }
+        let started = ProcessInfo.processInfo.systemUptime
+        do {
+            searchResults = try library.search(trimmed)
+        } catch {
+            searchResults = []
+            operationError = error.localizedDescription
+        }
+        lastSearchDuration = ProcessInfo.processInfo.systemUptime - started
     }
 
     func applyRetention() {
@@ -191,14 +245,7 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
             if case let .text(text) = preview(entry) { copyText(text, shouldPaste: shouldPaste) }
             return
         }
-        let items = data.compactMap { formats -> NSPasteboardItem? in
-            let item = NSPasteboardItem()
-            for (type, payload) in formats { item.setData(payload, forType: .init(type)) }
-            return item.types.isEmpty ? nil : item
-        }
-        guard !items.isEmpty else { return }
-        pasteboard.clearContents()
-        pasteboard.writeObjects(items)
+        write(data)
         finishCopy(paste: shouldPaste ?? preferences.bool(forKey: "pasteByDefault"))
     }
 
@@ -209,6 +256,60 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         finishCopy(paste: shouldPaste ?? preferences.bool(forKey: "pasteByDefault"))
     }
 
+    /// Copies the selected entries one after another, pasting each into the
+    /// previously active app. Used for form filling and repeated transcription.
+    func pasteSequence(_ selection: Set<String>) {
+        let items = ClipboardPastePlanner.orderedSelection(selection, entries: entries)
+        guard !items.isEmpty, library != nil else { return }
+        sequenceTask?.cancel()
+        let shouldPaste = preferences.bool(forKey: "pasteByDefault")
+        let gap = sequenceGap
+        let previous = priorApplication
+        panel?.close()
+        if previous?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            previous?.activate()
+        }
+        sequenceTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            for (index, entry) in items.enumerated() {
+                guard !Task.isCancelled else { return }
+                guard let payload = try? self.library?.formats(id: entry.id), !payload.isEmpty else { continue }
+                self.write(payload)
+                self.lastPasteboardChange = self.pasteboard.changeCount
+                if shouldPaste, let previous {
+                    await self.sendPaste(to: previous)
+                }
+                if index < items.count - 1, gap > 0 {
+                    try? await Task.sleep(for: .milliseconds(Int(gap * 1_000)))
+                }
+            }
+        }
+    }
+
+    /// Joins every selected text entry into a single pasteboard payload and
+    /// pastes it once.
+    func pasteBatch(_ selection: Set<String>) {
+        let items = ClipboardPastePlanner.orderedSelection(selection, entries: entries)
+        let texts = items.compactMap { entry -> String? in
+            guard entry.kind == .text, case let .text(value) = preview(entry) else { return nil }
+            return value
+        }
+        let joined = ClipboardPastePlanner.batchText(texts)
+        guard !joined.isEmpty else { return }
+        copyText(joined)
+    }
+
+    private func write(_ itemFormats: [[String: Data]]) {
+        let items = itemFormats.compactMap { formats -> NSPasteboardItem? in
+            let item = NSPasteboardItem()
+            for (type, payload) in formats { item.setData(payload, forType: .init(type)) }
+            return item.types.isEmpty ? nil : item
+        }
+        guard !items.isEmpty else { return }
+        pasteboard.clearContents()
+        pasteboard.writeObjects(items)
+    }
+
     private func finishCopy(paste: Bool) {
         lastPasteboardChange = pasteboard.changeCount
         let previous = priorApplication
@@ -216,15 +317,30 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         if previous?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             previous?.activate()
         }
-        guard paste, AXIsProcessTrusted(), let previous, previous.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
-        Task { @MainActor in
+        guard paste, AXIsProcessTrusted(), let previous else { return }
+        Task { @MainActor [weak self] in
+            await self?.sendPaste(to: previous)
+        }
+    }
+
+    /// Confirms the target app is frontmost before synthesising ⌘V, retrying
+    /// once so a slow app activation does not swallow the paste.
+    private func sendPaste(to app: NSRunningApplication) async {
+        let identifier = app.processIdentifier
+        guard identifier != ProcessInfo.processInfo.processIdentifier else { return }
+        for attempt in 0..<2 {
             try? await Task.sleep(for: .milliseconds(80))
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == previous.processIdentifier else { return }
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier != identifier {
+                guard attempt == 0 else { return }
+                app.activate()
+                continue
+            }
             for down in [true, false] {
                 let event = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: down)
                 event?.flags = .maskCommand
-                event?.postToPid(previous.processIdentifier)
+                event?.postToPid(identifier)
             }
+            return
         }
     }
 
@@ -257,6 +373,121 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         panel.setFrame(CGRect(origin: origin, size: CGSize(width: width, height: height)), display: true)
     }
 
+    // MARK: - Import, export and scheduled backup
+
+    /// Exports history, pins, collections and quick phrases as one JSON archive
+    /// that `importHistory()` restores completely.
+    func exportHistory() {
+        guard let library else { return }
+        let panel = NSSavePanel()
+        panel.title = "导出剪贴板历史"
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "MacTool-Clipboard-\(Self.timestamp()).json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try library.writeArchive(to: url)
+            noticeMessage = "已导出到 \(url.lastPathComponent)"
+        } catch {
+            operationError = error.localizedDescription
+        }
+    }
+
+    func importHistory() {
+        guard let library else { return }
+        let panel = NSOpenPanel()
+        panel.title = "导入剪贴板历史"
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let archive = try ClipboardArchive.decode(try Data(contentsOf: url))
+            let summary = try library.importArchive(archive)
+            reload()
+            noticeMessage = summary.description
+        } catch {
+            operationError = error.localizedDescription
+        }
+    }
+
+    /// Copies the live database into the backup folder, then prunes old
+    /// automatic snapshots.
+    func performBackup() {
+        guard let library, let source = library.databaseURL else { return }
+        let directory = ClipboardLibrary.directory.appending(path: "Clipboard Backups", directoryHint: .isDirectory)
+        let destination = directory.appending(path: ClipboardBackupSchedule.fileName(for: Date()))
+        let retention = max(1, preferences.integer(forKey: "mactool.clipboard.backupRetention"))
+        Task.detached(priority: .utility) { [source, destination] in
+            let outcome = Result { try Self.createBackup(from: source, to: destination) }
+            await MainActor.run {
+                self.finishBackup(outcome, destination: destination, directory: directory, retention: retention)
+            }
+        }
+    }
+
+    /// Runs off the main actor: a large history takes long enough that the
+    /// backup must not block the panel.
+    nonisolated private static func createBackup(from source: URL, to destination: URL) throws {
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
+        try SQLiteBackup.create(from: source, at: destination)
+    }
+
+    private func finishBackup(_ outcome: Result<Void, Error>, destination: URL, directory: URL, retention: Int) {
+        switch outcome {
+        case .success:
+            preferences.set(Date(), forKey: "mactool.clipboard.lastBackup")
+            pruneBackups(in: directory, keep: retention)
+            noticeMessage = "已创建备份 \(destination.lastPathComponent)"
+        case let .failure(error):
+            operationError = error.localizedDescription
+        }
+    }
+
+    func runScheduledBackupIfDue(now: Date = Date()) {
+        let hours = preferences.integer(forKey: "mactool.clipboard.backupIntervalHours")
+        let last = preferences.object(forKey: "mactool.clipboard.lastBackup") as? Date
+        guard ClipboardBackupSchedule.isDue(lastBackup: last, now: now, intervalHours: hours) else { return }
+        performBackup()
+    }
+
+    var lastBackupDescription: String {
+        guard let date = preferences.object(forKey: "mactool.clipboard.lastBackup") as? Date else { return "尚未备份" }
+        return Self.dateFormatter.string(from: date)
+    }
+
+    private func pruneBackups(in directory: URL, keep: Int) {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        for expired in ClipboardBackupSchedule.expiredBackups(names: names, keep: keep) {
+            try? FileManager.default.removeItem(at: directory.appending(path: expired))
+        }
+    }
+
+    private func startBackupTimer() {
+        backupTimer?.invalidate()
+        let next = Timer(timeInterval: 300, target: self, selector: #selector(checkBackup), userInfo: nil, repeats: true)
+        next.tolerance = 30
+        backupTimer = next
+        RunLoop.main.add(next, forMode: .common)
+    }
+
+    @objc private func checkBackup() { runScheduledBackupIfDue() }
+
+    private static let dateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter
+    }()
+
+    private static func timestamp() -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmm"
+        return formatter.string(from: Date())
+    }
+
     private var historyLimit: Int { min(5000, max(1, preferences.integer(forKey: "historySize"))) }
     private var retentionDays: Int { max(0, preferences.integer(forKey: "mactool.clipboard.retention")) }
 
@@ -271,19 +502,43 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         }
     }
 
-    private func restartTimer() {
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+    private var sequenceGap: TimeInterval {
+        min(5, max(0.1, preferences.double(forKey: "mactool.clipboard.pasteSequenceInterval")))
+    }
+
+    private func makeSchedule() -> ClipboardPollPolicy {
+        let configured = min(10, max(0.1, preferences.double(forKey: "clipboardCheckInterval")))
+        var policy = ClipboardPollPolicy(now: now)
+        policy.activeInterval = configured
+        policy.burstInterval = min(configured, max(0.05, configured * 0.66))
+        policy.idleInterval = max(0.5, configured)
+        return policy
+    }
+
+    /// One-shot timer instead of a repeating one: every cycle re-evaluates the
+    /// adaptive interval, so a busy clipboard is polled quickly and an idle one
+    /// is not.
+    private func scheduleNextPoll(in delay: TimeInterval) {
         timer?.invalidate()
-        let period = min(10, max(0.25, preferences.double(forKey: "clipboardCheckInterval")))
-        let next = Timer(timeInterval: period, target: self, selector: #selector(checkPasteboard), userInfo: nil, repeats: true)
-        next.tolerance = period * 0.15
+        guard monitoring else { return }
+        let next = Timer(timeInterval: delay, target: self, selector: #selector(pollPasteboard), userInfo: nil, repeats: false)
+        next.tolerance = delay * 0.2
         timer = next
         RunLoop.main.add(next, forMode: .common)
     }
 
-    @objc private func checkPasteboard() {
+    @objc private func pollPasteboard() {
         let generation = pasteboard.changeCount
-        guard generation != lastPasteboardChange else { return }
-        lastPasteboardChange = generation
+        if generation != lastPasteboardChange {
+            lastPasteboardChange = generation
+            schedule.noteChange(at: now)
+            captureIfEligible()
+        }
+        scheduleNextPoll(in: schedule.delay(at: now))
+    }
+
+    private func captureIfEligible() {
         guard !preferences.bool(forKey: "ignoreEvents") else {
             if preferences.bool(forKey: "ignoreOnlyNextEvent") {
                 preferences.set(false, forKey: "ignoreOnlyNextEvent")
@@ -301,7 +556,8 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
             try library.record(title: capture.title, source: source, kind: capture.kind,
                                formats: capture.items, fingerprint: capture.fingerprint,
                                limit: historyLimit, retentionDays: retentionDays)
-            reload()
+            entriesStale = true
+            if panel?.isVisible == true { reload() }
         } catch {
             operationError = error.localizedDescription
         }
