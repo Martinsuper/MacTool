@@ -15,6 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 发布前先校验 tag 与 project.yml 版本一致，避免构建完成后才失败。
+      - name: Verify tag matches version
+        run: ./Scripts/verify-release-version.sh --require-tag
+
       - name: Build universal release
         run: |
           set -euo pipefail
