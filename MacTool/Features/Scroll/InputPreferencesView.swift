@@ -1,14 +1,44 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// 输入监听状态对应的设置页文案。单独抽出，保证显示的状态与 `ScrollController.tapActive` 一一对应。
+struct InputMonitorStatus: Equatable {
+    let tapActive: Bool
+
+    var title: String {
+        tapActive ? "输入监听已启用" : "输入监听已被系统禁用"
+    }
+
+    var footer: String? {
+        tapActive
+            ? nil
+            : "系统会在长时间运行后停用输入监听，或应用尚未获得「输入监控」权限。滚动增强与按键绑定此时不生效；点击“重新连接输入设备”即可恢复，无需重启。"
+    }
+
+    var symbol: String {
+        tapActive ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+    }
+}
+
 struct ScrollingSettingsView: View {
     let controller: ScrollController
     @State private var addingApplication = false
 
     var body: some View {
         @Bindable var settings = controller.settings
-        if !controller.tapActive {
-            MTSettingsSection("输入权限") {
+        let status = InputMonitorStatus(tapActive: controller.tapActive)
+        MTSettingsSection("输入监听", footer: status.footer) {
+            HStack(spacing: 6) {
+                Image(systemName: status.symbol)
+                    .imageScale(.small)
+                    .foregroundStyle(status.tapActive ? Color.secondary : Color.orange)
+                Text(status.title)
+                    .font(.system(size: 12))
+                    .foregroundStyle(status.tapActive ? Color.secondary : Color.primary)
+                Spacer(minLength: 0)
+            }
+            .accessibilityIdentifier("scroll-input-status")
+            if !controller.tapActive {
                 Button("重新连接输入设备") {
                     AppPermissions.shared.refresh()
                     controller.reconnect()
