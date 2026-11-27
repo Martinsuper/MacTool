@@ -6,6 +6,9 @@
 #   ./Scripts/run-ui-smoke.sh testQuickPhraseManagement    # 仅运行某个用例
 #   ./Scripts/run-ui-smoke.sh MacToolUITests/testQuickPhraseManagement
 #
+# 单用例会被规范化为 target/class/method 三段式；若实际执行 0 条则判定失败，
+# 避免「未选中任何用例」被误报为通过。
+#
 # 环境变量：
 #   DERIVED_DATA_PATH  覆盖 DerivedData 路径（默认 ./DerivedData）
 #
@@ -35,13 +38,15 @@ if [[ $# -gt 1 ]]; then
   exit 2
 fi
 
+TEST_CLASS="MacToolUITests"
 if [[ $# -eq 1 && -n "${1:-}" ]]; then
   case "$1" in
-    MacToolUITests/*) ONLY_TEST="$1" ;;
-    *) ONLY_TEST="MacToolUITests/$1" ;;
+    MacToolUITests/MacToolUITests/*) ONLY_TEST="$1" ;;
+    MacToolUITests/*) ONLY_TEST="$TEST_CLASS/$1" ;;
+    *) ONLY_TEST="$TEST_CLASS/MacToolUITests/$1" ;;
   esac
 else
-  ONLY_TEST="MacToolUITests"
+  ONLY_TEST="$TEST_CLASS"
 fi
 
 # 预检：记录 Automation Mode 授权状态。macOS 首次开启 UI 自动化需要交互式
@@ -81,8 +86,13 @@ echo "目标:   $ONLY_TEST"
 echo "日志:   $LOG_FILE"
 echo "结果包: $RESULT_BUNDLE"
 grep -E "Executed [0-9]+ test" "$LOG_FILE" | tail -n 2 || true
+EXECUTED="$(grep -Eo "Executed [0-9]+ test" "$LOG_FILE" | head -n 1 | grep -Eo "[0-9]+" || true)"
+if [[ -z "$EXECUTED" || "$EXECUTED" -eq 0 ]]; then
+  echo "结果: 失败（0 条用例执行，xcodebuild 退出码 $TEST_STATUS；未选中任何用例，不计为通过）"
+  exit 1
+fi
 if [[ $TEST_STATUS -eq 0 ]]; then
-  echo "结果: 通过"
+  echo "结果: 通过（执行 $EXECUTED 条）"
 else
   echo "结果: 失败（xcodebuild 退出码 $TEST_STATUS）"
 fi
