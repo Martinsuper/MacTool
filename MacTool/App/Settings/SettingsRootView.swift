@@ -1,6 +1,4 @@
 import SwiftUI
-import LaunchAtLogin
-import Defaults
 
 struct SettingsRootView: View {
   @Binding var selection: SettingsPaneID
@@ -85,6 +83,10 @@ struct SettingsRootView: View {
     }
   }
 
+  private func feature<T>(_ type: T.Type) -> T? {
+    MacToolAppDelegate.shared?.features.compactMap { $0 as? T }.first
+  }
+
   @ViewBuilder
   private var detail: some View {
     switch selection {
@@ -96,66 +98,37 @@ struct SettingsRootView: View {
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
         PermissionsSettingsView()
       }
-    case .clipboardGeneral:
+    case .clipboardGeneral, .clipboardStorage, .clipboardRules, .clipboardPins, .clipboardQuickPhrases, .clipboardAppearance:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        GeneralSettingsPane().mtLegacySettingsSurface()
-      }
-    case .clipboardStorage:
-      SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        StorageSettingsPane().mtLegacySettingsSurface()
-        MTSettingsSection("清理策略", footer: "这些选项决定退出应用和清空历史时如何处理剪贴板数据。") {
-          Defaults.Toggle(key: .clearOnQuit) { Text("退出时清空历史记录") }
-          Defaults.Toggle(key: .clearSystemClipboard) { Text("清理时同时清空系统剪贴板") }
+        if let controller = feature(ClipboardController.self) {
+          ClipboardSettingsView(pane: selection, controller: controller)
         }
-      }
-    case .clipboardRules:
-      SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        IgnoreSettingsPane().mtLegacySettingsSurface()
-
-      }
-    case .clipboardPins:
-      SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        PinsSettingsPane()
-          .environment(AppState.shared)
-          .modelContainer(Storage.shared.container)
-          .mtLegacySettingsSurface()
-      }
-    case .clipboardQuickPhrases:
-      SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        QuickPhrasesSettingsPane()
-          .environment(AppState.shared)
-          .modelContainer(Storage.shared.container)
-          .mtLegacySettingsSurface()
-      }
-    case .clipboardAppearance:
-      SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        AppearanceSettingsPane().mtLegacySettingsSurface()
       }
     case .input:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        ScrollingSettingsView(embedded: true)
+        if let controller = feature(ScrollController.self) { ScrollingSettingsView(controller: controller) }
 
       }
     case .buttons:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        ButtonsSettingsView(embedded: true)
+        if let controller = feature(ScrollController.self) { ButtonsSettingsView(controller: controller) }
       }
     case .launcherShortcuts:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        LauncherGeneralView(embedded: true)
+        if let controller = feature(LauncherController.self) { LauncherGeneralView(controller: controller) }
       }
     case .launcher:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        LauncherAppListView(embedded: true)
+        if let controller = feature(LauncherController.self) { LauncherAppListView(controller: controller) }
 
       }
     case .menuBarGeneral:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        MenuBarSettingsView(embedded: true)
+        if let controller = feature(MenuBarController.self) { MenuBarSettingsView(controller: controller) }
       }
     case .screenshotGeneral:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        ScreenshotSettingsView(embedded: true)
+        ScreenshotSettingsView()
       }
     case .about:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
@@ -185,7 +158,7 @@ private struct SettingsPage<Content: View>: View {
     case .launcher: return "整理常用应用，让下一次启动更直接。"
     case .launcherShortcuts: return "配置应用快捷键及临时停用方式。"
     case .menuBarGeneral: return "收起不常用的图标，保持菜单栏清爽。"
-    case .screenshotGeneral: return "用快捷键截取屏幕区域或窗口，自动进入剪贴板历史。"
+    case .screenshotGeneral: return "用快捷键截取屏幕区域或窗口，标注后可复制、保存或钉在桌面。"
     default: return "为更轻松的 Mac 日常而打造。"
     }
   }
@@ -209,7 +182,7 @@ private struct AboutPage: View {
     MTSettingsSection("MacTool") {
       LabeledContent("版本", value: appVersion)
       Divider()
-      LabeledContent("数据与隐私", value: "本地存储")
+      LabeledContent("数据与隐私", value: "历史在本地存储，云服务按操作发送内容")
       LabeledContent("快捷键", value: "在各功能页面中配置")
       if let releasesURL = URL(string: "https://github.com/Martinsuper/MacTool/releases") {
         Link("查看版本与下载…", destination: releasesURL)

@@ -1,0 +1,26 @@
+name: Check
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run core tests and compile UI tests
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate --spec project.yml
+          xcodebuild -project MacTool.xcodeproj -scheme MacTool \
+            -destination 'platform=macOS' -derivedDataPath ./DerivedData \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" \
+            -parallel-testing-enabled NO -only-testing:MacToolCoreTests test
