@@ -1,7 +1,7 @@
 import CoreGraphics
 import Foundation
-import XCTest
 @testable import MacTool
+import XCTest
 
 final class ScreenshotAnnotationTests: XCTestCase {
     @MainActor
