@@ -35,6 +35,7 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     private var lastPasteboardChange = -1
     private let preferences = UserDefaults.standard
     private let pasteboard = NSPasteboard.general
+    private let pasteActivation = PasteActivationWaiter()
 
     func boot() {
         preferences.register(defaults: [
@@ -216,14 +217,24 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         if previous?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             previous?.activate()
         }
-        guard paste, AXIsProcessTrusted(), let previous, previous.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        guard paste, let previous, previous.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        guard AXIsProcessTrusted() else {
+            AppNoticeCenter.shared.show(String(localized: "已复制到剪贴板。自动粘贴需要「辅助功能」权限。"))
+            return
+        }
+        let target = previous.processIdentifier
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(80))
-            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == previous.processIdentifier else { return }
+            // 目标应用激活是异步的：确认它真的到了前台再发 Cmd+V，避免按键投递到错误的应用。
+            guard await pasteActivation.wait(for: target),
+                  NSWorkspace.shared.frontmostApplication?.processIdentifier == target,
+                  !Task.isCancelled else {
+                AppNoticeCenter.shared.show(String(localized: "已复制到剪贴板，但未能激活目标应用，未自动粘贴。"))
+                return
+            }
             for down in [true, false] {
                 let event = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: down)
                 event?.flags = .maskCommand
-                event?.postToPid(previous.processIdentifier)
+                event?.postToPid(target)
             }
         }
     }
