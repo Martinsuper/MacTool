@@ -7,7 +7,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum MarkTool: String, CaseIterable, Identifiable {
-    case pen, highlighter, line, arrow, rectangle, ellipse, text, number, mosaic, crop
+    case pen, highlighter, line, arrow, rectangle, ellipse, text, number, mosaic, blur, crop
     var id: Self { self }
 
     var title: String {
@@ -21,6 +21,7 @@ enum MarkTool: String, CaseIterable, Identifiable {
         case .text: "文字"
         case .number: "序号"
         case .mosaic: "马赛克"
+        case .blur: "模糊"
         case .crop: "裁剪"
         }
     }
@@ -36,6 +37,7 @@ enum MarkTool: String, CaseIterable, Identifiable {
         case .text: "textformat"
         case .number: "number.circle"
         case .mosaic: "square.grid.3x3.fill"
+        case .blur: "camera.filters"
         case .crop: "crop"
         }
     }
@@ -60,6 +62,7 @@ final class CaptureEdits {
     private(set) var image: CGImage
     private(set) var marks: [ImageMark] = []
     private(set) var pixelated: CGImage?
+    private(set) var blurred: CGImage?
     private var back: [Snapshot] = []
     private var forward: [Snapshot] = []
 
@@ -75,6 +78,8 @@ final class CaptureEdits {
     var canUndo: Bool { !back.isEmpty }
     var canRedo: Bool { !forward.isEmpty }
 
+    private static let ciContext = CIContext()
+
     init(_ image: CGImage) { self.image = image }
 
     func reset(_ image: CGImage) {
@@ -82,6 +87,7 @@ final class CaptureEdits {
         forward.removeAll()
         self.image = image
         self.pixelated = nil
+        self.blurred = nil
         marks = []
         draft = nil
         beautify = false
@@ -89,7 +95,7 @@ final class CaptureEdits {
 
     func begin(at point: CGPoint) {
         let text = tool == .number ? String(marks.filter { $0.tool == .number }.count + 1) : label
-        if tool == .mosaic { prepareMosaic() }
+        preparePixelation(for: tool)
         draft = ImageMark(tool: tool, points: [point, point], color: color, width: thickness, text: text)
     }
 
@@ -135,6 +141,7 @@ final class CaptureEdits {
         image = rotated
         marks.removeAll()
         pixelated = nil
+        blurred = nil
     }
 
     func undo() {
@@ -158,7 +165,7 @@ final class CaptureEdits {
         let margin = decorated ? padding : 0
         let extraArea = (width + 2 * margin) * (height + 2 * margin)
         let scale = min(1, sqrt(Double(ScreenImageSource.pixelLimit) / extraArea))
-        let content = ScreenshotCanvas(image: image, pixelated: pixelated, marks: marks)
+        let content = ScreenshotCanvas(image: image, pixelated: pixelated, blurred: blurred, marks: marks)
             .frame(width: width * scale, height: height * scale)
             .clipShape(RoundedRectangle(cornerRadius: decorated ? 12 * scale : 0))
             .shadow(color: decorated ? .black.opacity(0.28) : .clear, radius: 9 * scale, y: 5 * scale)
@@ -169,6 +176,15 @@ final class CaptureEdits {
         return renderer.cgImage
     }
 
+    /// Redaction views are rendered from a whole-image filtered copy that the mark only clips into.
+    private func preparePixelation(for tool: MarkTool) {
+        switch tool {
+        case .mosaic: prepareMosaic()
+        case .blur: prepareBlur()
+        default: break
+        }
+    }
+
     private func prepareMosaic() {
         guard pixelated == nil else { return }
         let input = CIImage(cgImage: image)
@@ -176,7 +192,19 @@ final class CaptureEdits {
         filter.inputImage = input
         filter.scale = 14
         if let output = filter.outputImage {
-            pixelated = CIContext().createCGImage(output, from: input.extent)
+            pixelated = Self.ciContext.createCGImage(output, from: input.extent)
+        }
+    }
+
+    private func prepareBlur() {
+        guard blurred == nil else { return }
+        let input = CIImage(cgImage: image)
+        let filter = CIFilter.gaussianBlur()
+        // Clamping first keeps the image edges from darkening into transparent pixels.
+        filter.inputImage = input.clampedToExtent()
+        filter.radius = 20
+        if let output = filter.outputImage {
+            blurred = Self.ciContext.createCGImage(output, from: input.extent)
         }
     }
 
@@ -198,10 +226,14 @@ final class CaptureEdits {
     }
 
     private func apply(_ snapshot: Snapshot) {
-        if image !== snapshot.image { pixelated = nil }
+        if image !== snapshot.image {
+            pixelated = nil
+            blurred = nil
+        }
         image = snapshot.image
         marks = snapshot.marks
         if marks.contains(where: { $0.tool == .mosaic }) { prepareMosaic() }
+        if marks.contains(where: { $0.tool == .blur }) { prepareBlur() }
     }
 
     fileprivate static func rectangle(_ a: CGPoint, _ b: CGPoint, width: CGFloat, height: CGFloat) -> CGRect {
@@ -213,6 +245,7 @@ final class CaptureEdits {
 struct ScreenshotCanvas: View {
     let image: CGImage
     let pixelated: CGImage?
+    let blurred: CGImage?
     let marks: [ImageMark]
 
     var body: some View {
@@ -273,6 +306,12 @@ struct ScreenshotCanvas: View {
                 var clipped = graphics
                 clipped.clip(to: Path(rect))
                 clipped.draw(Image(decorative: pixelated, scale: 1), in: border)
+            }
+        case .blur:
+            if let blurred {
+                var clipped = graphics
+                clipped.clip(to: Path(rect))
+                clipped.draw(Image(decorative: blurred, scale: 1), in: border)
             }
         case .crop:
             graphics.stroke(Path(rect), with: .color(.white), style: StrokeStyle(lineWidth: 2, dash: [4, 3]))

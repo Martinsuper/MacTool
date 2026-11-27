@@ -16,6 +16,8 @@ final class ScreenshotSession: NSObject, NSWindowDelegate {
     var status: String?
     var active = false
     var showResult = false
+    var showUploadHistory = false
+    var uploadProgress: Double?
     var frameCount = 0
     var exportFormat = CaptureFiles.Format.png
     private var work: Task<Void, Never>?
@@ -102,9 +104,23 @@ final class ScreenshotSession: NSObject, NSWindowDelegate {
         run {
             guard let image = self.edits.render() else { throw CaptureError.encoding }
             let name = CaptureFiles.suggestedName()
-            let url = try await provider.upload(data: CaptureFiles.data(image), name: name, type: "image/png")
-            self.result = url.absoluteString
-            self.showResult = true
+            let data = try CaptureFiles.data(image)
+            self.uploadProgress = 0
+            defer { self.uploadProgress = nil }
+            do {
+                let url = try await provider.upload(data: data, name: name, type: "image/png") { value in
+                    Task { @MainActor in self.uploadProgress = value }
+                }
+                UploadHistoryStore.shared.record(provider: provider, name: name,
+                                                 address: url.absoluteString, bytes: data.count)
+                self.result = url.absoluteString
+                self.showResult = true
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                UploadHistoryStore.shared.record(provider: provider, name: name, bytes: data.count, error: error)
+                throw error
+            }
         }
     }
 
@@ -287,7 +303,7 @@ struct ScreenshotEditor: View {
                 let ratio = min(maxWidth / CGFloat(edits.image.width), maxHeight / CGFloat(edits.image.height))
                 let size = CGSize(width: CGFloat(edits.image.width) * ratio, height: CGFloat(edits.image.height) * ratio)
                 let marks = edits.marks + [edits.draft].compactMap { $0 }
-                ScreenshotCanvas(image: edits.image, pixelated: edits.pixelated, marks: marks)
+                ScreenshotCanvas(image: edits.image, pixelated: edits.pixelated, blurred: edits.blurred, marks: marks)
                     .frame(width: size.width, height: size.height)
                     .contentShape(Rectangle())
                     .gesture(drawGesture(in: size))
@@ -309,15 +325,26 @@ struct ScreenshotEditor: View {
                     Button("自动滚动截图") { session.autoScroll() }.disabled(session.source?.screenLocation == nil)
                 }
                 .disabled(session.active)
-                if !ScreenshotUpload.ready.isEmpty {
-                    Menu("上传") {
-                        ForEach(ScreenshotUpload.ready) { provider in
-                            Button(provider.label) { session.upload(provider) }
-                        }
+                Menu("上传") {
+                    if ScreenshotUpload.ready.isEmpty {
+                        Text("请先在设置中配置上传服务")
                     }
-                    .disabled(session.active)
+                    ForEach(ScreenshotUpload.ready) { provider in
+                        Button(provider.label) { session.upload(provider) }
+                            .disabled(session.active)
+                    }
+                    Divider()
+                    Button("上传历史…") { session.showUploadHistory = true }
                 }
-                if session.active { ProgressView().controlSize(.small) }
+                if let uploadProgress = session.uploadProgress {
+                    ProgressView(value: uploadProgress)
+                        .progressViewStyle(.linear)
+                        .frame(width: 90)
+                        .accessibilityLabel("上传进度")
+                        .accessibilityValue(Text(uploadProgress.formatted(.percent.precision(.fractionLength(0)))))
+                } else if session.active {
+                    ProgressView().controlSize(.small)
+                }
                 if let status = session.status { Text(status).lineLimit(1).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
                 Button("钉图") { session.pin() }
@@ -333,6 +360,9 @@ struct ScreenshotEditor: View {
         }
         .sheet(isPresented: $session.showResult) {
             ScreenshotResultView(text: session.result ?? "")
+        }
+        .sheet(isPresented: $session.showUploadHistory) {
+            UploadHistoryView()
         }
         .alert("截图", isPresented: Binding(
             get: { session.issue != nil }, set: { if !$0 { session.issue = nil } }

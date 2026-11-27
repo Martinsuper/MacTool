@@ -30,13 +30,21 @@ final class ScreenshotHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
         return url
     }
 
-    func send(_ url: URL, method: String = "POST", headers: [String: String], body: Data) async throws -> Data {
+    func send(_ url: URL, method: String = "POST", headers: [String: String], body: Data,
+              progress: (@Sendable (Double) -> Void)? = nil) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = body
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         let result: (Data, URLResponse)
-        do { result = try await networkSession().data(for: request) }
+        do {
+            if let progress {
+                result = try await networkSession().upload(for: request, from: body,
+                                                          delegate: UploadProgressDelegate(progress))
+            } else {
+                result = try await networkSession().data(for: request)
+            }
+        }
         catch is CancellationError { throw CancellationError() }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
         catch { throw CaptureError.offline }
@@ -103,6 +111,26 @@ final class ScreenshotHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = format
         return formatter.string(from: now)
+    }
+}
+
+/// Reports upload body bytes to a caller-supplied handler for each task.
+private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let update: @Sendable (Double) -> Void
+
+    init(_ update: @escaping @Sendable (Double) -> Void) {
+        self.update = update
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        update(min(1, Double(totalBytesSent) / Double(totalBytesExpectedToSend)))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
 
