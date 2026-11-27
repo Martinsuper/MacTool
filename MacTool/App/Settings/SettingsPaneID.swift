@@ -136,8 +136,6 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     default: return nil
     }
   }
-
-
 }
 
 private func appLocalized(_ key: String, _ fallback: String) -> String {

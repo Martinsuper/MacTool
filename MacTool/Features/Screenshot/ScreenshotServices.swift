@@ -12,6 +12,7 @@ final class ScreenshotHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
         settings.timeoutIntervalForResource = 110
         return URLSession(configuration: settings, delegate: self, delegateQueue: nil)
     }()
+
     private let sessionLock = NSLock()
 
     private func networkSession() -> URLSession {

@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import MacTool
+import XCTest
 
 /// 机密类型过滤与基础取词的确定性测试。使用独立的临时粘贴板与独立 UserDefaults suite，
 /// 不读写系统粘贴板，也不依赖真实应用状态。

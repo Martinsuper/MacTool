@@ -1,6 +1,6 @@
 import Foundation
-import XCTest
 @testable import MacTool
+import XCTest
 
 /// endpoint 白名单：只允许 HTTPS，HTTP 仅限本机回环地址，且拒绝凭据/片段/查询干扰。
 final class ScreenshotEndpointTests: XCTestCase {
@@ -56,6 +56,6 @@ final class ScreenshotEndpointTests: XCTestCase {
 
     func testFormSortsKeysAndEncodesValues() {
         let body = ScreenshotHTTP.form(["b": "two words", "a": "1"])
-        XCTAssertEqual(String(decoding: body, as: UTF8.self), "a=1&b=two%20words")
+        XCTAssertEqual(String(bytes: body, encoding: .utf8), "a=1&b=two%20words")
     }
 }

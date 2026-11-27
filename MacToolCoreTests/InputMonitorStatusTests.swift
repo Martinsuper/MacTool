@@ -1,5 +1,5 @@
-import XCTest
 @testable import MacTool
+import XCTest
 
 /// 输入监听状态文案必须与 `ScrollController.tapActive` 一一对应，
 /// 否则设置页会显示与实际 tap 状态不符的说明。

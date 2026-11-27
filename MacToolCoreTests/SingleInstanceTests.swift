@@ -1,6 +1,6 @@
 import Foundation
-import XCTest
 @testable import MacTool
+import XCTest
 
 /// 单实例判定逻辑的确定性测试。真正的激活/退出是 AppKit 副作用，不在单测范围。
 final class SingleInstanceTests: XCTestCase {

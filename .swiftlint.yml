@@ -1,0 +1,43 @@
+# MacTool SwiftLint 基线（M0 · P0-4/5 发布加固）
+#
+# 原则：默认规则集保持开启，只对与存量代码确实冲突的规则做显式豁免，
+# 并逐条注明原因；阈值按当前代码规模设定，新代码不应继续抬高。
+# 本地校验（必须零告警）：swiftlint lint --strict
+
+excluded:
+  - .build
+  - DerivedData
+  - DerivedDataRelease
+  - MacTool.xcodeproj
+
+disabled_rules:
+  # 存量长行较多（当前最长约 172 列，120 列以上约 120 行），先豁免；
+  # 待后续专项收敛长行后再启用。
+  - line_length
+  # 既有代码在单行 if 链中使用 `else` / `catch` 换行风格，保持现状一致。
+  - statement_position
+
+identifier_name:
+  # 几何、数学与短局部变量使用 x / y / a / b / db 等短名，只限制命名规范。
+  min_length: 1
+  max_length: 40
+
+function_parameter_count:
+  warning: 8
+  error: 10
+
+cyclomatic_complexity: 20
+
+function_body_length:
+  warning: 100
+  error: 150
+
+type_body_length:
+  warning: 400
+  error: 600
+
+file_length:
+  warning: 500
+  error: 1000
+
+large_tuple: 3

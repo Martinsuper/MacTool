@@ -54,9 +54,18 @@ final class ClipboardLibrary {
 
     var fileSize: String {
         guard let location else { return "" }
+        return ByteCountFormatter().string(fromByteCount: Self.byteCount(at: location))
+    }
+
+    /// 诊断信息用的数据库体积（数据库 + WAL），只读取文件属性，不打开数据库。
+    static func persistentByteCount(directory: URL? = nil) -> Int64 {
+        byteCount(at: (directory ?? Self.directory).appending(path: "ClipboardLibrary.sqlite"))
+    }
+
+    private static func byteCount(at location: URL) -> Int64 {
         let urls = [location, URL(filePath: location.path + "-wal")]
         let total = urls.compactMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize }.reduce(0, +)
-        return ByteCountFormatter().string(fromByteCount: Int64(total))
+        return Int64(total)
     }
 
     private static func prepare(directory: URL, destination: URL) throws {
@@ -297,6 +306,7 @@ private final class SQLiteDatabase {
         func string(_ index: Int32) -> String {
             sqlite3_column_text(statement, index).map { String(cString: $0) } ?? ""
         }
+
         func double(_ index: Int32) -> Double { sqlite3_column_double(statement, index) }
         func integer(_ index: Int32) -> Int64 { sqlite3_column_int64(statement, index) }
         func data(_ index: Int32) -> Data {

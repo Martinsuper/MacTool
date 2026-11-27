@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct SettingsRootView: View {
@@ -107,7 +108,6 @@ struct SettingsRootView: View {
     case .input:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
         if let controller = feature(ScrollController.self) { ScrollingSettingsView(controller: controller) }
-
       }
     case .buttons:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
@@ -120,7 +120,6 @@ struct SettingsRootView: View {
     case .launcher:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
         if let controller = feature(LauncherController.self) { LauncherAppListView(controller: controller) }
-
       }
     case .menuBarGeneral:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
@@ -178,6 +177,10 @@ private struct SettingsPage<Content: View>: View {
 }
 
 private struct AboutPage: View {
+  @State private var permissions = AppPermissions.shared
+  @State private var copied = false
+  @State private var copyReset: Task<Void, Never>?
+
   var body: some View {
     MTSettingsSection("MacTool") {
       LabeledContent("版本", value: appVersion)
@@ -188,11 +191,48 @@ private struct AboutPage: View {
         Link("查看版本与下载…", destination: releasesURL)
       }
     }
+    MTSettingsSection("诊断", footer: "诊断信息只包含版本、系统与权限状态，不包含剪贴板内容。反馈问题时附上它可更快定位。") {
+      HStack(spacing: 10) {
+        Button {
+          copyDiagnostics()
+        } label: {
+          Label(copied ? "已复制到剪贴板" : "复制诊断信息",
+                systemImage: copied ? "checkmark.circle.fill" : "doc.on.doc")
+        }
+        .accessibilityIdentifier("about-copy-diagnostics")
+        Spacer(minLength: 0)
+      }
+    }
+    .onAppear { permissions.refresh() }
   }
 
   private var appVersion: String {
-    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
-    let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
-    return build.isEmpty ? version : "\(version) (\(build))"
+    let build = DiagnosticsReport.currentBuild
+    return build.isEmpty ? DiagnosticsReport.currentAppVersion
+      : "\(DiagnosticsReport.currentAppVersion) (\(build))"
+  }
+
+  @MainActor
+  private func copyDiagnostics() {
+    permissions.refresh()
+    let text = DiagnosticsReport.text(
+      appVersion: DiagnosticsReport.currentAppVersion,
+      build: DiagnosticsReport.currentBuild,
+      macOSVersion: DiagnosticsReport.currentMacOSVersion,
+      accessibility: permissions.accessibility,
+      inputMonitoring: permissions.inputMonitoring,
+      screenRecording: permissions.screenRecording,
+      clipboardDatabaseBytes: ClipboardLibrary.persistentByteCount()
+    )
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    pasteboard.setString(text, forType: .string)
+    copied = true
+    copyReset?.cancel()
+    copyReset = Task {
+      try? await Task.sleep(for: .seconds(2))
+      guard !Task.isCancelled else { return }
+      copied = false
+    }
   }
 }

@@ -5,10 +5,10 @@ import SwiftUI
 /// 所有页面共享同一内容宽度与内边距,这是「窗口不再跳动、风格不再割裂」的基础。
 /// 迁移各功能页面时都应通过 `MTSettingsScaffold` / `MTSettingsSection` 落地这些常量。
 enum MTSettingsMetrics {
-  /// 详情区内容宽度(所有页面统一)。
   // The legacy clipboard panes still use the Settings package, whose 520pt
   // content area includes 30pt horizontal padding on each side. Keep the
   // shared canvas wide enough for those panes instead of clipping them.
+  /// 详情区内容宽度(所有页面统一)。
   static let contentWidth: CGFloat = 560
 
   /// 侧栏宽度。

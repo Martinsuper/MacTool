@@ -40,15 +40,21 @@ MacTool 是一款 macOS 菜单栏效率工具，提供剪贴板历史、鼠标�
 ```bash
 brew install xcodegen
 xcodegen generate --spec project.yml
+swiftlint lint --strict
+swiftformat --lint .
 xcodebuild -project MacTool.xcodeproj -scheme MacTool -destination 'platform=macOS' \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- -only-testing:MacToolCoreTests test
 ```
+
+静态检查使用 `.swiftlint.yml` 与 `.swiftformat` 中的宽松基线（只启用存量代码已满足的规则，豁免项在文件内注明原因）。CI 固定使用 SwiftLint 0.65.1 与 SwiftFormat 0.64.7，本地请保持同版本或在改动规则前先跑通这两条命令。
 
 完整 UI 测试需要可交互的 macOS 桌面和 Xcode 自动化权限。运行上面的命令时移除 `-only-testing:MacToolCoreTests` 即可包含 UI 测试。测试使用独立的临时数据或内存数据库。
 
 ## 生产打包
 
 `./make-dmg.sh` 可生成供本机验证的临时签名包。正式包使用 `./make-dmg.sh --production`，需要 **Developer ID Application** 签名和 Apple 公证凭据。发布工作流会测试核心功能、构建通用二进制、开启 Hardened Runtime 后签名、公证并验证 DMG 与 ZIP，然后创建 GitHub Release 草稿。
+
+打包前会校验 `project.yml` 的 `MARKETING_VERSION` 与当前 `git tag`（形如 `v1.0.6`）一致；`--production` 还要求 HEAD 位于对应 tag 上。只想跑预检、不实际打包时使用 `./make-dmg.sh --dry-run`（正式发布为 `--production --dry-run`）。Release 配置启用 Hardened Runtime（Debug 保持关闭），`Scripts/sign-release.sh` 会复核签名带 `runtime` 标记，缺失时直接失败。
 
 GitHub 的 `production` 环境需要这些 secrets。
 
@@ -64,4 +70,4 @@ GitHub 的 `production` 环境需要这些 secrets。
 - 确认覆盖安装后快捷键、历史、固定项、集合、快捷短语及已配置的服务仍可访问。
 - 在多显示器和高分辨率屏幕验证截图、标注、保存、长截图和钉图。使用测试凭据逐一验证准备公开支持的云服务。
 
-反馈问题时请附上 MacTool 版本、macOS 版本及复现步骤。鼠标问题请注明设备型号。[问题反馈](https://github.com/Martinsuper/MacTool/issues)
+反馈问题时请附上 MacTool 版本、macOS 版本及复现步骤；可在「设置 → 关于 → 复制诊断信息」一键复制这些内容（含权限状态和剪贴板数据库大小，不含剪贴板内容）。鼠标问题请注明设备型号。[问题反馈](https://github.com/Martinsuper/MacTool/issues)

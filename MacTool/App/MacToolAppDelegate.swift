@@ -36,8 +36,8 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     if AppRuntime.shouldRunAppStartupSideEffects,
-       (ProcessInfo.processInfo.arguments.contains("--show-settings") ||
-        !UserDefaults.standard.bool(forKey: "mactool.hasShownOverview")) {
+       ProcessInfo.processInfo.arguments.contains("--show-settings") ||
+        !UserDefaults.standard.bool(forKey: "mactool.hasShownOverview") {
       UserDefaults.standard.set(true, forKey: "mactool.hasShownOverview")
       DispatchQueue.main.async { UnifiedSettings.shared.show() }
     }

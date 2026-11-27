@@ -1,6 +1,6 @@
 import Foundation
-import XCTest
 @testable import MacTool
+import XCTest
 
 /// 自动粘贴「激活确认 + 短重试」策略的确定性测试。
 /// 前台应用查询与等待都是注入的假实现，不产生真实休眠，重复运行结果一致。

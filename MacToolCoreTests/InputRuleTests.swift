@@ -1,7 +1,7 @@
 import AppKit
 import Foundation
-import XCTest
 @testable import MacTool
+import XCTest
 
 /// 滚动 / 鼠标增强的规则匹配与导入的确定性测试。所有用例只依赖注入的 UserDefaults suite。
 @MainActor

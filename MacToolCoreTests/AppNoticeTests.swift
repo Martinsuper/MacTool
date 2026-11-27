@@ -1,6 +1,6 @@
 import AppKit
-import XCTest
 @testable import MacTool
+import XCTest
 
 /// 非阻塞提示（HUD）渠道的核心契约：能显示、不抢焦点、可自行隐藏。
 /// 这是替代 `NSAlert.runModal()` 的那条路径，验证它不会把主流程卡住或顶到前台。

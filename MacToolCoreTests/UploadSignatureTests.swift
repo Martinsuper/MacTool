@@ -1,6 +1,6 @@
 import Foundation
-import XCTest
 @testable import MacTool
+import XCTest
 
 /// 四家云上传签名的确定性测试：固定凭据、固定时间、固定内容，断言签名字符串。
 /// 参考值由独立实现（Python hashlib/hmac + AWS SigV4 规范）计算，不是对被测代码的录制。

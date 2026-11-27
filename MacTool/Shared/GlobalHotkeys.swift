@@ -139,7 +139,7 @@ final class GlobalHotkeys {
         for name in enabled.values { unregister(name) }
         recorder = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
-            if event.keyCode == 53 && event.modifierFlags.intersection([.command, .option, .shift, .control]).isEmpty {
+            if event.keyCode == 53 && event.modifierFlags.isDisjoint(with: [.command, .option, .shift, .control]) {
                 self.endRecording(nil)
             } else {
                 let shortcut = Hotkey(key: UInt32(event.keyCode), modifiers: event.modifierFlags)
