@@ -6,13 +6,27 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
 
   private var statusItem: NSStatusItem!
   private(set) var features: [Feature] = []
+  private var activationObserver: NSObjectProtocol?
   private var clipboard: ClipboardController? {
     features.compactMap { $0 as? ClipboardController }.first
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    // 二次启动只激活既有实例后退出，避免热键注册与事件 tap 双实例冲突。
+    // UI 测试/单元测试宿主不注册全局副作用，也跳过该保护，避免测试被本机常驻实例打断。
+    if AppRuntime.shouldRunAppStartupSideEffects, SingleInstanceGuard.activateExistingInstanceIfNeeded() {
+      NSApp.terminate(nil)
+      return
+    }
+
     MacToolAppDelegate.shared = self
     NSApp.setActivationPolicy(.accessory)
+
+    activationObserver = DistributedNotificationCenter.default().addObserver(
+      forName: .macToolActivateExistingInstance, object: nil, queue: .main
+    ) { _ in
+      MainActor.assumeIsolated { UnifiedSettings.shared.show() }
+    }
 
     setupStatusItem()
     setupFeatures()
@@ -187,6 +201,10 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    if let activationObserver {
+      DistributedNotificationCenter.default().removeObserver(activationObserver)
+    }
+    activationObserver = nil
     for feature in features {
       feature.applicationWillTerminate()
     }

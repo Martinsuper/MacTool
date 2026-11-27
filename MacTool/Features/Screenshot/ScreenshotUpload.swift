@@ -126,15 +126,10 @@ enum ScreenshotUpload: String, CaseIterable, Identifiable {
         let host = "\(bucket).cos.\(region).myqcloud.com"
         let endpoint = try ScreenshotHTTP.endpoint("https://\(host)")
         let url = try Self.objectURL(base: endpoint, object: object)
-        let start = Int(Date().timeIntervalSince1970)
-        let duration = "\(start - 30);\(start + 900)"
-        let signatureKey = ScreenshotHTTP.hex(ScreenshotHTTP.hmacSHA1(value(config, "secretKey"), duration))
-        let canonical = "put\n/\(object)\n\nhost=\(ScreenshotHTTP.encode(host))\n"
-        let messageSHA1 = ScreenshotHTTP.hex(Insecure.SHA1.hash(data: Data(canonical.utf8)))
-        let message = "sha1\n\(duration)\n\(messageSHA1)\n"
-        let signature = ScreenshotHTTP.hex(ScreenshotHTTP.hmacSHA1(signatureKey, message))
-        let key = value(config, "secretId")
-        let authorization = "q-sign-algorithm=sha1&q-ak=\(key)&q-sign-time=\(duration)&q-key-time=\(duration)&q-header-list=host&q-url-param-list=&q-signature=\(signature)"
+        let authorization = COSObjectSignature.authorization(
+            host: host, object: object, secretId: value(config, "secretId"),
+            secretKey: value(config, "secretKey"), start: Int(Date().timeIntervalSince1970)
+        )
         _ = try await ScreenshotHTTP.shared.send(url, method: "PUT", headers: [
             "Authorization": authorization, "Content-Type": type
         ], body: data)
@@ -147,12 +142,13 @@ enum ScreenshotUpload: String, CaseIterable, Identifiable {
         guard Self.hostName(region) else { throw CaptureError.configuration }
         let endpoint = try ScreenshotHTTP.endpoint("https://\(bucket).\(region).aliyuncs.com")
         let url = try Self.objectURL(base: endpoint, object: object)
-        let date = ScreenshotHTTP.date(Date(), format: "EEE, dd MMM yyyy HH:mm:ss 'GMT'")
-        let canonical = "PUT\n\n\(type)\n\(date)\n/\(bucket)/\(object)"
-        let signature = ScreenshotHTTP.hmacSHA1(value(config, "accessKeySecret"), canonical).base64EncodedString()
-        let key = value(config, "accessKeyId")
+        let date = OSSObjectSignature.date(Date())
+        let authorization = OSSObjectSignature.authorization(
+            bucket: bucket, object: object, contentType: type,
+            accessKeyId: value(config, "accessKeyId"), secret: value(config, "accessKeySecret"), date: date
+        )
         _ = try await ScreenshotHTTP.shared.send(url, method: "PUT", headers: [
-            "Authorization": "OSS \(key):\(signature)", "Content-Type": type, "Date": date
+            "Authorization": authorization, "Content-Type": type, "Date": date
         ], body: data)
         return url
     }
@@ -162,16 +158,12 @@ enum ScreenshotUpload: String, CaseIterable, Identifiable {
         let hosts = ["z1": "upload-z1.qiniup.com", "z2": "upload-z2.qiniup.com",
                      "na0": "upload-na0.qiniup.com", "as0": "upload-as0.qiniup.com", "cn-east-2": "upload-cn-east-2.qiniup.com"]
         let url = try ScreenshotHTTP.endpoint("https://\(hosts[region] ?? "upload.qiniup.com")")
-        let policyData = try JSONSerialization.data(withJSONObject: [
-            "scope": "\(bucket):\(object)", "deadline": Int(Date().timeIntervalSince1970) + 900, "insertOnly": 1
-        ])
-        func base64URL(_ data: Data) -> String {
-            data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-        }
-        let policy = base64URL(policyData)
-        let key = value(config, "accessKey")
-        let signature = base64URL(ScreenshotHTTP.hmacSHA1(value(config, "secretKey"), policy))
-        let token = "\(key):\(signature):\(policy)"
+        let policy = try QiniuUploadToken.policy(
+            bucket: bucket, object: object, deadline: Int(Date().timeIntervalSince1970) + 900
+        )
+        let token = QiniuUploadToken.token(
+            accessKey: value(config, "accessKey"), secretKey: value(config, "secretKey"), policy: policy
+        )
         let boundary = UUID().uuidString
         var multipart = Data()
         for (name, value) in [("token", token), ("key", object)] {
@@ -186,7 +178,7 @@ enum ScreenshotUpload: String, CaseIterable, Identifiable {
         return try Self.objectURL(base: endpoint, object: object)
     }
 
-    fileprivate static func objectURL(base: URL, object: String) throws -> URL {
+    static func objectURL(base: URL, object: String) throws -> URL {
         guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false),
               components.query == nil, components.fragment == nil else { throw CaptureError.configuration }
         let basePath = components.percentEncodedPath.hasSuffix("/") ? String(components.percentEncodedPath.dropLast()) : components.percentEncodedPath
@@ -196,12 +188,58 @@ enum ScreenshotUpload: String, CaseIterable, Identifiable {
         return url
     }
 
-    private static func hostName(_ name: String) -> Bool {
+    static func hostName(_ name: String) -> Bool {
         !name.isEmpty && name.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) ||
             (97...122).contains($0) || $0 == 45 || $0 == 46 }
     }
 
     private func value(_ config: [String: String], _ key: String) -> String { ScreenshotServices.value(config, key) }
+}
+
+/// 腾讯云 COS 的 `q-sign-algorithm=sha1` 签名。时间作为参数注入，便于固定输入断言签名输出。
+enum COSObjectSignature {
+    static func authorization(host: String, object: String, secretId: String,
+                              secretKey: String, start: Int) -> String {
+        let duration = "\(start - 30);\(start + 900)"
+        let signatureKey = ScreenshotHTTP.hex(ScreenshotHTTP.hmacSHA1(secretKey, duration))
+        let canonical = "put\n/\(object)\n\nhost=\(ScreenshotHTTP.encode(host))\n"
+        let messageSHA1 = ScreenshotHTTP.hex(Insecure.SHA1.hash(data: Data(canonical.utf8)))
+        let message = "sha1\n\(duration)\n\(messageSHA1)\n"
+        let signature = ScreenshotHTTP.hex(ScreenshotHTTP.hmacSHA1(signatureKey, message))
+        return "q-sign-algorithm=sha1&q-ak=\(secretId)&q-sign-time=\(duration)&q-key-time=\(duration)&q-header-list=host&q-url-param-list=&q-signature=\(signature)"
+    }
+}
+
+/// 阿里云 OSS 的 `OSS AccessKey:Signature` 头。日期由调用方传入，测试使用固定时间。
+enum OSSObjectSignature {
+    static func date(_ now: Date) -> String {
+        ScreenshotHTTP.date(now, format: "EEE, dd MMM yyyy HH:mm:ss 'GMT'")
+    }
+
+    static func authorization(bucket: String, object: String, contentType: String,
+                              accessKeyId: String, secret: String, date: String) -> String {
+        let canonical = "PUT\n\n\(contentType)\n\(date)\n/\(bucket)/\(object)"
+        let signature = ScreenshotHTTP.hmacSHA1(secret, canonical).base64EncodedString()
+        return "OSS \(accessKeyId):\(signature)"
+    }
+}
+
+/// 七牛 Kodo 的上传凭证：`AccessKey:base64URL(HMAC-SHA1(secretKey, policy)):policy`。
+enum QiniuUploadToken {
+    static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+    }
+
+    static func policy(bucket: String, object: String, deadline: Int) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: [
+            "scope": "\(bucket):\(object)", "deadline": deadline, "insertOnly": 1
+        ])
+        return base64URL(data)
+    }
+
+    static func token(accessKey: String, secretKey: String, policy: String) -> String {
+        "\(accessKey):\(base64URL(ScreenshotHTTP.hmacSHA1(secretKey, policy))):\(policy)"
+    }
 }
 
 enum AWSObjectSignature {

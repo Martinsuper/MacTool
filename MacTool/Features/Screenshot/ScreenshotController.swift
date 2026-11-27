@@ -189,11 +189,7 @@ final class ScreenshotController: NSObject, Feature {
     }
 
     private func present(_ problem: Error) {
-        let dialog = NSAlert()
-        dialog.messageText = "MacTool · 截图"
-        dialog.informativeText = problem.localizedDescription
-        NSApp.activate(ignoringOtherApps: true)
-        dialog.runModal()
+        AppNoticeCenter.shared.show(problem.localizedDescription, kind: .error)
     }
 
     private static func finderFiles() throws -> [URL] {
