@@ -1,0 +1,244 @@
+import AppKit
+import Observation
+
+struct LaunchTarget: Identifiable, Codable, Equatable {
+    let location: URL
+    let name: String
+
+    var id: URL { location }
+    var hotkey: GlobalHotkeys.Name { .init("launcher.\(location.absoluteString)") }
+
+    private enum CodingKeys: String, CodingKey {
+        case location = "appBundleURL"
+        case name = "appDisplayName"
+    }
+}
+
+@MainActor
+@Observable
+final class LauncherController: NSObject, Feature {
+    let id: FeatureID = .launcher
+    let title = String(localized: "应用启动器")
+
+    var isEnabled: Bool {
+        get { FeatureFlags.isEnabled(id) }
+        set { FeatureFlags.setEnabled(id, newValue) }
+    }
+
+    static let modifiers: [(label: String, flag: NSEvent.ModifierFlags, keys: Set<UInt16>)] = [
+        ("Control", .control, [59, 62]), ("Option", .option, [58, 61]),
+        ("Command", .command, [54, 55]), ("Shift", .shift, [56, 60])
+    ]
+
+    private let preferences = UserDefaults.standard
+    private let file = URL.applicationSupportDirectory.appending(path: "MacTool/apps.json")
+    private(set) var targets: [LaunchTarget] = []
+    private(set) var readError: String?
+    var operationError: String?
+    private var active = false
+    private var registered: Set<URL> = []
+    private var globalMonitor: Any?
+    private var localMonitor: Any?
+    private var modifierPressedAt: TimeInterval?
+    private var previousTap: TimeInterval?
+    private var resumeTask: Task<Void, Never>?
+
+    func boot() {
+        if AppRuntime.shouldRunAppStartupSideEffects {
+            preferences.register(defaults: ["EnableShortcut": true, "DelayInterval": 1.0])
+            if FileManager.default.fileExists(atPath: file.path) {
+                do {
+                    let decoded = try JSONDecoder().decode([LaunchTarget].self, from: Data(contentsOf: file))
+                    var seen = Set<URL>()
+                    targets = decoded.filter { $0.location.isFileURL && seen.insert($0.location).inserted }
+                } catch {
+                    readError = String(localized: "无法读取应用列表。现有配置文件已保留。")
+                }
+            }
+            if isEnabled { start() }
+        } else {
+            // Tests use the settings UI with an empty launcher list.
+            preferences.register(defaults: ["EnableShortcut": true, "DelayInterval": 1.0])
+        }
+    }
+
+    func start() {
+        guard !active else { return }
+        active = true
+        refreshShortcuts()
+        let events: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown]
+        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] event in
+            self?.handleModifier(event)
+        }
+        localMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+            self?.handleModifier(event)
+            return event
+        }
+    }
+
+    func stop() {
+        active = false
+        resumeTask?.cancel()
+        resumeTask = nil
+        for token in [globalMonitor, localMonitor].compactMap({ $0 }) {
+            NSEvent.removeMonitor(token)
+        }
+        globalMonitor = nil
+        localMonitor = nil
+        modifierPressedAt = nil
+        previousTap = nil
+        refreshShortcuts()
+    }
+
+    func applicationWillTerminate() { stop() }
+
+    @objc func openSettings() { UnifiedSettings.shared.showPane(.launcher) }
+
+    func menuActions() -> [NSMenuItem] {
+        guard !targets.isEmpty else {
+            let item = NSMenuItem(title: String(localized: "应用启动器设置…"), action: #selector(openSettings), keyEquivalent: "")
+            item.target = self
+            return [item]
+        }
+        let submenu = NSMenu()
+        for target in targets {
+            let item = NSMenuItem(title: target.name, action: #selector(openMenuTarget(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = target.location
+            item.image = NSWorkspace.shared.icon(forFile: target.location.path)
+            submenu.addItem(item)
+        }
+        let entry = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        entry.submenu = submenu
+        return [entry]
+    }
+
+    func add(_ urls: [URL]) {
+        var updated = targets
+        for url in urls {
+            let location = url.standardizedFileURL
+            guard let bundle = Bundle(url: location), bundle.bundleIdentifier != nil,
+                  !updated.contains(where: { $0.location.standardizedFileURL == location }) else { continue }
+            let fallback = location.deletingPathExtension().lastPathComponent
+            let display = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
+            let name = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
+            updated.append(LaunchTarget(location: location, name: display ?? name ?? fallback))
+        }
+        if updated != targets { update(updated) }
+    }
+
+    func remove(_ entry: LaunchTarget) {
+        guard update(targets.filter { $0.id != entry.id }) else { return }
+        GlobalHotkeys.shared.disable(entry.hotkey)
+        GlobalHotkeys.shared.setShortcut(nil, for: entry.hotkey)
+    }
+
+    func move(_ entry: LaunchTarget, by offset: Int) {
+        guard let index = targets.firstIndex(of: entry), targets.indices.contains(index + offset) else { return }
+        var updated = targets
+        updated.swapAt(index, index + offset)
+        update(updated)
+    }
+
+    func refreshShortcuts() {
+        for entry in targets {
+            if active, registered.insert(entry.location).inserted {
+                GlobalHotkeys.shared.onKeyDown(for: entry.hotkey) { [weak self] in
+                    guard let self, self.active, self.resumeTask == nil,
+                          self.targets.contains(where: { $0.id == entry.id }) else { return }
+                    self.open(entry.location)
+                }
+            }
+            if active && resumeTask == nil && preferences.bool(forKey: "EnableShortcut") {
+                GlobalHotkeys.shared.enable(entry.hotkey)
+            } else {
+                GlobalHotkeys.shared.disable(entry.hotkey)
+            }
+        }
+    }
+
+    @discardableResult
+    private func update(_ updated: [LaunchTarget]) -> Bool {
+        guard readError == nil else { return false }
+        do {
+            if AppRuntime.shouldRunAppStartupSideEffects {
+                try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try JSONEncoder().encode(updated).write(to: file, options: .atomic)
+            }
+            targets = updated
+            refreshShortcuts()
+            return true
+        } catch {
+            operationError = String(localized: "无法保存应用列表。请检查 MacTool 数据目录的访问权限。")
+            return false
+        }
+    }
+
+    @objc private func openMenuTarget(_ sender: NSMenuItem) {
+        if let url = sender.representedObject as? URL { open(url) }
+    }
+
+    private func open(_ url: URL) {
+        if let frontmost = NSWorkspace.shared.frontmostApplication,
+           frontmost.bundleURL?.standardizedFileURL == url.standardizedFileURL {
+            frontmost.hide()
+            return
+        }
+        NSWorkspace.shared.openApplication(at: url, configuration: .init()) { [weak self] _, error in
+            guard error != nil else { return }
+            Task { @MainActor in self?.presentOpenError(for: url) }
+        }
+    }
+
+    private func presentOpenError(for url: URL) {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "无法打开 \(url.deletingPathExtension().lastPathComponent)")
+        alert.informativeText = String(localized: "请确认应用仍在原位置，或从启动器设置重新添加。")
+        alert.addButton(withTitle: String(localized: "确定"))
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    private func handleModifier(_ event: NSEvent) {
+        let index = preferences.integer(forKey: "DeactivateKey")
+        guard active, preferences.bool(forKey: "EnableDeactivateKey"), Self.modifiers.indices.contains(index) else { return }
+        let modifier = Self.modifiers[index]
+        let relevantFlags: NSEvent.ModifierFlags = [.command, .option, .shift, .control]
+
+        guard event.type == .flagsChanged, modifier.keys.contains(event.keyCode) else {
+            modifierPressedAt = nil
+            previousTap = nil
+            return
+        }
+        let flags = event.modifierFlags.intersection(relevantFlags)
+        if flags == modifier.flag {
+            modifierPressedAt = event.timestamp
+        } else if flags.isEmpty, let pressedAt = modifierPressedAt {
+            modifierPressedAt = nil
+            guard event.timestamp - pressedAt <= 0.3 else {
+                previousTap = nil
+                return
+            }
+            if let previousTap, event.timestamp - previousTap <= 0.35 {
+                self.previousTap = nil
+                pauseShortcuts()
+            } else {
+                previousTap = event.timestamp
+            }
+        } else {
+            modifierPressedAt = nil
+            previousTap = nil
+        }
+    }
+
+    private func pauseShortcuts() {
+        resumeTask?.cancel()
+        let delay = min(2, max(0.1, preferences.double(forKey: "DelayInterval")))
+        resumeTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            self?.resumeTask = nil
+            self?.refreshShortcuts()
+        }
+        refreshShortcuts()
+    }
+}

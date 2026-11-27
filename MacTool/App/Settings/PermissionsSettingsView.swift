@@ -4,6 +4,11 @@ struct PermissionsSettingsView: View {
   @State private var permissions = AppPermissions.shared
 
   var body: some View {
+    HStack {
+      Button("重新检测权限") { permissions.refresh() }
+        .accessibilityIdentifier("permissions-refresh")
+      Spacer()
+    }
     MTSettingsSection("辅助功能", footer: "读取剪贴板历史和启动应用不需要此权限，未授权时仍可使用。") {
       permissionHeader("用于自动粘贴、平滑滚动和鼠标按键操作。", granted: permissions.accessibility)
       HStack {
@@ -38,8 +43,11 @@ struct PermissionsSettingsView: View {
           .font(.caption).foregroundStyle(.secondary)
       }
     }
+    MTSettingsSection("Finder 自动化", footer: "首次钉住 Finder 图片或上传 Finder 文件时，系统会询问是否允许读取选中的项目。") {
+      Button("打开自动化设置…") { permissions.openAutomationSettings() }
+    }
     MTSettingsSection("通知 · 可选", footer: "系统通知不影响剪贴板记录、应用启动和鼠标增强。") {
-      Button("开启通知…") { Notifier.authorize() }
+      Button("开启通知…") { AppNotificationAuthorization.request() }
       if let url = URL(string: "x-apple.systempreferences:com.apple.preference.notifications?id=\(Bundle.main.bundleIdentifier ?? "")") {
         Link("打开通知设置…", destination: url)
       }
@@ -49,20 +57,13 @@ struct PermissionsSettingsView: View {
         .font(.system(size: 13)).foregroundStyle(.secondary)
         .fixedSize(horizontal: false, vertical: true)
       HStack {
-        Button("重新检测权限") { permissions.refresh() }
-          .accessibilityIdentifier("permissions-refresh")
         Spacer()
         Button("在访达中显示当前应用") {
           NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
         }
       }
     }
-    .task {
-      while !Task.isCancelled {
-        permissions.refresh()
-        try? await Task.sleep(for: .seconds(2))
-      }
-    }
+    .onAppear { permissions.refresh() }
   }
 
   private func permissionHeader(_ explanation: String, granted: Bool) -> some View {

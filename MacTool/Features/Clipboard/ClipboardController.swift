@@ -1,171 +1,388 @@
-import Defaults
-import KeyboardShortcuts
+import AppKit
+import CryptoKit
+import Observation
 import SwiftUI
 
-/// Clipboard manager feature.
-/// No longer the NSApplicationDelegate — booted by MacToolAppDelegate and
-/// anchored to the shared control status-bar button.
+extension GlobalHotkeys.Name {
+    static let clipboardHistory = Self("popup", initial: Hotkey(key: 8, modifiers: [.command, .shift]))
+}
+
 @MainActor
-final class ClipboardController: NSObject, Feature {
-  let id: FeatureID = .clipboard
-  let title = NSLocalizedString("feature_clipboard", value: "Clipboard History", comment: "")
+@Observable
+final class ClipboardController: NSObject, Feature, NSWindowDelegate {
+    let id: FeatureID = .clipboard
+    let title = String(localized: "剪贴板历史")
 
-  var isEnabled: Bool {
-    get { FeatureFlags.isEnabled(.clipboard) }
-    set { FeatureFlags.setEnabled(.clipboard, newValue) }
-  }
-
-  // nonisolated so Popup/SlideoutController (nonisolated) can read it, exactly
-  // as they did against the original AppDelegate.panel.
-  private var storedPanel: FloatingPanel<ContentView>?
-  var panel: FloatingPanel<ContentView> {
-    if let storedPanel { return storedPanel }
-    precondition(Thread.isMainThread)
-    let panel = FloatingPanel(
-      contentRect: NSRect(origin: .zero, size: Defaults[.windowSize]),
-      identifier: Bundle.main.bundleIdentifier ?? "com.mactool.MacTool",
-      statusBarButton: statusBarButton,
-      onClose: { AppState.shared.popup.reset() }
-    ) {
-      ContentView()
-    }
-    storedPanel = panel
-    return panel
-  }
-
-  /// The shared control status-bar button the popup anchors against.
-  /// Set by MacToolAppDelegate before boot().
-  weak var statusBarButton: NSStatusBarButton?
-
-  private var started = false
-  private var checkIntervalUpdatesTask: Task<Void, Never>?
-  private var historyLoadTask: Task<Void, Never>?
-  private var historyLoaded = false
-
-  func boot() {
-    // Bridge FloatingPanel via AppState.
-    AppState.shared.appDelegate = self
-
-    guard AppRuntime.shouldRunAppStartupSideEffects else {
-      NSLog("Running under UI test; skipping clipboard monitoring and shortcut migration")
-      return
+    var isEnabled: Bool {
+        get { FeatureFlags.isEnabled(id) }
+        set { FeatureFlags.setEnabled(id, newValue) }
     }
 
-    migrateUserDefaults()
-    disableUnusedGlobalHotkeys()
+    weak var statusBarButton: NSStatusBarButton?
+    private(set) var entries: [ClipEntry] = []
+    private(set) var collections: [ClipCollection] = []
+    private(set) var relations: [String: Set<String>] = [:]
+    private(set) var phrases: [ClipPhrase] = []
+    private(set) var recoveryError: String?
+    var operationError: String?
+    var fullHistory = false
+    var fileSize: String { library?.fileSize ?? "" }
 
-    if isEnabled {
-      start()
-    }
-  }
+    private var library: ClipboardLibrary?
+    private var panel: NSPanel?
+    private var priorApplication: NSRunningApplication?
+    private var timer: Timer?
+    private var lastPasteboardChange = -1
+    private let preferences = UserDefaults.standard
+    private let pasteboard = NSPasteboard.general
 
-  func start() {
-    guard !started else { return }
-    started = true
-    KeyboardShortcuts.enable(.popup)
-
-    Clipboard.shared.onNewCopy { History.shared.add($0) }
-    Clipboard.shared.start()
-
-    checkIntervalUpdatesTask?.cancel()
-    checkIntervalUpdatesTask = Task { [weak self] in
-      for await _ in Defaults.updates(.clipboardCheckInterval, initial: false) {
-        guard !Task.isCancelled, self?.started == true else { continue }
-        Clipboard.shared.restart()
-      }
-    }
-  }
-
-  func stop() {
-    guard started else { return }
-    started = false
-    checkIntervalUpdatesTask?.cancel()
-    checkIntervalUpdatesTask = nil
-    Clipboard.shared.stop()
-    storedPanel?.close()
-    KeyboardShortcuts.disable(.popup)
-  }
-
-  /// Toggle the clipboard popup. Called on left-click of the control icon
-  /// and from the right-click menu's "Show Clipboard History" entry.
-  @objc func togglePopup() {
-    guard isEnabled else { return }
-    panel.toggle(height: AppState.shared.popup.height, at: .statusItem)
-    loadHistoryIfNeeded()
-  }
-
-  private func loadHistoryIfNeeded() {
-    guard !historyLoaded, historyLoadTask == nil else { return }
-    historyLoadTask = Task { [weak self] in
-      await Task.yield()
-      do {
-        try await History.shared.load()
-        self?.historyLoaded = true
-      } catch {
-        History.shared.logger.error("Unable to load clipboard history: \(error)")
-      }
-      self?.historyLoadTask = nil
-    }
-  }
-
-  func openSettings() {
-    UnifiedSettings.shared.show(.general)
-  }
-
-  func menuActions() -> [NSMenuItem] {
-    let item = NSMenuItem(
-      title: NSLocalizedString("menu_show_clipboard", value: "Show Clipboard History", comment: ""),
-      action: #selector(togglePopup),
-      keyEquivalent: ""
-    )
-    item.target = self
-    return [item]
-  }
-
-  func clearOnQuitIfNeeded() {
-    if Defaults[.clearOnQuit] {
-      AppState.shared.history.clear()
-    }
-  }
-
-  func applicationWillTerminate() {
-    clearOnQuitIfNeeded()
-  }
-
-  private func migrateUserDefaults() {
-    if Defaults[.migrations]["2026-08-28-split-clear-confirmation"] != true {
-      Defaults[.suppressClearUnpinnedAlert] = Defaults[.suppressClearAlert]
-      Defaults[.migrations]["2026-08-28-split-clear-confirmation"] = true
+    func boot() {
+        preferences.register(defaults: [
+            "historySize": 200, "clipboardCheckInterval": 0.5, "pasteByDefault": false
+        ])
+        if AppRuntime.shouldRunAppStartupSideEffects,
+           preferences.object(forKey: "mactool.clipboard.types") == nil,
+           let previous = preferences.stringArray(forKey: "enabledPasteboardTypes") {
+            let stored = Set(previous)
+            let groups = [
+                "text": ["public.utf8-plain-text", "public.rtf", "public.html", "public.url"],
+                "image": ["public.png", "public.tiff", "public.jpeg"],
+                "file": ["public.file-url"]
+            ]
+            if previous.isEmpty || groups.values.contains(where: { !stored.isDisjoint(with: $0) }) {
+                preferences.set(groups.keys.filter { !stored.isDisjoint(with: groups[$0] ?? []) }, forKey: "mactool.clipboard.types")
+            }
+        }
+        do {
+            library = try ClipboardLibrary(persistent: AppRuntime.shouldRunAppStartupSideEffects)
+            reload()
+        } catch {
+            recoveryError = error.localizedDescription
+        }
+        if AppRuntime.shouldRunAppStartupSideEffects {
+            GlobalHotkeys.shared.onKeyDown(for: .clipboardHistory) { [weak self] in
+                if self?.isEnabled == true { self?.togglePopup() }
+            }
+            if isEnabled { start() }
+        }
     }
 
-    if Defaults[.migrations]["2024-07-01-version-2"] != true {
-      // Start 2.x from scratch.
-      Defaults.reset(.migrations)
-
-      // Inverse hide* configuration keys.
-      Defaults[.showFooter] = !UserDefaults.standard.bool(forKey: "hideFooter")
-      Defaults[.showSearch] = !UserDefaults.standard.bool(forKey: "hideSearch")
-      Defaults[.showTitle] = !UserDefaults.standard.bool(forKey: "hideTitle")
-      UserDefaults.standard.removeObject(forKey: "hideFooter")
-      UserDefaults.standard.removeObject(forKey: "hideSearch")
-      UserDefaults.standard.removeObject(forKey: "hideTitle")
-
-      Defaults[.migrations]["2024-07-01-version-2"] = true
+    func start() {
+        guard timer == nil, library != nil else { return }
+        GlobalHotkeys.shared.enable(.clipboardHistory)
+        lastPasteboardChange = pasteboard.changeCount
+        restartTimer()
     }
-  }
 
-  private func disableUnusedGlobalHotkeys() {
-    let names: [KeyboardShortcuts.Name] = [.delete, .pin]
-    KeyboardShortcuts.disable(names)
-
-    NotificationCenter.default.addObserver(
-      forName: Notification.Name("KeyboardShortcuts_shortcutByNameDidChange"),
-      object: nil,
-      queue: nil
-    ) { notification in
-      if let name = notification.userInfo?["name"] as? KeyboardShortcuts.Name, names.contains(name) {
-        KeyboardShortcuts.disable(name)
-      }
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        GlobalHotkeys.shared.disable(.clipboardHistory)
+        panel?.close()
     }
-  }
+
+    func applicationWillTerminate() {
+        stop()
+        if preferences.bool(forKey: "clearOnQuit") { clear(includePinned: false) }
+    }
+
+    @objc func openSettings() { UnifiedSettings.shared.showPane(.clipboardGeneral) }
+
+    func menuActions() -> [NSMenuItem] {
+        let item = NSMenuItem(title: String(localized: "显示剪贴板历史"), action: #selector(togglePopup), keyEquivalent: "")
+        item.target = self
+        return [item]
+    }
+
+    @objc func togglePopup() {
+        guard isEnabled else { return }
+        guard library != nil else {
+            UnifiedSettings.shared.showPane(.clipboardStorage)
+            return
+        }
+        if panel?.isVisible == true {
+            panel?.close()
+            return
+        }
+        fullHistory = false
+        priorApplication = NSWorkspace.shared.frontmostApplication
+        let panel = panel ?? makePanel()
+        self.panel = panel
+        resizePanel()
+        panel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func setFullHistory(_ full: Bool) {
+        fullHistory = full
+        resizePanel()
+    }
+
+    func windowWillClose(_ notification: Notification) { fullHistory = false }
+
+    func refreshTimer() {
+        if timer != nil { restartTimer() }
+    }
+
+    func revealFiles() { NSWorkspace.shared.open(ClipboardLibrary.directory) }
+
+    func reload() {
+        guard let library else { return }
+        do {
+            entries = try library.entries()
+            collections = try library.collections()
+            relations = try library.membership()
+            phrases = try library.phrases()
+        } catch {
+            operationError = error.localizedDescription
+        }
+    }
+
+    func applyRetention() {
+        change { try $0.trim(limit: historyLimit, retentionDays: retentionDays) }
+    }
+
+    func pin(_ entry: ClipEntry) { change { try $0.pin(entry) } }
+
+    func delete(_ entry: ClipEntry) { change { try $0.delete(entry) } }
+
+    func clear(includePinned: Bool) {
+        guard library != nil else { return }
+        change { try $0.clear(includePinned: includePinned) }
+        if operationError == nil && preferences.bool(forKey: "clearSystemClipboard") {
+            lastPasteboardChange = pasteboard.clearContents()
+        }
+    }
+
+    func updateCollection(id: String = UUID().uuidString, name: String) {
+        let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanName.isEmpty else { return }
+        change { try $0.saveCollection(id: id, name: cleanName) }
+    }
+
+    func deleteCollection(_ collection: ClipCollection) { change { try $0.deleteCollection(collection.id) } }
+
+    func toggleMembership(_ entry: ClipEntry, _ collection: ClipCollection) {
+        change { try $0.toggleMembership(entry: entry.id, collection: collection.id) }
+    }
+
+    func savePhrase(_ phrase: ClipPhrase) { change { try $0.savePhrase(phrase) } }
+
+    func deletePhrase(_ phrase: ClipPhrase) { change { try $0.deletePhrase(phrase.id) } }
+
+    func preview(_ entry: ClipEntry) -> ClipPreview {
+        guard let data = try? library?.formats(id: entry.id) else { return .text(entry.title) }
+        for item in data {
+            for type in [NSPasteboard.PasteboardType.png, .tiff, .init("public.jpeg")] {
+                if let bytes = item[type.rawValue], let image = NSImage(data: bytes) { return .image(image) }
+            }
+        }
+        let text = data.compactMap { data in
+            [NSPasteboard.PasteboardType.string, .fileURL].compactMap { type in
+                data[type.rawValue].flatMap { String(data: $0, encoding: .utf8) }
+            }.first
+        }.joined(separator: "\n")
+        return .text(text.isEmpty ? entry.title : text)
+    }
+
+    func copy(_ entry: ClipEntry, plainText: Bool = false, shouldPaste: Bool? = nil) {
+        guard let data = try? library?.formats(id: entry.id), !data.isEmpty else { return }
+        if plainText {
+            if case let .text(text) = preview(entry) { copyText(text, shouldPaste: shouldPaste) }
+            return
+        }
+        let items = data.compactMap { formats -> NSPasteboardItem? in
+            let item = NSPasteboardItem()
+            for (type, payload) in formats { item.setData(payload, forType: .init(type)) }
+            return item.types.isEmpty ? nil : item
+        }
+        guard !items.isEmpty else { return }
+        pasteboard.clearContents()
+        pasteboard.writeObjects(items)
+        finishCopy(paste: shouldPaste ?? preferences.bool(forKey: "pasteByDefault"))
+    }
+
+    func copyText(_ text: String, shouldPaste: Bool? = nil) {
+        guard !text.isEmpty else { return }
+        pasteboard.clearContents()
+        pasteboard.setString(text, forType: .string)
+        finishCopy(paste: shouldPaste ?? preferences.bool(forKey: "pasteByDefault"))
+    }
+
+    private func finishCopy(paste: Bool) {
+        lastPasteboardChange = pasteboard.changeCount
+        let previous = priorApplication
+        panel?.close()
+        if previous?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            previous?.activate()
+        }
+        guard paste, AXIsProcessTrusted(), let previous, previous.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(80))
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == previous.processIdentifier else { return }
+            for down in [true, false] {
+                let event = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: down)
+                event?.flags = .maskCommand
+                event?.postToPid(previous.processIdentifier)
+            }
+        }
+    }
+
+    private func makePanel() -> NSPanel {
+        let window = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .utilityWindow, .resizable],
+                             backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.level = .floating
+        window.title = title
+        window.identifier = NSUserInterfaceItemIdentifier("clipboard-panel")
+        window.contentViewController = NSHostingController(rootView: ClipboardPanelView(controller: self))
+        window.delegate = self
+        return window
+    }
+
+    private func resizePanel() {
+        guard let panel else { return }
+        let width: CGFloat = fullHistory ? 720 : 380
+        let height: CGFloat = fullHistory ? 500 : 420
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
+        let bounds = screen.visibleFrame
+        let origin: CGPoint
+        if preferences.string(forKey: "popupPosition") == "center" || fullHistory {
+            origin = CGPoint(x: bounds.midX - width / 2, y: bounds.midY - height / 2)
+        } else {
+            origin = CGPoint(x: min(bounds.maxX - width, max(bounds.minX, mouse.x - width / 2)),
+                             y: min(bounds.maxY - height, max(bounds.minY, mouse.y - height - 8)))
+        }
+        panel.setFrame(CGRect(origin: origin, size: CGSize(width: width, height: height)), display: true)
+    }
+
+    private var historyLimit: Int { min(5000, max(1, preferences.integer(forKey: "historySize"))) }
+    private var retentionDays: Int { max(0, preferences.integer(forKey: "mactool.clipboard.retention")) }
+
+    private func change(_ operation: (ClipboardLibrary) throws -> Void) {
+        guard let library else { return }
+        operationError = nil
+        do {
+            try operation(library)
+            reload()
+        } catch {
+            operationError = error.localizedDescription
+        }
+    }
+
+    private func restartTimer() {
+        timer?.invalidate()
+        let period = min(10, max(0.25, preferences.double(forKey: "clipboardCheckInterval")))
+        let next = Timer(timeInterval: period, target: self, selector: #selector(checkPasteboard), userInfo: nil, repeats: true)
+        next.tolerance = period * 0.15
+        timer = next
+        RunLoop.main.add(next, forMode: .common)
+    }
+
+    @objc private func checkPasteboard() {
+        let generation = pasteboard.changeCount
+        guard generation != lastPasteboardChange else { return }
+        lastPasteboardChange = generation
+        guard !preferences.bool(forKey: "ignoreEvents") else {
+            if preferences.bool(forKey: "ignoreOnlyNextEvent") {
+                preferences.set(false, forKey: "ignoreOnlyNextEvent")
+                preferences.set(false, forKey: "ignoreEvents")
+            }
+            return
+        }
+        guard let library else { return }
+        let source = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+        let excludedApps = preferences.stringArray(forKey: "ignoredApps") ?? []
+        let allowlist = preferences.bool(forKey: "ignoreAllAppsExceptListed")
+        guard allowlist == excludedApps.contains(source) else { return }
+        guard let capture = ClipboardCapture.read(pasteboard, preferences: preferences) else { return }
+        do {
+            try library.record(title: capture.title, source: source, kind: capture.kind,
+                               formats: capture.items, fingerprint: capture.fingerprint,
+                               limit: historyLimit, retentionDays: retentionDays)
+            reload()
+        } catch {
+            operationError = error.localizedDescription
+        }
+    }
+}
+
+enum ClipPreview {
+    case text(String)
+    case image(NSImage)
+}
+
+@MainActor
+private struct ClipboardCapture {
+    let items: [[String: Data]]
+    let title: String
+    let kind: ClipEntry.Kind
+    let fingerprint: String
+
+    static func read(_ board: NSPasteboard, preferences: UserDefaults) -> Self? {
+        guard let boardItems = board.pasteboardItems, !boardItems.isEmpty else { return nil }
+        let concealed: Set<String> = ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType",
+                                      "org.nspasteboard.AutoGeneratedType", "com.agilebits.onepassword",
+                                      "Pasteboard generator type", "com.typeit4me.clipping",
+                                      "de.petermaurer.TransientPasteboardType", "net.antelle.keeweb"]
+        let excluded = concealed.union(preferences.stringArray(forKey: "ignoredPasteboardTypes") ?? [])
+        guard !boardItems.contains(where: { $0.types.contains(where: { excluded.contains($0.rawValue) }) }) else { return nil }
+
+        let enabled = preferences.stringArray(forKey: "mactool.clipboard.types") ?? ["text", "image", "file"]
+        let types: [(ClipEntry.Kind, [NSPasteboard.PasteboardType])] = [
+            (.text, [.string, .rtf, .html, .URL]),
+            (.image, [.png, .tiff, .init("public.jpeg")]),
+            (.file, [.fileURL])
+        ]
+        var bytes = 0
+        var result: [[String: Data]] = []
+        var kinds = Set<String>()
+        for item in boardItems.prefix(100) {
+            var formats: [String: Data] = [:]
+            for (kind, candidates) in types where enabled.contains(kind.rawValue) {
+                for type in candidates {
+                    guard let data = item.data(forType: type) else { continue }
+                    bytes += data.count
+                    guard bytes <= 32 * 1024 * 1024 else { return nil }
+                    kinds.insert(kind.rawValue)
+                    formats[type.rawValue] = data
+                }
+            }
+            if !formats.isEmpty { result.append(formats) }
+        }
+        guard !result.isEmpty, board.changeCount >= 0 else { return nil }
+        let kind: ClipEntry.Kind = kinds.contains("file") ? .file : (kinds.contains("image") ? .image : .text)
+        let plain = result.compactMap { $0[NSPasteboard.PasteboardType.string.rawValue] }
+            .compactMap { String(data: $0, encoding: .utf8) }.joined(separator: "\n")
+        let exclusions = preferences.stringArray(forKey: "ignoreRegexp") ?? []
+        if !plain.isEmpty, exclusions.contains(where: {
+            guard let expression = try? NSRegularExpression(pattern: $0) else { return false }
+            return expression.firstMatch(in: plain, range: NSRange(plain.startIndex..., in: plain)) != nil
+        }) { return nil }
+
+        let title: String
+        if kind == .file {
+            let names = result.compactMap { $0[NSPasteboard.PasteboardType.fileURL.rawValue] }
+                .compactMap { String(data: $0, encoding: .utf8) }
+                .map { URL(string: $0)?.lastPathComponent ?? $0 }
+            title = names.joined(separator: "，")
+        } else {
+            title = plain.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var hash = SHA256()
+        for formats in result {
+            var count = UInt64(formats.count).bigEndian
+            withUnsafeBytes(of: &count) { hash.update(bufferPointer: $0) }
+            for type in formats.keys.sorted() {
+                guard let data = formats[type] else { continue }
+                hash.update(data: Data(type.utf8))
+                var length = UInt64(data.count).bigEndian
+                withUnsafeBytes(of: &length) { hash.update(bufferPointer: $0) }
+                hash.update(data: data)
+            }
+        }
+        let digest = hash.finalize().map { String(format: "%02x", $0) }.joined()
+        return Self(items: result, title: title.isEmpty ? kind.name : String(title.prefix(1500)), kind: kind, fingerprint: digest)
+    }
 }

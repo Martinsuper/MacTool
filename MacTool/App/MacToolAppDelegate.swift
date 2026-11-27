@@ -6,33 +6,13 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
 
   private var statusItem: NSStatusItem!
   private(set) var features: [Feature] = []
-  /// Strong ref while a pin-window image-edit session is on screen.
-  private var presetOverlayController: OverlayWindowController?
-
   private var clipboard: ClipboardController? {
     features.compactMap { $0 as? ClipboardController }.first
-  }
-
-  /// 打开钉图窗口上的「编辑」请求：以图片编辑模式唤起截图编辑器。
-  func handlePinnedImageEditRequest(_ image: NSImage, completion: @escaping () -> Void) {
-    presetOverlayController?.cancel()
-    let controller = OverlayWindowController(presetImage: image) { [weak self] _ in
-      self?.presetOverlayController = nil
-      completion()
-    }
-    presetOverlayController = controller
-    controller.activate()
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     MacToolAppDelegate.shared = self
     NSApp.setActivationPolicy(.accessory)
-
-    #if DEBUG
-    if !AppRuntime.isRunningXCTest {
-      MainThreadStallProbe.shared.start()
-    }
-    #endif
 
     setupStatusItem()
     setupFeatures()
@@ -61,6 +41,17 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
       if ProcessInfo.processInfo.arguments.contains("--ui-test-open-clipboard") {
         DispatchQueue.main.async { [weak self] in
           self?.clipboard?.togglePopup()
+        }
+      }
+      if ProcessInfo.processInfo.arguments.contains("--ui-test-open-screenshot") {
+        DispatchQueue.main.async { [weak self] in
+          guard let context = CGContext(data: nil, width: 320, height: 200, bitsPerComponent: 8,
+                                       bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+          context.setFillColor(NSColor.systemTeal.cgColor)
+          context.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
+          guard let image = context.makeImage() else { return }
+          self?.features.compactMap { $0 as? ScreenshotController }.first?.openEditor(image)
         }
       }
     }
