@@ -1,83 +1,88 @@
 import Foundation
 import Observation
 
-/// One finished (or failed) upload, kept so the last few links can be found again.
-struct UploadRecord: Identifiable, Codable, Equatable {
+/// One successful upload, kept so a recent link can be found again.
+struct UploadRecord: Codable, Identifiable, Equatable {
     var id = UUID()
-    var provider: ScreenshotUpload
-    var name: String
-    var address: String = ""
-    var bytes: Int
-    var succeeded: Bool = true
-    var message: String?
-    var date = Date()
+    var url: String
+    var fileName: String
+    var provider: String
+    var byteCount: Int
+    var createdAt = Date()
+
+    var providerLabel: String {
+        ScreenshotUpload(rawValue: provider)?.label ?? provider
+    }
 }
 
-/// Newest-first upload list with a bounded size; the on-disk shape is just this value.
-struct UploadHistory: Codable, Equatable {
+/// Newest-first upload history persisted as a small JSON file. The file lives
+/// next to the clipboard database and is replaced atomically on every change.
+@MainActor
+@Observable
+final class UploadHistory {
+    static let shared = UploadHistory()
     static let limit = 200
+    static let recentLimit = 10
 
-    private(set) var records: [UploadRecord]
-
-    init(records: [UploadRecord] = []) {
-        self.records = records
+    nonisolated static var defaultStore: URL {
+        URL.applicationSupportDirectory.appending(path: "MacTool/upload-history.json")
     }
 
-    mutating func add(_ record: UploadRecord) {
+    private(set) var records: [UploadRecord] = []
+    private(set) var lastError: String?
+    private let store: URL
+
+    init(store: URL = UploadHistory.defaultStore) {
+        self.store = store
+        load()
+    }
+
+    var recent: [UploadRecord] { Array(records.prefix(Self.recentLimit)) }
+
+    func append(_ record: UploadRecord) {
         records.insert(record, at: 0)
         if records.count > Self.limit {
             records.removeLast(records.count - Self.limit)
         }
-    }
-
-    mutating func remove(_ id: UUID) {
-        records.removeAll { $0.id == id }
-    }
-
-    mutating func removeAll() {
-        records.removeAll()
-    }
-}
-
-@MainActor
-@Observable
-final class UploadHistoryStore {
-    static let shared = UploadHistoryStore()
-    static let defaultsKey = "screenshot.uploadHistory"
-
-    private let defaults: UserDefaults
-    private(set) var history: UploadHistory
-
-    init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        if let data = defaults.data(forKey: Self.defaultsKey),
-           let decoded = try? JSONDecoder().decode(UploadHistory.self, from: data) {
-            history = decoded
-        } else {
-            history = UploadHistory()
-        }
-    }
-
-    var records: [UploadRecord] { history.records }
-
-    func record(provider: ScreenshotUpload, name: String, address: String = "", bytes: Int,
-                error: Error? = nil, date: Date = Date()) {
-        history.add(UploadRecord(provider: provider, name: name, address: address, bytes: bytes,
-                                 succeeded: error == nil, message: error?.localizedDescription, date: date))
         persist()
     }
 
     func remove(_ id: UUID) {
-        history.remove(id)
+        records.removeAll { $0.id == id }
         persist()
     }
 
     func clear() {
-        history.removeAll()
+        records.removeAll()
         persist()
     }
 
+    private func load() {
+        guard let data = try? Data(contentsOf: store) else { return }
+        do {
+            records = try JSONDecoder().decode([UploadRecord].self, from: data)
+        } catch {
+            // A damaged file must never block uploads: keep it aside and start empty.
+            let stamp = Int(Date().timeIntervalSince1970)
+            let backup = store.deletingLastPathComponent()
+                .appending(path: "upload-history.corrupt-\(stamp).json")
+            try? FileManager.default.moveItem(at: store, to: backup)
+            records = []
+            lastError = "上传历史文件损坏，已备份为 \(backup.lastPathComponent) 并重新开始记录。"
+        }
+    }
+
     private func persist() {
-        defaults.set(try? JSONEncoder().encode(history), forKey: Self.defaultsKey)
+        let directory = store.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try JSONEncoder().encode(records).write(to: store, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: store.path)
+            lastError = nil
+        } catch {
+            // History is a convenience: a write failure must not fail the upload.
+            lastError = error.localizedDescription
+        }
     }
 }

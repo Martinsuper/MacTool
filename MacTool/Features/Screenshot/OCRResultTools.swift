@@ -1,53 +1,59 @@
 import AppKit
 import Foundation
 
-/// Search engines offered next to OCR results; the address is built locally so
-/// nothing is sent until the user opens it in the browser.
-enum ScreenshotSearchEngine: String, CaseIterable, Identifiable {
-    case google, bing, baidu
+/// Search entry on the OCR result page. The address is built locally, so the
+/// query only leaves the machine once the user opens it in the browser.
+enum ScreenshotSearch {
+    enum Engine: String, CaseIterable, Identifiable {
+        case bing, baidu, google
 
-    var id: Self { self }
+        var id: Self { self }
 
-    var label: String {
-        switch self {
-        case .google: "Google"
-        case .bing: "Bing"
-        case .baidu: "百度"
+        var label: String {
+            switch self {
+            case .bing: "Bing"
+            case .baidu: "百度"
+            case .google: "Google"
+            }
+        }
+
+        private var address: String {
+            switch self {
+            case .bing: "https://www.bing.com/search?q="
+            case .baidu: "https://www.baidu.com/s?wd="
+            case .google: "https://www.google.com/search?q="
+            }
+        }
+
+        func url(for query: String) -> URL? {
+            let text = ScreenshotSearch.query(for: query)
+            guard !text.isEmpty else { return nil }
+            return URL(string: address + ScreenshotSearch.encode(text))
         }
     }
 
-    private var host: String {
-        switch self {
-        case .google: "www.google.com"
-        case .bing: "www.bing.com"
-        case .baidu: "www.baidu.com"
-        }
+    static let defaultsKey = "screenshot.searchEngine"
+
+    static var selected: Engine {
+        get { Engine(rawValue: UserDefaults.standard.string(forKey: defaultsKey) ?? "") ?? .bing }
+        set { UserDefaults.standard.set(newValue.rawValue, forKey: defaultsKey) }
     }
 
-    private var path: String {
-        switch self {
-        case .google: "/search"
-        case .bing: "/search"
-        case .baidu: "/s"
-        }
+    /// Collapses whitespace and newlines into single spaces, then caps the query
+    /// so a long OCR block does not produce an unusable search URL.
+    static func query(for text: String, limit: Int = 200) -> String {
+        let collapsed = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard collapsed.count > limit else { return collapsed }
+        return String(collapsed.prefix(limit))
     }
 
-    private var queryName: String {
-        switch self {
-        case .google, .bing: "q"
-        case .baidu: "wd"
-        }
-    }
-
-    func url(for query: String) -> URL? {
-        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        return URL(string: "https://\(host)\(path)?\(queryName)=\(Self.encode(text))")
+    static func url(for text: String, engine: Engine = selected) -> URL? {
+        engine.url(for: text)
     }
 
     @MainActor
-    func open(_ query: String) {
-        guard let url = url(for: query) else { return }
+    static func open(_ text: String, using engine: Engine) {
+        guard let url = url(for: text, engine: engine) else { return }
         NSWorkspace.shared.open(url)
     }
 
