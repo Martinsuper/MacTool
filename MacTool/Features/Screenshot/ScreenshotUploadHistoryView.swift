@@ -3,25 +3,29 @@ import SwiftUI
 
 struct UploadHistoryView: View {
     @Environment(\.dismiss) private var dismiss
-    @State private var store: UploadHistoryStore
+    private let injected: UploadHistory?
     private let onClose: (() -> Void)?
 
-    @MainActor
-    init(store: UploadHistoryStore = .shared, onClose: (() -> Void)? = nil) {
-        _store = State(initialValue: store)
+    init(history: UploadHistory? = nil, onClose: (() -> Void)? = nil) {
+        self.injected = history
         self.onClose = onClose
     }
+
+    private var history: UploadHistory { injected ?? .shared }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("上传历史").font(.headline)
                 Spacer()
-                if !store.records.isEmpty {
-                    Button("清空", role: .destructive) { store.clear() }
+                if !history.records.isEmpty {
+                    Button("清空", role: .destructive) { history.clear() }
                 }
             }
-            if store.records.isEmpty {
+            if let lastError = history.lastError {
+                Text(lastError).font(.caption).foregroundStyle(.red)
+            }
+            if history.records.isEmpty {
                 VStack(spacing: 6) {
                     Image(systemName: "tray").font(.largeTitle).foregroundStyle(.secondary)
                     Text("还没有上传记录").foregroundStyle(.secondary)
@@ -29,17 +33,17 @@ struct UploadHistoryView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
-                    ForEach(store.records) { record in
-                        row(record)
+                    ForEach(history.records) { record in
+                        UploadHistoryRow(record: record)
                             .contextMenu {
-                                Button("删除记录", role: .destructive) { store.remove(record.id) }
+                                Button("删除记录", role: .destructive) { history.remove(record.id) }
                             }
                     }
                 }
                 .listStyle(.inset)
             }
             HStack {
-                Text("最近 \(store.records.count) 条，最多保留 \(UploadHistory.limit) 条。")
+                Text("最近 \(history.records.count) 条，最多保留 \(UploadHistory.limit) 条。")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("关闭") {
@@ -51,24 +55,22 @@ struct UploadHistoryView: View {
         .padding(16)
         .frame(width: 560, height: 430)
     }
+}
 
-    private func row(_ record: UploadRecord) -> some View {
+struct UploadHistoryRow: View {
+    let record: UploadRecord
+
+    var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: record.succeeded ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                .foregroundStyle(record.succeeded ? .green : .orange)
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
             VStack(alignment: .leading, spacing: 2) {
-                Text(record.name).font(.callout).lineLimit(1)
-                Text(metadata(record))
-                    .font(.caption).foregroundStyle(.secondary)
-                if record.succeeded {
-                    Text(record.address).font(.caption).foregroundStyle(.secondary)
-                        .lineLimit(1).textSelection(.enabled)
-                } else if let message = record.message {
-                    Text(message).font(.caption).foregroundStyle(.red).lineLimit(2)
-                }
+                Text(record.fileName).font(.callout).lineLimit(1)
+                Text(metadata).font(.caption).foregroundStyle(.secondary)
+                Text(record.url).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(1).textSelection(.enabled)
             }
             Spacer(minLength: 4)
-            if record.succeeded, let url = URL(string: record.address) {
+            if let url = URL(string: record.url) {
                 Button("复制") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(url.absoluteString, forType: .string)
@@ -81,12 +83,34 @@ struct UploadHistoryView: View {
         .padding(.vertical, 2)
     }
 
-    private static func size(_ bytes: Int) -> String {
-        ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+    private var metadata: String {
+        let date = record.createdAt.formatted(date: .abbreviated, time: .shortened)
+        let size = ByteCountFormatter.string(fromByteCount: Int64(record.byteCount), countStyle: .file)
+        return "\(record.providerLabel) · \(date) · \(size)"
     }
+}
 
-    private func metadata(_ record: UploadRecord) -> String {
-        let date = record.date.formatted(date: .abbreviated, time: .shortened)
-        return "\(record.provider.label) · \(date) · \(Self.size(record.bytes))"
+/// Compact history block embedded in the screenshot settings page.
+struct UploadHistorySettingsView: View {
+    let history: UploadHistory
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let lastError = history.lastError {
+                Text(lastError).font(.caption).foregroundStyle(.red)
+            }
+            if history.records.isEmpty {
+                Text("还没有上传记录").foregroundStyle(.secondary)
+            } else {
+                ForEach(history.recent) { record in
+                    UploadHistoryRow(record: record)
+                }
+                if history.records.count > UploadHistory.recentLimit {
+                    Text("另有 \(history.records.count - UploadHistory.recentLimit) 条记录")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Button("清空历史", role: .destructive) { history.clear() }
+            }
+        }
     }
 }

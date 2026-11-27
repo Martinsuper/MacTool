@@ -4,13 +4,19 @@ import XCTest
 
 final class ScreenshotResultToolsTests: XCTestCase {
     func testSearchURLPercentEncodesQuery() throws {
-        let url = try XCTUnwrap(ScreenshotSearchEngine.bing.url(for: "MacTool & 截图 +1"))
+        let url = try XCTUnwrap(ScreenshotSearch.url(for: "MacTool & 截图 +1", engine: .bing))
         XCTAssertEqual(url.absoluteString,
                        "https://www.bing.com/search?q=MacTool%20%26%20%E6%88%AA%E5%9B%BE%20%2B1")
-        XCTAssertNil(ScreenshotSearchEngine.google.url(for: "   "))
-        XCTAssertEqual(ScreenshotSearchEngine.baidu.url(for: "abc")?.host, "www.baidu.com")
-        XCTAssertEqual(ScreenshotSearchEngine.google.url(for: "abc")?.absoluteString,
+        XCTAssertNil(ScreenshotSearch.url(for: "   ", engine: .google))
+        XCTAssertEqual(ScreenshotSearch.Engine.baidu.url(for: "abc")?.host, "www.baidu.com")
+        XCTAssertEqual(ScreenshotSearch.Engine.google.url(for: "abc")?.absoluteString,
                        "https://www.google.com/search?q=abc")
+    }
+
+    func testSearchQueryCollapsesWhitespaceAndTruncates() {
+        XCTAssertEqual(ScreenshotSearch.query(for: " hello\n  world\t!"), "hello world !")
+        XCTAssertEqual(ScreenshotSearch.query(for: String(repeating: "a", count: 300)).count, 200)
+        XCTAssertEqual(ScreenshotSearch.query(for: "  \n "), "")
     }
 
     func testTranslationWritesBackAndRestores() {
@@ -41,48 +47,47 @@ final class ScreenshotResultToolsTests: XCTestCase {
         XCTAssertEqual(document.current, "Original")
     }
 
-    func testUploadHistoryKeepsNewestRecordsWithinLimit() {
-        var history = UploadHistory()
+    @MainActor
+    func testUploadHistoryCapsAndPersists() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "MacToolTests-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = directory.appending(path: "upload-history.json")
+
+        let history = UploadHistory(store: store)
         for index in 0..<(UploadHistory.limit + 5) {
-            history.add(UploadRecord(provider: .s3, name: "shot-\(index).png", address: "", bytes: index))
+            history.append(UploadRecord(url: "https://example.test/\(index).png", fileName: "shot-\(index).png",
+                                        provider: ScreenshotUpload.s3.rawValue, byteCount: index))
         }
         XCTAssertEqual(history.records.count, UploadHistory.limit)
-        XCTAssertEqual(history.records.first?.name, "shot-\(UploadHistory.limit + 4).png")
-        XCTAssertEqual(history.records.last?.name, "shot-5.png")
+        XCTAssertEqual(history.records.first?.fileName, "shot-\(UploadHistory.limit + 4).png")
+        XCTAssertEqual(history.records.last?.fileName, "shot-5.png")
+        XCTAssertEqual(history.recent.count, UploadHistory.recentLimit)
+
+        let reopened = UploadHistory(store: store)
+        XCTAssertEqual(reopened.records, history.records)
+        let attributes = try FileManager.default.attributesOfItem(atPath: store.path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600)
 
         let removed = history.records[0].id
         history.remove(removed)
-        XCTAssertEqual(history.records.count, UploadHistory.limit - 1)
-        XCTAssertFalse(history.records.contains { $0.id == removed })
+        XCTAssertFalse(UploadHistory(store: store).records.contains { $0.id == removed })
 
-        history.removeAll()
-        XCTAssertTrue(history.records.isEmpty)
-    }
-
-    func testUploadHistoryRoundTripsThroughJSON() throws {
-        var history = UploadHistory()
-        history.add(UploadRecord(provider: .r2, name: "a.png", address: "https://example.test/a.png",
-                                 bytes: 2048, succeeded: true, message: nil))
-        history.add(UploadRecord(provider: .qiniu, name: "b.png", bytes: 0, succeeded: false, message: "offline"))
-        let decoded = try JSONDecoder().decode(UploadHistory.self, from: JSONEncoder().encode(history))
-        XCTAssertEqual(decoded, history)
+        history.clear()
+        XCTAssertTrue(UploadHistory(store: store).records.isEmpty)
     }
 
     @MainActor
-    func testUploadHistoryStorePersistsRecords() throws {
-        let suite = "MacToolTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+    func testUploadHistoryRecoversFromCorruptFile() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "MacToolTests-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let store = directory.appending(path: "upload-history.json")
+        try Data("not json".utf8).write(to: store)
 
-        let store = UploadHistoryStore(defaults: defaults)
-        store.record(provider: .aliyun, name: "history.png", address: "https://example.test/history.png", bytes: 512)
-        XCTAssertEqual(store.records.count, 1)
-        XCTAssertTrue(store.records[0].succeeded)
-
-        let reopened = UploadHistoryStore(defaults: defaults)
-        XCTAssertEqual(reopened.records, store.records)
-
-        reopened.remove(store.records[0].id)
-        XCTAssertTrue(UploadHistoryStore(defaults: defaults).records.isEmpty)
+        let history = UploadHistory(store: store)
+        XCTAssertTrue(history.records.isEmpty)
+        XCTAssertNotNil(history.lastError)
+        let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        XCTAssertTrue(files.contains { $0.hasPrefix("upload-history.corrupt-") }, "Corrupt file must be kept aside")
     }
 }

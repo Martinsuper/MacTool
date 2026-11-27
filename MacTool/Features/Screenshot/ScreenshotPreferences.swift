@@ -40,6 +40,9 @@ struct ScreenshotSettingsView: View {
                 }
             }
         }
+        MTSettingsSection("上传历史", footer: "上传成功后自动记录最近 \(UploadHistory.limit) 条链接。") {
+            UploadHistorySettingsView(history: .shared)
+        }
         .sheet(item: $editing) { value in ProviderFormView(provider: value) }
         .onAppear { permissions.refresh() }
     }
@@ -191,7 +194,7 @@ struct ScreenshotResultView: View {
     @State private var document: OCRResultText
     @State private var provider = ScreenshotTranslation.allCases.first(where: \.enabled)
     @AppStorage("mactool.screenshot.translationLanguage") private var language = "zh-Hans"
-    @AppStorage("mactool.screenshot.searchEngine") private var engine = ScreenshotSearchEngine.google
+    @AppStorage(ScreenshotSearch.defaultsKey) private var engine = ScreenshotSearch.Engine.bing
     @State private var translation = ""
     @State private var error: String?
     @State private var busy = false
@@ -215,13 +218,14 @@ struct ScreenshotResultView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("搜索") { engine.open(document.current) }
+                Button("搜索") { ScreenshotSearch.open(document.current, using: engine) }
                     .help("在 \(engine.label) 中搜索识别内容")
+                    .disabled(ScreenshotSearch.query(for: document.current).isEmpty)
                 Menu {
-                    ForEach(ScreenshotSearchEngine.allCases) { item in
+                    ForEach(ScreenshotSearch.Engine.allCases) { item in
                         Button("在 \(item.label) 搜索") {
                             engine = item
-                            item.open(document.current)
+                            ScreenshotSearch.open(document.current, using: item)
                         }
                     }
                 } label: {
@@ -416,15 +420,13 @@ struct FinderUploadPanel: View {
                     ) { value in
                         Task { @MainActor in status.progress = value }
                     }
-                    UploadHistoryStore.shared.record(provider: provider, name: url.lastPathComponent,
-                                                     address: uploaded.absoluteString, bytes: data.count)
+                    UploadHistory.shared.append(UploadRecord(url: uploaded.absoluteString, fileName: url.lastPathComponent,
+                                                             provider: provider.rawValue, byteCount: data.count))
                     output.append(uploaded.absoluteString)
                     status.progress = nil
                 } catch is CancellationError {
                     return
                 } catch let failure {
-                    UploadHistoryStore.shared.record(provider: provider, name: url.lastPathComponent,
-                                                     bytes: bytes, error: failure)
                     error = "\(url.lastPathComponent) · \(failure.localizedDescription)"
                     status.progress = nil
                 }

@@ -119,6 +119,40 @@ final class ScreenshotAnnotationTests: XCTestCase {
         XCTAssertEqual(edits.image.height, 160)
     }
 
+    @MainActor
+    func testBlurLowersRegionVariance() throws {
+        let base = try makeImage()
+        let edits = CaptureEdits(base)
+        edits.tool = .blur
+        edits.begin(at: CGPoint(x: 0.15, y: 0.15))
+        edits.extend(to: CGPoint(x: 0.85, y: 0.85))
+        edits.finish()
+        let blurred = try XCTUnwrap(edits.render(beautified: false))
+
+        let region = CGRect(x: 40, y: 30, width: 80, height: 60)
+        XCTAssertLessThan(try variance(blurred, in: region), try variance(base, in: region) * 0.5,
+                          "A blurred region must be much flatter than the source")
+    }
+
+    @MainActor
+    func testUndoRestoresPreviousExportByteForByte() throws {
+        let edits = CaptureEdits(try makeImage())
+        edits.tool = .arrow
+        edits.begin(at: CGPoint(x: 0.1, y: 0.2))
+        edits.extend(to: CGPoint(x: 0.9, y: 0.4))
+        edits.finish()
+        let before = try XCTUnwrap(edits.render(beautified: false))
+
+        edits.tool = .blur
+        edits.begin(at: CGPoint(x: 0.2, y: 0.5))
+        edits.extend(to: CGPoint(x: 0.8, y: 0.9))
+        edits.finish()
+        edits.undo()
+
+        let after = try XCTUnwrap(edits.render(beautified: false))
+        XCTAssertEqual(try pixels(before), try pixels(after))
+    }
+
     private func makeImage(width: Int = 160, height: Int = 120) throws -> CGImage {
         var data = Data(count: width * height * 4)
         data.withUnsafeMutableBytes { (bytes: UnsafeMutableRawBufferPointer) in
@@ -152,5 +186,18 @@ final class ScreenshotAnnotationTests: XCTestCase {
         let drawing = try XCTUnwrap(context)
         drawing.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         return data
+    }
+
+    private func variance(_ image: CGImage, in rect: CGRect) throws -> Double {
+        let data = try pixels(image)
+        var values: [Double] = []
+        for y in Int(rect.minY)..<Int(rect.maxY) {
+            for x in Int(rect.minX)..<Int(rect.maxX) {
+                let index = (y * image.width + x) * 4
+                values.append((Double(data[index]) + Double(data[index + 1]) + Double(data[index + 2])) / 3)
+            }
+        }
+        let mean = values.reduce(0, +) / Double(values.count)
+        return values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(values.count)
     }
 }

@@ -107,20 +107,13 @@ final class ScreenshotSession: NSObject, NSWindowDelegate {
             let data = try CaptureFiles.data(image)
             self.uploadProgress = 0
             defer { self.uploadProgress = nil }
-            do {
-                let url = try await provider.upload(data: data, name: name, type: "image/png") { value in
-                    Task { @MainActor in self.uploadProgress = value }
-                }
-                UploadHistoryStore.shared.record(provider: provider, name: name,
-                                                 address: url.absoluteString, bytes: data.count)
-                self.result = url.absoluteString
-                self.showResult = true
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                UploadHistoryStore.shared.record(provider: provider, name: name, bytes: data.count, error: error)
-                throw error
+            let url = try await provider.upload(data: data, name: name, type: "image/png") { value in
+                Task { @MainActor in self.uploadProgress = value }
             }
+            UploadHistory.shared.append(UploadRecord(url: url.absoluteString, fileName: name,
+                                                     provider: provider.rawValue, byteCount: data.count))
+            self.result = url.absoluteString
+            self.showResult = true
         }
     }
 
@@ -342,6 +335,8 @@ struct ScreenshotEditor: View {
                         .frame(width: 90)
                         .accessibilityLabel("上传进度")
                         .accessibilityValue(Text(uploadProgress.formatted(.percent.precision(.fractionLength(0)))))
+                    Text(uploadProgress.formatted(.percent.precision(.fractionLength(0))))
+                        .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                 } else if session.active {
                     ProgressView().controlSize(.small)
                 }

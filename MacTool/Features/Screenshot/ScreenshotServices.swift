@@ -117,6 +117,9 @@ final class ScreenshotHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
 /// Reports upload body bytes to a caller-supplied handler for each task.
 private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let update: @Sendable (Double) -> Void
+    private let lock = NSLock()
+    private var lastFraction = -1.0
+    private var lastReport = Date.distantPast
 
     init(_ update: @escaping @Sendable (Double) -> Void) {
         self.update = update
@@ -125,7 +128,19 @@ private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate, @u
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
                     totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
         guard totalBytesExpectedToSend > 0 else { return }
-        update(min(1, Double(totalBytesSent) / Double(totalBytesExpectedToSend)))
+        let fraction = min(1, Double(totalBytesSent) / Double(totalBytesExpectedToSend))
+        let now = Date()
+        lock.lock()
+        // Throttle to 2% steps or 100ms, but always report completion.
+        let report = fraction >= 1 || fraction - lastFraction >= 0.02
+            || now.timeIntervalSince(lastReport) >= 0.1
+        if report {
+            lastFraction = fraction
+            lastReport = now
+        }
+        lock.unlock()
+        guard report else { return }
+        update(fraction)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,

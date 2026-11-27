@@ -33,6 +33,8 @@ MacTool 是一款 macOS 菜单栏效率工具，提供剪贴板历史、鼠标�
 
 默认 OCR 使用本机 Apple Vision。选择云端 OCR 后，识别会发送选中的截图；选择网络翻译时会发送待翻译文本；上传时将文件发给你选择的存储服务。OCR、翻译和上传的密钥存放在登录钥匙串。旧配置会在读取时迁移，钥匙串写入成功后清理原偏好设置中的密钥。
 
+上传历史保存在 ~/Library/Application Support/MacTool/upload-history.json，最多保留 200 条成功上传的链接；文件权限为仅当前用户可读写，损坏时会备份为 upload-history.corrupt-*.json 并重新开始记录。
+
 ## 从源码构建与验证
 
 需要 Xcode 和 XcodeGen。
