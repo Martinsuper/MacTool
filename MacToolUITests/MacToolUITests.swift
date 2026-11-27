@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 final class MacToolUITests: XCTestCase {
@@ -146,6 +147,41 @@ final class MacToolUITests: XCTestCase {
     XCTAssertTrue(element("screenshot-editor-window", in: app).waitForExistence(timeout: 5))
     XCTAssertTrue(element("screenshot-editor-canvas", in: app).exists, app.debugDescription)
     XCTAssertTrue(element("screenshot-editor-copy", in: app).exists)
+  }
+
+  /// 关于页「复制诊断信息」：验证按钮可用、复制成功提示生效，并读回剪贴板内容做结构断言。
+  /// 复制前备份、结束后恢复剪贴板，避免影响本机内容。
+  func testAboutPageCopiesDiagnostics() throws {
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-test-mode", "--ui-test-open-settings", "enable-testing"]
+    app.launch()
+
+    XCTAssertTrue(element("mactool-settings-window", in: app).waitForExistence(timeout: 5))
+    openPage("about", in: app)
+
+    let pasteboard = NSPasteboard.general
+    let backup = pasteboard.pasteboardItems
+    defer {
+      pasteboard.clearContents()
+      if let backup { pasteboard.writeObjects(backup) }
+    }
+
+    let copy = element("about-copy-diagnostics", in: app)
+    XCTAssertTrue(copy.waitForExistence(timeout: 3), app.debugDescription)
+    copy.click()
+
+    let copiedHint = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "label CONTAINS %@", "已复制"),
+      object: copy
+    )
+    XCTAssertEqual(XCTWaiter().wait(for: [copiedHint], timeout: 3), .completed, "复制后应显示成功提示")
+
+    let copied = pasteboard.string(forType: .string) ?? ""
+    XCTAssertTrue(copied.contains("MacTool 诊断信息"), copied)
+    XCTAssertTrue(copied.contains("macOS 版本"), copied)
+    XCTAssertTrue(copied.contains("辅助功能"), copied)
+    XCTAssertTrue(copied.contains("剪贴板数据库"), copied)
+    print("DIAGNOSTICS_SAMPLE_BEGIN\n\(copied)\nDIAGNOSTICS_SAMPLE_END")
   }
 
   private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
