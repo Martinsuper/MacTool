@@ -160,10 +160,19 @@ final class MacToolUITests: XCTestCase {
     openPage("about", in: app)
 
     let pasteboard = NSPasteboard.general
-    let backup = pasteboard.pasteboardItems
+    // 快照为「类型 + 数据」，恢复时重建条目：旧条目已归属另一个 pasteboard，不能直接写回。
+    let backup = pasteboard.pasteboardItems?.map { item in
+      item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+    }
     defer {
       pasteboard.clearContents()
-      if let backup { pasteboard.writeObjects(backup) }
+      if let backup {
+        pasteboard.writeObjects(backup.map { entries in
+          let item = NSPasteboardItem()
+          for (type, data) in entries { item.setData(data, forType: type) }
+          return item
+        })
+      }
     }
 
     let copy = element("about-copy-diagnostics", in: app)
