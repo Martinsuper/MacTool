@@ -1,7 +1,7 @@
 import Foundation
+@testable import MacTool
 import SQLite3
 import XCTest
-@testable import MacTool
 
 final class ClipboardSearchTests: XCTestCase {
     func testIndexedFormSplitsIdeographsAndKeepsLatinWords() {

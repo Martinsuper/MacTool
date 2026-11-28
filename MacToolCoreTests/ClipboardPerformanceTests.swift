@@ -1,6 +1,6 @@
 import Foundation
-import XCTest
 @testable import MacTool
+import XCTest
 
 /// Performance gates from PASI-103: a 5000 entry library with images must answer
 /// an FTS5 query in under 100 ms, and the capture path must no longer reload the

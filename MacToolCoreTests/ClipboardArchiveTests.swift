@@ -1,6 +1,6 @@
 import Foundation
-import XCTest
 @testable import MacTool
+import XCTest
 
 final class ClipboardArchiveTests: XCTestCase {
     @MainActor
