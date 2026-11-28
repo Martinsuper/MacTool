@@ -16,9 +16,9 @@ struct ClipboardPanelView: View {
     @State private var addingCollection = false
 
     private var matched: [ClipEntry] {
-        let rows = controller.entries.filter { entry in
+        let base = query.isEmpty ? controller.entries : (controller.searchResults ?? controller.entries)
+        let rows = base.filter { entry in
             (kind == nil || entry.kind == kind) && (group == nil || controller.relations[group ?? ""]?.contains(entry.id) == true)
-                && (query.isEmpty || entry.title.localizedStandardContains(query))
         }
         return controller.fullHistory ? rows : Array(rows.prefix(max(1, compactCount)))
     }
@@ -44,7 +44,14 @@ struct ClipboardPanelView: View {
                             controller.copyText(values.joined(separator: "\n"), shouldPaste: false)
                         }
                         .disabled(selection.count < 2)
+                        Button("批量粘贴所选（合并为一条）") { controller.pasteBatch(selection) }
+                            .disabled(selection.count < 2)
+                        Button("按顺序依次粘贴所选") { controller.pasteSequence(selection) }
+                            .disabled(selection.count < 2)
+                        Divider()
                         Button("创建集合…") { addingCollection = true }
+                        Button("导出历史…") { controller.exportHistory() }
+                        Button("导入历史…") { controller.importHistory() }
                         Button("清除未固定记录…", role: .destructive) { confirmingClear = true }
                         Button("设置…") { controller.openSettings() }
                     }
@@ -94,7 +101,10 @@ struct ClipboardPanelView: View {
         }
         .padding(12)
         .onExitCommand { controller.togglePopup() }
-        .onChange(of: query) { selection.removeAll() }
+        .onChange(of: query) {
+            selection.removeAll()
+            controller.updateSearch(query)
+        }
         .confirmationDialog("清除未固定且未加入集合的记录？", isPresented: $confirmingClear) {
             Button("清除", role: .destructive) { controller.clear(includePinned: false) }
         }
@@ -119,12 +129,15 @@ struct ClipboardPanelView: View {
             .padding(14)
         }
         .alert("剪贴板历史", isPresented: Binding(
-            get: { controller.operationError != nil },
-            set: { if !$0 { controller.operationError = nil } }
+            get: { controller.operationError != nil || controller.noticeMessage != nil },
+            set: { if !$0 { controller.operationError = nil; controller.noticeMessage = nil } }
         )) {
-            Button("确定", role: .cancel) { controller.operationError = nil }
+            Button("确定", role: .cancel) {
+                controller.operationError = nil
+                controller.noticeMessage = nil
+            }
         } message: {
-            Text(controller.operationError ?? "")
+            Text(controller.operationError ?? controller.noticeMessage ?? "")
         }
     }
 
@@ -218,6 +231,9 @@ struct ClipboardSettingsView: View {
     @AppStorage("clearSystemClipboard") private var clearSystemClipboard = false
     @AppStorage("popupPosition") private var popupPosition = "cursor"
     @AppStorage("mactool.clipboard.compactCount") private var compactCount = 25
+    @AppStorage("mactool.clipboard.backupIntervalHours") private var backupHours = 24
+    @AppStorage("mactool.clipboard.backupRetention") private var backupRetention = 7
+    @AppStorage("mactool.clipboard.pasteSequenceInterval") private var sequenceGap = 0.6
 
     @State private var ruleText: [String: String] = [:]
     @State private var existingTypeSelection = Set(["text", "image", "file"])
@@ -247,12 +263,15 @@ struct ClipboardSettingsView: View {
             }
         }
         .alert("剪贴板历史", isPresented: Binding(
-            get: { controller.operationError != nil },
-            set: { if !$0 { controller.operationError = nil } }
+            get: { controller.operationError != nil || controller.noticeMessage != nil },
+            set: { if !$0 { controller.operationError = nil; controller.noticeMessage = nil } }
         )) {
-            Button("确定", role: .cancel) { controller.operationError = nil }
+            Button("确定", role: .cancel) {
+                controller.operationError = nil
+                controller.noticeMessage = nil
+            }
         } message: {
-            Text(controller.operationError ?? "")
+            Text(controller.operationError ?? controller.noticeMessage ?? "")
         }
     }
 
@@ -262,9 +281,11 @@ struct ClipboardSettingsView: View {
             HotkeyRecorder(name: .clipboardHistory)
             Toggle("暂停记录剪贴板", isOn: $pause)
             Toggle("选择记录后粘贴到前一个应用", isOn: $autoPaste)
+            Stepper("依次粘贴间隔 \(sequenceGap.formatted(.number.precision(.fractionLength(1)))) 秒",
+                    value: $sequenceGap, in: 0.1...5, step: 0.1)
         }
-        MTSettingsSection("检查频率") {
-            Stepper("每 \(interval.formatted(.number.precision(.fractionLength(0...2)))) 秒检查一次", value: $interval, in: 0.25...10, step: 0.25)
+        MTSettingsSection("检查频率", footer: "复制后会自动短时加速检查，长时间空闲则回到该间隔。") {
+            Stepper("空闲时每 \(interval.formatted(.number.precision(.fractionLength(0...2)))) 秒检查一次", value: $interval, in: 0.1...10, step: 0.05)
                 .onChange(of: interval) { controller.refreshTimer() }
         }
     }
@@ -299,6 +320,18 @@ struct ClipboardSettingsView: View {
         .confirmationDialog("请选择要删除的记录", isPresented: $confirmClear) {
             Button("清除未固定记录", role: .destructive) { controller.clear(includePinned: false) }
             Button("清除全部记录", role: .destructive) { controller.clear(includePinned: true) }
+        }
+        MTSettingsSection("导入导出", footer: "导出文件包含历史、固定项、集合与快捷短语，重新导入可完整还原。") {
+            HStack {
+                Button("导出历史…") { controller.exportHistory() }
+                Button("导入历史…") { controller.importHistory() }
+            }
+        }
+        MTSettingsSection("定时备份", footer: "自动备份保存在数据库同目录的「Clipboard Backups」文件夹，超出保留份数的旧备份会被删除。") {
+            Stepper(backupHours == 0 ? "自动备份已关闭" : "每 \(backupHours) 小时自动备份", value: $backupHours, in: 0...168, step: backupHours >= 24 ? 24 : 1)
+            Stepper("保留最近 \(backupRetention) 份", value: $backupRetention, in: 1...30)
+            LabeledContent("上次备份", value: controller.lastBackupDescription)
+            Button("立即备份") { controller.performBackup() }
         }
     }
 
