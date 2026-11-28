@@ -278,7 +278,10 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
                 self.write(payload)
                 self.lastPasteboardChange = self.pasteboard.changeCount
                 if shouldPaste, let previous {
-                    await self.sendPaste(to: previous)
+                    guard await self.sendPaste(to: previous.processIdentifier) else {
+                        AppNoticeCenter.shared.show(String(localized: "已复制到剪贴板，但未能激活目标应用，未自动粘贴。"))
+                        return
+                    }
                 }
                 if index < items.count - 1, gap > 0 {
                     try? await Task.sleep(for: .milliseconds(Int(gap * 1_000)))
@@ -326,18 +329,25 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         let target = previous.processIdentifier
         Task { @MainActor in
             // 目标应用激活是异步的：确认它真的到了前台再发 Cmd+V，避免按键投递到错误的应用。
-            guard await pasteActivation.wait(for: target),
-                  NSWorkspace.shared.frontmostApplication?.processIdentifier == target,
-                  !Task.isCancelled else {
+            guard await sendPaste(to: target) else {
                 AppNoticeCenter.shared.show(String(localized: "已复制到剪贴板，但未能激活目标应用，未自动粘贴。"))
                 return
             }
-            for down in [true, false] {
-                let event = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: down)
-                event?.flags = .maskCommand
-                event?.postToPid(target)
-            }
         }
+    }
+
+    /// 向前台目标应用发送 ⌘V：先确认目标应用真的到了前台再投递按键（M0 加固口径，
+    /// 单次粘贴与序列粘贴共用）。返回 false 表示目标未就绪，调用方回退为提示。
+    private func sendPaste(to target: pid_t) async -> Bool {
+        guard await pasteActivation.wait(for: target),
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == target,
+              !Task.isCancelled else { return false }
+        for down in [true, false] {
+            let event = CGEvent(keyboardEventSource: nil, virtualKey: 9, keyDown: down)
+            event?.flags = .maskCommand
+            event?.postToPid(target)
+        }
+        return true
     }
 
     private func makePanel() -> NSPanel {
