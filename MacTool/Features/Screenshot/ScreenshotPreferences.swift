@@ -40,6 +40,9 @@ struct ScreenshotSettingsView: View {
                 }
             }
         }
+        MTSettingsSection("上传历史", footer: "上传成功后自动记录最近 \(UploadHistory.limit) 条链接。") {
+            UploadHistorySettingsView(history: .shared)
+        }
         .sheet(item: $editing) { value in ProviderFormView(provider: value) }
         .onAppear { permissions.refresh() }
     }
@@ -187,25 +190,61 @@ private struct ProviderFormView: View {
 }
 
 struct ScreenshotResultView: View {
-    let text: String
     @Environment(\.dismiss) private var dismiss
+    @State private var document: OCRResultModel
     @State private var provider = ScreenshotTranslation.allCases.first(where: \.enabled)
     @AppStorage("mactool.screenshot.translationLanguage") private var language = "zh-Hans"
-    @State private var translated = ""
+    @AppStorage(SearchEngine.defaultsKey) private var engine = SearchEngine.bing
+    @State private var translation = ""
     @State private var error: String?
-    @State private var busy = false
     @State private var translateTask: Task<Void, Never>?
+
+    private var busy: Bool { document.state == .translating }
 
     private let languages = [
         ("zh-Hans", "简体中文"), ("zh-Hant", "繁體中文"), ("en", "English"),
         ("ja", "日本語"), ("ko", "한국어"), ("fr", "Français"), ("de", "Deutsch"), ("es", "Español")
     ]
 
+    init(text: String) {
+        _document = State(initialValue: OCRResultModel(text))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("识别结果").font(.headline)
+            HStack(spacing: 8) {
+                Text("识别结果").font(.headline)
+                if document.isWrittenBack {
+                    Label("已回写译文", systemImage: "arrow.down.doc")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("搜索") { document.search(engine: engine) }
+                    .help("在 \(engine.label) 中搜索识别内容")
+                    .disabled(ScreenshotSearch.query(for: document.displayed).isEmpty)
+                Menu {
+                    ForEach(SearchEngine.allCases) { item in
+                        Button("在 \(item.label) 搜索") {
+                            engine = item
+                            document.search(engine: item)
+                        }
+                    }
+                } label: {
+                    Image(systemName: "chevron.down")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .help("选择搜索网站")
+            }
             ScrollView {
-                Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                Text(document.displayed)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if document.isWrittenBack {
+                Button("恢复原文") { document.revertToOriginal() }
+                    .buttonStyle(.link)
             }
             if ScreenshotTranslation.allCases.contains(where: \.enabled) {
                 Divider()
@@ -220,7 +259,8 @@ struct ScreenshotResultView: View {
                     }
                     if provider == .apple {
                         if #available(macOS 15, *) {
-                            AppleScreenshotTranslator(text: text, language: language, translation: $translated, error: $error)
+                            AppleScreenshotTranslator(text: document.original, language: language,
+                                                      translation: $translation, error: $error)
                         }
                     } else {
                         Button("开始翻译") { sendTranslation() }.disabled(busy || provider == nil)
@@ -228,39 +268,54 @@ struct ScreenshotResultView: View {
                 }
                 if busy { ProgressView().controlSize(.small) }
                 if let error { Text(error).foregroundStyle(.red) }
-                if !translated.isEmpty {
+                if !translation.isEmpty {
                     ScrollView {
-                        Text(translated).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(translation).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 130)
+                    HStack {
+                        Button("回写译文") { document.writeBackTranslation(translation) }
+                            .help("用译文替换识别结果，可随时恢复原文")
+                        Button("复制译文") { copy(translation) }
                     }
                 }
             }
             HStack {
-                Button("复制原文") { copy(text) }
-                if !translated.isEmpty { Button("复制译文") { copy(translated) } }
+                Button(document.isWrittenBack ? "复制当前文字" : "复制原文") { document.copyDisplayed() }
+                if document.isWrittenBack { Button("复制原文") { copy(document.original) } }
                 Spacer()
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
             }
         }
-        .padding(16).frame(width: 580, height: 405)
+        .padding(16).frame(width: 620, height: 470)
         .onDisappear { translateTask?.cancel() }
-        .onChange(of: provider) { translateTask?.cancel(); translated = ""; error = nil; busy = false }
+        .onChange(of: provider) {
+            translateTask?.cancel()
+            translation = ""
+            error = nil
+            document.clearTranslation()
+        }
     }
 
     private func sendTranslation() {
         guard let provider else { return }
         let language = language
-        busy = true
+        let text = document.original
+        document.state = .translating
+        document.provider = provider.rawValue
         error = nil
-        translated = ""
+        translation = ""
         translateTask = Task {
-            defer { busy = false }
             do {
                 let result = try await ScreenshotServices.translate(text, into: language, provider: provider)
                 try Task.checkCancellation()
-                translated = result
+                translation = result
+                document.state = .translated
             } catch is CancellationError {
+                document.state = .idle
             } catch let failure {
                 error = failure.localizedDescription
+                document.state = .failed
             }
         }
     }
@@ -308,6 +363,7 @@ struct FinderUploadPanel: View {
     @State private var running: Task<Void, Never>?
     @State private var output: [String] = []
     @State private var error: String?
+    @State private var status = FinderUploadStatus()
 
     var body: some View {
         VStack(alignment: .leading) {
@@ -325,6 +381,12 @@ struct FinderUploadPanel: View {
                 .frame(minHeight: 125)
                 if !output.isEmpty { Text(output.joined(separator: "\n")).textSelection(.enabled) }
                 if let error { Text(error).foregroundStyle(.red) }
+                if let progress = status.progress {
+                    ProgressView(value: progress)
+                        .progressViewStyle(.linear)
+                        .accessibilityLabel("上传进度")
+                        .accessibilityValue(Text(progress.formatted(.percent.precision(.fractionLength(0)))))
+                }
                 HStack {
                     Button("开始上传") { upload() }.disabled(running != nil || provider == nil)
                     if running != nil { Button("取消") { running?.cancel() } }
@@ -345,23 +407,40 @@ struct FinderUploadPanel: View {
         guard let provider else { return }
         output = []
         error = nil
+        let status = status
         running = Task {
-            defer { running = nil }
+            defer { running = nil; status.progress = nil }
             for url in files {
+                let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+                let bytes = values?.fileSize ?? 0
                 do {
                     try Task.checkCancellation()
-                    let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
-                    guard let count = values.fileSize, count > 0, count <= 100 * 1024 * 1024 else { throw CaptureError.configuration }
+                    guard bytes > 0, bytes <= 100 * 1024 * 1024 else { throw CaptureError.configuration }
                     let data = try Data(contentsOf: url, options: .mappedIfSafe)
-                    let uploaded = try await provider.upload(data: data, name: url.lastPathComponent,
-                                                             type: values.contentType?.preferredMIMEType ?? "application/octet-stream")
+                    status.progress = 0
+                    let uploaded = try await provider.upload(
+                        data: data, name: url.lastPathComponent,
+                        type: values?.contentType?.preferredMIMEType ?? "application/octet-stream"
+                    ) { value in
+                        Task { @MainActor in status.progress = value }
+                    }
+                    UploadHistory.shared.append(UploadRecord(url: uploaded.absoluteString, fileName: url.lastPathComponent,
+                                                             provider: provider.rawValue, byteCount: data.count))
                     output.append(uploaded.absoluteString)
+                    status.progress = nil
                 } catch is CancellationError {
                     return
                 } catch let failure {
                     error = "\(url.lastPathComponent) · \(failure.localizedDescription)"
+                    status.progress = nil
                 }
             }
         }
     }
+}
+
+@MainActor
+@Observable
+private final class FinderUploadStatus {
+    var progress: Double?
 }
