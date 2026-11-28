@@ -1,0 +1,80 @@
+{
+  "schema": "mactool-m1-benchmark/1",
+  "generated_at": "2026-11-28T09:00:57+08:00",
+  "issue": "PASI-105",
+  "tested_commit": "296b57b4cb618bfbee6e9bd4ef105cb551786595",
+  "merged_prs": [
+    { "pr": 7, "merge_commit": "db60835", "scope": "截图标注进阶 + OCR 三入口 + 上传进度/历史" },
+    { "pr": 8, "merge_commit": "f507c53", "scope": "M1 架构方案文档" },
+    { "pr": 9, "merge_commit": "296b57b", "scope": "剪贴板效率闭环（FTS5 / 自适应监听 / 批量粘贴 / 归档备份）" }
+  ],
+  "environment": {
+    "device": "Apple M4",
+    "macos": "27.2.1",
+    "xcode": "27.2",
+    "swiftlint": "0.65.1",
+    "swiftformat": "0.64.7"
+  },
+  "entry_point": "Scripts/benchmark-clipboard.sh",
+  "test_class": "MacToolCoreTests/ClipboardPerformanceTests",
+  "gate_commands": [
+    "swiftlint lint --strict",
+    "swiftformat --lint .",
+    "xcodebuild -project MacTool.xcodeproj -scheme MacTool -destination 'platform=macOS' -derivedDataPath ./DerivedData CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- -parallel-testing-enabled NO -only-testing:MacToolCoreTests test",
+    "./Scripts/run-ui-smoke.sh"
+  ],
+  "gate_results": {
+    "swiftlint": { "files": 72, "violations": 0, "serious": 0, "result": "pass" },
+    "swiftformat": { "files": 72, "require_formatting": 0, "skipped": 3, "result": "pass" },
+    "core_tests": { "executed": 117, "failures": 0, "unexpected": 0, "skipped": 0, "result": "TEST SUCCEEDED" },
+    "ui_smoke": { "executed": 7, "failures": 0, "skipped": 0, "duration_seconds": 150.428, "result": "TEST SUCCEEDED" }
+  },
+  "search": {
+    "method": "FTS5 索引路径；9 组查询 × 10 次 = 90 样本；p50/p95 取排序索引",
+    "dataset": { "entries": 5000, "images": 1000, "seed_ms": 259.20 },
+    "samples": 90,
+    "mean_ms": 1.74,
+    "p50_ms": 2.28,
+    "p95_ms": 2.84,
+    "threshold_ms": 100,
+    "result": "pass",
+    "per_query": [
+      { "query": "剪贴板性能", "mean_ms": 2.70, "max_ms": 2.87 },
+      { "query": "会议", "mean_ms": 2.84, "max_ms": 2.99 },
+      { "query": "纪要", "mean_ms": 2.42, "max_ms": 2.48 },
+      { "query": "第 100 条", "mean_ms": 0.14, "max_ms": 0.16 },
+      { "query": "release", "mean_ms": 2.28, "max_ms": 2.30 },
+      { "query": "benchmark", "mean_ms": 2.28, "max_ms": 2.32 },
+      { "query": "alpha", "mean_ms": 2.32, "max_ms": 2.43 },
+      { "query": "截图", "mean_ms": 0.69, "max_ms": 0.73 },
+      { "query": "不存在的词条", "mean_ms": 0.03, "max_ms": 0.03 }
+    ]
+  },
+  "capture": {
+    "legacy_full_reload_mean_ms": 2.50,
+    "incremental_insert_mean_ms": 0.04,
+    "main_thread_work_saved_percent": 98.45,
+    "result": "pass"
+  },
+  "polling": {
+    "legacy_interval_s": 0.5,
+    "active_latency_legacy_mean_ms": 330.00,
+    "active_latency_adaptive_mean_ms": 67.50,
+    "latency_reduction_percent": 79.5,
+    "active_wakeups_legacy_per_70s": 140,
+    "active_wakeups_adaptive_per_70s": 478,
+    "sparse_copy_wakeups_legacy_per_130s": 260,
+    "sparse_copy_wakeups_adaptive_per_130s": 469,
+    "change_count_read_us": 0.56,
+    "change_count_checksum": 336000,
+    "result": "partial",
+    "note": "延迟与单次复制开销达标；AC 中『空闲状态单位时间采样次数下降』无数据支撑——真正空闲时 idleInterval=max(0.5, configured) 与旧版持平，稀疏复制场景唤醒次数上升（260→469/130s）。见报告 L1。"
+  },
+  "prior_round_reference": {
+    "commit": "90c17fd",
+    "method": "内存 localizedStandardContains 过滤（FTS5 未落地）",
+    "search_p50_ms": 5.412,
+    "search_p95_ms": 8.193,
+    "status": "superseded_by_this_run"
+  }
+}
