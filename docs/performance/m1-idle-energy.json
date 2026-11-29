@@ -1,0 +1,35 @@
+{
+  "issue": "PASI-127 L1",
+  "scenario": "Truly idle: no pasteboard copy events during the 130 s horizon",
+  "generated_at": "2026-11-29T11:22:52+08:00",
+  "environment": {
+    "machine": "arm64",
+    "macos": "27.2.1",
+    "xcode": "Xcode 27.2"
+  },
+  "method": {
+    "command": "Scripts/benchmark-idle-energy.sh",
+    "test": "MacToolCoreTests/ClipboardIdleEnergyTests",
+    "horizon_seconds": 130,
+    "legacy": "fixed 0.5 s repeating timer",
+    "adaptive": "ClipboardPollPolicy.delay(at:) with no noteChange calls",
+    "poll_cost": "2,000 NSPasteboard.changeCount reads on the main actor"
+  },
+  "measurements": {
+    "legacy_wakeups": 260,
+    "adaptive_wakeups": 260,
+    "wakeup_delta": 0,
+    "settle_last_copy_wakeups": 312,
+    "settle_legacy_window_wakeups": 20,
+    "settle_interval_after_10s": 0.5,
+    "poll_read_us": 0.62,
+    "idle_cpu_us_per_second": 1.23,
+    "poll_checksum": 32000
+  },
+  "related_evidence": [
+    "docs/clipboard-performance.md",
+    "docs/performance/m1-merged-main-benchmark.json",
+    "docs/m1-acceptance-report.md"
+  ],
+  "conclusion": "Truly idle wakeups are unchanged (260 -> 260 / 130 s). One poll still reads only changeCount (sub-microsecond), while the per-copy main-thread work was cut from 2.50 ms to 0.04 ms. Meets the PM acceptance wording: idle sampling frequency is not higher than the legacy build and per-sample main-thread cost is negligible. No need to lower idleInterval; the sparse-copy wakeup increase (260 -> 469) is a separate, already-accepted trade-off for lower detection latency."
+}

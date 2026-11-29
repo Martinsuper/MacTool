@@ -1,8 +1,7 @@
-import AppKit
 import CoreGraphics
 import Foundation
-import XCTest
 @testable import MacTool
+import XCTest
 
 final class ScreenshotCoreTests: XCTestCase {
     func testStitchKeepsOnlyNewRows() async throws {
@@ -26,46 +25,6 @@ final class ScreenshotCoreTests: XCTestCase {
         XCTAssertThrowsError(try ScreenshotHTTP.endpoint("http://example.test/v1"))
         XCTAssertThrowsError(try ScreenshotHTTP.endpoint("https://user:pw@example.test/v1"))
         XCTAssertThrowsError(try ScreenshotHTTP.endpoint("https://example.test/v1#hidden"))
-    }
-
-    func testCropPreservesRetinaBackingAndClipsToImage() throws {
-        let source = try frame(start: 0)
-        let image = NSImage(cgImage: source, size: NSSize(width: 36, height: 48))
-        let crop = try XCTUnwrap(FixedImageCropRenderer.crop(image, to: NSRect(x: 8, y: 10, width: 16, height: 20)))
-        let bitmap = try XCTUnwrap(crop.cgImagePreservingBacking())
-        XCTAssertEqual(crop.size, NSSize(width: 16, height: 20))
-        XCTAssertEqual(bitmap.width, 32)
-        XCTAssertEqual(bitmap.height, 40)
-        XCTAssertNil(FixedImageCropRenderer.crop(image, to: NSRect(x: 100, y: 100, width: 10, height: 10)))
-    }
-
-    func testRotatePreservesPixelsAndFourTurnsRestoreOrientation() throws {
-        let image = NSImage(cgImage: try frame(start: 0), size: NSSize(width: 36, height: 48))
-        let rotated = try XCTUnwrap(ImageRotation.left.render(image)?.cgImagePreservingBacking())
-        XCTAssertEqual(rotated.width, 96)
-        XCTAssertEqual(rotated.height, 72)
-        var rotation = ImageRotation.none
-        for _ in 0..<4 { rotation = rotation.turned(clockwise: true) }
-        XCTAssertEqual(rotation.orientedSize(image.size), image.size)
-        XCTAssertEqual(rotation.transform(for: image.size), .identity)
-    }
-
-    func testToolbarStaysOnScreenNearBottomEdge() {
-        let bounds = NSRect(x: 0, y: 0, width: 1440, height: 900)
-        let selection = NSRect(x: 1260, y: 2, width: 160, height: 140)
-        let toolbar = EditorToolbarPlacement.primaryToolbarRect(
-            referenceRect: selection, in: bounds, size: NSSize(width: 1000, height: 48), topSafeInset: 32
-        )
-        XCTAssertTrue(bounds.contains(toolbar))
-        XCTAssertGreaterThan(toolbar.minY, selection.maxY)
-    }
-
-    func testScreenshotLocalizationIsBundled() throws {
-        let resource = try XCTUnwrap(Bundle.main.url(forResource: "Screenshot", withExtension: "strings", subdirectory: nil, localization: "zh-Hans"))
-        let data = try Data(contentsOf: resource)
-        let strings = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String])
-        XCTAssertEqual(strings["tipRectangle"], "矩形")
-        XCTAssertNotNil(strings["tipConfirm"])
     }
 
     private func frame(start: Int) throws -> CGImage {

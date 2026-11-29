@@ -1,13 +1,33 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+
+usage() {
+  /bin/cat <<'EOF'
+用法: ./make-dmg.sh [--production] [--dry-run]
+  --production  使用 Developer ID 签名并公证，产出可分发的 DMG/ZIP
+  --dry-run     只执行发布前校验（tag/版本/签名环境），不打包
+EOF
+}
+
 PRODUCTION=false
-case "${1:-}" in
-  --production) PRODUCTION=true; shift ;;
-  '') ;;
-  *) echo "Usage: $0 [--production]" >&2; exit 2 ;;
-esac
-[ "$#" -eq 0 ] || { echo "Usage: $0 [--production]" >&2; exit 2; }
+DRY_RUN=false
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --production) PRODUCTION=true ;;
+    --dry-run) DRY_RUN=true ;;
+    -h|--help) usage; exit 0 ;;
+    *) usage >&2; exit 2 ;;
+  esac
+  shift
+done
+
+# 打包前先把 tag 与版本号对齐，避免带着错误版本号构建、签名和发布。
+if "$PRODUCTION"; then
+  ./Scripts/verify-release-version.sh --require-tag
+else
+  ./Scripts/verify-release-version.sh
+fi
 
 if "$PRODUCTION"; then
   : "${MACTOOL_SIGNING_IDENTITY:?Set a Developer ID Application identity}"
@@ -17,8 +37,15 @@ if "$PRODUCTION"; then
   else
     NOTARY_ARGS=(--key "${MACTOOL_NOTARY_KEY:?}" --key-id "${MACTOOL_NOTARY_KEY_ID:?}" --issuer "${MACTOOL_NOTARY_ISSUER:?}")
   fi
+  # 传给 sign-release.sh：正式发布同样要求 HEAD 位于对应版本 tag 上。
+  export MACTOOL_REQUIRE_RELEASE_TAG=1
 else
   export MACTOOL_SIGNING_IDENTITY=-
+fi
+
+if "$DRY_RUN"; then
+  echo "dry-run：发布前校验通过，未执行打包。"
+  exit 0
 fi
 
 APP_PATH="${MACTOOL_APP_PATH:-./DerivedDataRelease/Build/Products/Release/MacTool.app}"

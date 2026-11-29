@@ -12,6 +12,7 @@ final class ScreenshotHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
         settings.timeoutIntervalForResource = 110
         return URLSession(configuration: settings, delegate: self, delegateQueue: nil)
     }()
+
     private let sessionLock = NSLock()
 
     private func networkSession() -> URLSession {
@@ -29,14 +30,21 @@ final class ScreenshotHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
         return url
     }
 
-    func send(_ url: URL, method: String = "POST", headers: [String: String], body: Data) async throws -> Data {
+    func send(_ url: URL, method: String = "POST", headers: [String: String], body: Data,
+              progress: (@Sendable (Double) -> Void)? = nil) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.httpBody = body
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         let result: (Data, URLResponse)
-        do { result = try await networkSession().data(for: request) }
-        catch is CancellationError { throw CancellationError() }
+        do {
+            if let progress {
+                result = try await networkSession().upload(for: request, from: body,
+                                                          delegate: UploadProgressDelegate(progress))
+            } else {
+                result = try await networkSession().data(for: request)
+            }
+        } catch is CancellationError { throw CancellationError() }
         catch let error as URLError where error.code == .cancelled { throw CancellationError() }
         catch { throw CaptureError.offline }
         guard let response = result.1 as? HTTPURLResponse else { throw CaptureError.offline }
@@ -102,6 +110,41 @@ final class ScreenshotHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendabl
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = format
         return formatter.string(from: now)
+    }
+}
+
+/// Reports upload body bytes to a caller-supplied handler for each task.
+private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let update: @Sendable (Double) -> Void
+    private let lock = NSLock()
+    private var lastFraction = -1.0
+    private var lastReport = Date.distantPast
+
+    init(_ update: @escaping @Sendable (Double) -> Void) {
+        self.update = update
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        let fraction = min(1, Double(totalBytesSent) / Double(totalBytesExpectedToSend))
+        let now = Date()
+        lock.lock()
+        // Throttle to 2% steps or 100ms, but always report completion.
+        let report = fraction >= 1 || fraction - lastFraction >= 0.02
+            || now.timeIntervalSince(lastReport) >= 0.1
+        if report {
+            lastFraction = fraction
+            lastReport = now
+        }
+        lock.unlock()
+        guard report else { return }
+        update(fraction)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }
 

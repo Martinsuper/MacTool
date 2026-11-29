@@ -1,0 +1,94 @@
+UI 冒烟运行日志留档（2026-11-27）
+完整原始日志与 xcresult：DerivedData/ui-smoke-logs/（gitignored，可由 Scripts/run-ui-smoke.sh 重新生成）
+本文件为从原始日志抽取的关键证据行，未改写结果。
+
+===== 运行 1: 全量冒烟（授权就绪后）— 6/6 通过 =====
+==> automationmodetool status
+Automation Mode is disabled.
+This device DOES NOT REQUIRE user authentication to enable Automation Mode.
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath ./DerivedData -parallel-testing-enabled NO "-only-testing:MacToolUITests" -resultBundlePath ./DerivedData/ui-smoke-logs/ui-smoke-20261127-210254.xcresult test
+Test Suite 'MacToolUITests.xctest' started at 2026-11-27 21:03:11.155.
+Test Suite 'MacToolUITests' started at 2026-11-27 21:03:11.155.
+Test Case '-[MacToolUITests.MacToolUITests testMenuBarPanelVisualAudit]' started.
+Test Case '-[MacToolUITests.MacToolUITests testMenuBarPanelVisualAudit]' passed (7.907 seconds).
+Test Case '-[MacToolUITests.MacToolUITests testQuickPhraseManagement]' started.
+Test Case '-[MacToolUITests.MacToolUITests testQuickPhraseManagement]' passed (12.764 seconds).
+Test Case '-[MacToolUITests.MacToolUITests testScreenshotEditorOpensWithAnImage]' started.
+Test Case '-[MacToolUITests.MacToolUITests testScreenshotEditorOpensWithAnImage]' passed (2.802 seconds).
+Test Case '-[MacToolUITests.MacToolUITests testSettingsPagesAreReachable]' started.
+Test Case '-[MacToolUITests.MacToolUITests testSettingsPagesAreReachable]' passed (51.646 seconds).
+Test Case '-[MacToolUITests.MacToolUITests testSettingsVisualAudit]' started.
+Test Case '-[MacToolUITests.MacToolUITests testSettingsVisualAudit]' passed (57.601 seconds).
+Test Case '-[MacToolUITests.MacToolUITests testUnifiedPermissionCenterAndOverview]' started.
+Test Case '-[MacToolUITests.MacToolUITests testUnifiedPermissionCenterAndOverview]' passed (5.439 seconds).
+Test Suite 'MacToolUITests' passed at 2026-11-27 21:05:29.320.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 138.159 (138.165) seconds
+Test Suite 'MacToolUITests.xctest' passed at 2026-11-27 21:05:29.321.
+	 Executed 6 tests, with 0 failures (0 unexpected) in 138.159 (138.166) seconds
+	 Executed 6 tests, with 0 failures (0 unexpected) in 138.159 (138.167) seconds
+** TEST SUCCEEDED **
+
+===== 运行 2: 单用例（旧短名过滤）— 0 条执行却报通过，脚本缺陷 =====
+==> automationmodetool status
+Automation Mode is disabled.
+This device DOES NOT REQUIRE user authentication to enable Automation Mode.
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath ./DerivedData -parallel-testing-enabled NO "-only-testing:MacToolUITests/testQuickPhraseManagement" -resultBundlePath ./DerivedData/ui-smoke-logs/ui-smoke-20261127-210832.xcresult test
+Test Suite 'MacToolUITests.xctest' started at 2026-11-27 21:08:34.642.
+Test Suite 'MacToolUITests.xctest' passed at 2026-11-27 21:08:34.643.
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.000) seconds
+	 Executed 0 tests, with 0 failures (0 unexpected) in 0.000 (0.001) seconds
+** TEST SUCCEEDED **
+
+===== 运行 3: 单用例（三段式）— 候选框聚焦失败，1 条失败 =====
+==> automationmodetool status
+Automation Mode is disabled.
+This device DOES NOT REQUIRE user authentication to enable Automation Mode.
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath ./DerivedData -parallel-testing-enabled NO "-only-testing:MacToolUITests/MacToolUITests/testQuickPhraseManagement" -resultBundlePath ./DerivedData/ui-smoke-logs/ui-smoke-20261127-210856.xcresult test
+Test Suite 'MacToolUITests.xctest' started at 2026-11-27 21:08:58.416.
+Test Suite 'MacToolUITests' started at 2026-11-27 21:08:58.416.
+Test Case '-[MacToolUITests.MacToolUITests testQuickPhraseManagement]' started.
+/Users/duanluyao/multica_workspaces_desktop-api.multica.ai/pasiphae-fz-10aa9f2189c0/pasi-88-b2d496f4e1bd/worktree/MacToolUITests/MacToolUITests.swift:81: error: -[MacToolUITests.MacToolUITests testQuickPhraseManagement] : Failed to synthesize event: Neither element nor any descendant has keyboard focus. Event dispatch snapshot: TextField, {{749.0, 461.0}, {382.0, 26.0}}, identifier: 'quick-phrase-candidate-0', placeholderValue: '候选内容'
+Test Case '-[MacToolUITests.MacToolUITests testQuickPhraseManagement]' failed (20.017 seconds).
+Test Suite 'MacToolUITests' failed at 2026-11-27 21:09:18.433.
+	 Executed 1 test, with 1 failure (0 unexpected) in 20.017 (20.017) seconds
+Test Suite 'MacToolUITests.xctest' failed at 2026-11-27 21:09:18.433.
+	 Executed 1 test, with 1 failure (0 unexpected) in 20.017 (20.018) seconds
+	 Executed 1 test, with 1 failure (0 unexpected) in 20.017 (20.018) seconds
+** TEST FAILED **
+
+===== 运行 4: 单用例（三段式重试）— 1/1 通过，确认为偶发焦点抖动 =====
+==> automationmodetool status
+Automation Mode is disabled.
+This device DOES NOT REQUIRE user authentication to enable Automation Mode.
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath ./DerivedData -parallel-testing-enabled NO "-only-testing:MacToolUITests/MacToolUITests/testQuickPhraseManagement" -resultBundlePath ./DerivedData/ui-smoke-logs/ui-smoke-20261127-210948.xcresult test
+Test Suite 'MacToolUITests.xctest' started at 2026-11-27 21:09:49.986.
+Test Suite 'MacToolUITests' started at 2026-11-27 21:09:49.986.
+Test Case '-[MacToolUITests.MacToolUITests testQuickPhraseManagement]' started.
+Test Case '-[MacToolUITests.MacToolUITests testQuickPhraseManagement]' passed (11.442 seconds).
+Test Suite 'MacToolUITests' passed at 2026-11-27 21:10:01.430.
+	 Executed 1 test, with 0 failures (0 unexpected) in 11.442 (11.443) seconds
+Test Suite 'MacToolUITests.xctest' passed at 2026-11-27 21:10:01.430.
+	 Executed 1 test, with 0 failures (0 unexpected) in 11.442 (11.444) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 11.442 (11.446) seconds
+** TEST SUCCEEDED **
+
+===== 运行 5: 单用例（修复后短名）— 1/1 通过 =====
+==> automationmodetool status
+Automation Mode is disabled.
+This device DOES NOT REQUIRE user authentication to enable Automation Mode.
+Command line invocation:
+    /Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Debug -destination platform=macOS,arch=arm64 -derivedDataPath ./DerivedData -parallel-testing-enabled NO "-only-testing:MacToolUITests/MacToolUITests/testQuickPhraseManagement" -resultBundlePath ./DerivedData/ui-smoke-logs/ui-smoke-20261127-211030.xcresult test
+Test Suite 'MacToolUITests.xctest' started at 2026-11-27 21:10:31.970.
+Test Suite 'MacToolUITests' started at 2026-11-27 21:10:31.970.
+Test Case '-[MacToolUITests.MacToolUITests testQuickPhraseManagement]' started.
+Test Case '-[MacToolUITests.MacToolUITests testQuickPhraseManagement]' passed (11.196 seconds).
+Test Suite 'MacToolUITests' passed at 2026-11-27 21:10:43.167.
+	 Executed 1 test, with 0 failures (0 unexpected) in 11.196 (11.197) seconds
+Test Suite 'MacToolUITests.xctest' passed at 2026-11-27 21:10:43.168.
+	 Executed 1 test, with 0 failures (0 unexpected) in 11.196 (11.198) seconds
+	 Executed 1 test, with 0 failures (0 unexpected) in 11.196 (11.199) seconds
+** TEST SUCCEEDED **

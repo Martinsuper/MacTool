@@ -7,7 +7,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 enum MarkTool: String, CaseIterable, Identifiable {
-    case pen, highlighter, line, arrow, rectangle, ellipse, text, number, mosaic, crop
+    case pen, highlighter, line, arrow, rectangle, ellipse, text, number, mosaic, blur, crop
     var id: Self { self }
 
     var title: String {
@@ -21,6 +21,7 @@ enum MarkTool: String, CaseIterable, Identifiable {
         case .text: "文字"
         case .number: "序号"
         case .mosaic: "马赛克"
+        case .blur: "模糊"
         case .crop: "裁剪"
         }
     }
@@ -36,6 +37,7 @@ enum MarkTool: String, CaseIterable, Identifiable {
         case .text: "textformat"
         case .number: "number.circle"
         case .mosaic: "square.grid.3x3.fill"
+        case .blur: "camera.filters"
         case .crop: "crop"
         }
     }
@@ -47,6 +49,49 @@ struct ImageMark {
     let color: Color
     let width: CGFloat
     let text: String
+    /// Step number of a `.number` badge. Derived from the circuit cursor, never from `text`.
+    var number: Int?
+    /// Redaction strength, so undo/redo re-renders the badge with the strength it was drawn at.
+    var privacy: Privacy = .medium
+}
+
+/// Redaction strength, per the M1 contract `Privacy { pixelate(block), blur(radius) }`.
+enum Privacy: String, CaseIterable, Identifiable {
+    case light, medium, strong
+
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .light: "低"
+        case .medium: "中"
+        case .strong: "高"
+        }
+    }
+
+    /// Edge length of one mosaic block.
+    var block: CGFloat {
+        switch self {
+        case .light: 8
+        case .medium: 14
+        case .strong: 22
+        }
+    }
+
+    /// Gaussian blur radius.
+    var radius: CGFloat {
+        switch self {
+        case .light: 10
+        case .medium: 20
+        case .strong: 32
+        }
+    }
+}
+
+/// Cache key of a pre-rendered redaction layer.
+struct PrivacyKey: Hashable {
+    let tool: MarkTool
+    let privacy: Privacy
 }
 
 @MainActor
@@ -55,11 +100,19 @@ final class CaptureEdits {
     private struct Snapshot {
         let image: CGImage
         let marks: [ImageMark]
+        let nextNumber: Int
     }
+
+    /// Redaction layers are expensive, so at most two are kept — one per strength
+    /// in use; redraws of an evicted strength regenerate it on demand.
+    private static let redactionLimit = 2
+    private static let ciContext = CIContext()
 
     private(set) var image: CGImage
     private(set) var marks: [ImageMark] = []
-    private(set) var pixelated: CGImage?
+    private(set) var nextNumber = 1
+    private(set) var redactions: [PrivacyKey: CGImage] = [:]
+    private var redactionOrder: [PrivacyKey] = []
     private var back: [Snapshot] = []
     private var forward: [Snapshot] = []
 
@@ -67,6 +120,7 @@ final class CaptureEdits {
     var color = Color.red
     var thickness = 4.0
     var label = ""
+    var privacy: Privacy = .medium
     var beautify = false
     var padding = 30.0
     var background = Color.indigo
@@ -81,16 +135,18 @@ final class CaptureEdits {
         back.removeAll()
         forward.removeAll()
         self.image = image
-        self.pixelated = nil
+        clearRedactions()
         marks = []
+        nextNumber = 1
         draft = nil
         beautify = false
     }
 
     func begin(at point: CGPoint) {
-        let text = tool == .number ? String(marks.filter { $0.tool == .number }.count + 1) : label
-        if tool == .mosaic { prepareMosaic() }
-        draft = ImageMark(tool: tool, points: [point, point], color: color, width: thickness, text: text)
+        prepareRedaction(for: tool)
+        let number = tool == .number ? nextNumber : nil
+        draft = ImageMark(tool: tool, points: [point, point], color: color, width: thickness,
+                          text: tool == .number ? "" : label, number: number, privacy: privacy)
     }
 
     func extend(to point: CGPoint) {
@@ -114,10 +170,12 @@ final class CaptureEdits {
             checkpoint()
             image = selected
             marks = []
-            pixelated = nil
+            clearRedactions()
+            nextNumber = 1
         } else {
             checkpoint()
             marks.append(draft)
+            if draft.tool == .number { nextNumber += 1 }
         }
     }
 
@@ -134,18 +192,19 @@ final class CaptureEdits {
         checkpoint()
         image = rotated
         marks.removeAll()
-        pixelated = nil
+        clearRedactions()
+        nextNumber = 1
     }
 
     func undo() {
         guard let restore = back.popLast() else { return }
-        forward.append(Snapshot(image: image, marks: marks))
+        forward.append(Snapshot(image: image, marks: marks, nextNumber: nextNumber))
         apply(restore)
     }
 
     func redo() {
         guard let restore = forward.popLast() else { return }
-        back.append(Snapshot(image: image, marks: marks))
+        back.append(Snapshot(image: image, marks: marks, nextNumber: nextNumber))
         apply(restore)
     }
 
@@ -158,7 +217,7 @@ final class CaptureEdits {
         let margin = decorated ? padding : 0
         let extraArea = (width + 2 * margin) * (height + 2 * margin)
         let scale = min(1, sqrt(Double(ScreenImageSource.pixelLimit) / extraArea))
-        let content = ScreenshotCanvas(image: image, pixelated: pixelated, marks: marks)
+        let content = ScreenshotCanvas(image: image, redactions: redactions, marks: marks)
             .frame(width: width * scale, height: height * scale)
             .clipShape(RoundedRectangle(cornerRadius: decorated ? 12 * scale : 0))
             .shadow(color: decorated ? .black.opacity(0.28) : .clear, radius: 9 * scale, y: 5 * scale)
@@ -169,19 +228,60 @@ final class CaptureEdits {
         return renderer.cgImage
     }
 
-    private func prepareMosaic() {
-        guard pixelated == nil else { return }
-        let input = CIImage(cgImage: image)
-        let filter = CIFilter.pixellate()
-        filter.inputImage = input
-        filter.scale = 14
-        if let output = filter.outputImage {
-            pixelated = CIContext().createCGImage(output, from: input.extent)
+    /// Redaction layers are filtered whole-image copies that a mark only clips into.
+    private func prepareRedaction(for tool: MarkTool) {
+        guard tool == .mosaic || tool == .blur else { return }
+        _ = redaction(for: PrivacyKey(tool: tool, privacy: privacy), of: image)
+    }
+
+    private func ensureRedactions(for marks: [ImageMark]) {
+        for mark in marks where mark.tool == .mosaic || mark.tool == .blur {
+            _ = redaction(for: PrivacyKey(tool: mark.tool, privacy: mark.privacy), of: image)
         }
     }
 
+    @discardableResult
+    private func redaction(for key: PrivacyKey, of source: CGImage) -> CGImage? {
+        if let cached = redactions[key] { return cached }
+        guard let filtered = Self.filtered(source, key: key) else { return nil }
+        redactions[key] = filtered
+        redactionOrder.removeAll { $0 == key }
+        redactionOrder.append(key)
+        while redactionOrder.count > Self.redactionLimit {
+            redactions[redactionOrder.removeFirst()] = nil
+        }
+        return filtered
+    }
+
+    private static func filtered(_ image: CGImage, key: PrivacyKey) -> CGImage? {
+        let input = CIImage(cgImage: image)
+        let output: CIImage?
+        switch key.tool {
+        case .mosaic:
+            let filter = CIFilter.pixellate()
+            filter.inputImage = input
+            filter.scale = Float(key.privacy.block)
+            output = filter.outputImage
+        case .blur:
+            let filter = CIFilter.gaussianBlur()
+            // Clamping first keeps the image edges from darkening into transparent pixels.
+            filter.inputImage = input.clampedToExtent()
+            filter.radius = Float(key.privacy.radius)
+            output = filter.outputImage
+        default:
+            output = nil
+        }
+        guard let output else { return nil }
+        return ciContext.createCGImage(output, from: input.extent)
+    }
+
+    private func clearRedactions() {
+        redactions.removeAll()
+        redactionOrder.removeAll()
+    }
+
     private func checkpoint() {
-        back.append(Snapshot(image: image, marks: marks))
+        back.append(Snapshot(image: image, marks: marks, nextNumber: nextNumber))
         if back.count > 25 { back.removeFirst(back.count - 25) }
         var unique = Set<ObjectIdentifier>()
         unique.insert(ObjectIdentifier(image))
@@ -198,10 +298,13 @@ final class CaptureEdits {
     }
 
     private func apply(_ snapshot: Snapshot) {
-        if image !== snapshot.image { pixelated = nil }
+        if image !== snapshot.image {
+            clearRedactions()
+        }
         image = snapshot.image
         marks = snapshot.marks
-        if marks.contains(where: { $0.tool == .mosaic }) { prepareMosaic() }
+        nextNumber = snapshot.nextNumber
+        ensureRedactions(for: snapshot.marks)
     }
 
     fileprivate static func rectangle(_ a: CGPoint, _ b: CGPoint, width: CGFloat, height: CGFloat) -> CGRect {
@@ -212,7 +315,7 @@ final class CaptureEdits {
 
 struct ScreenshotCanvas: View {
     let image: CGImage
-    let pixelated: CGImage?
+    let redactions: [PrivacyKey: CGImage]
     let marks: [ImageMark]
 
     var body: some View {
@@ -223,6 +326,13 @@ struct ScreenshotCanvas: View {
                 draw(mark, using: graphics, size: size, in: border)
             }
         }
+    }
+
+    /// Falls back to another cached layer of the same tool when the exact strength
+    /// was evicted, so a redaction never silently disappears from the canvas.
+    private func redaction(for mark: ImageMark) -> CGImage? {
+        if let exact = redactions[PrivacyKey(tool: mark.tool, privacy: mark.privacy)] { return exact }
+        return redactions.first { $0.key.tool == mark.tool }?.value
     }
 
     private func draw(_ mark: ImageMark, using graphics: GraphicsContext, size: CGSize, in border: CGRect) {
@@ -267,12 +377,12 @@ struct ScreenshotCanvas: View {
         case .number:
             let r = max(9, width * 3)
             graphics.fill(Path(ellipseIn: CGRect(x: a.x - r, y: a.y - r, width: r * 2, height: r * 2)), with: .color(mark.color))
-            graphics.draw(Text(mark.text).font(.system(size: r, weight: .bold)).foregroundColor(.white), at: a)
-        case .mosaic:
-            if let pixelated {
+            graphics.draw(Text(String(mark.number ?? 0)).font(.system(size: r, weight: .bold)).foregroundColor(.white), at: a)
+        case .mosaic, .blur:
+            if let layer = redaction(for: mark) {
                 var clipped = graphics
                 clipped.clip(to: Path(rect))
-                clipped.draw(Image(decorative: pixelated, scale: 1), in: border)
+                clipped.draw(Image(decorative: layer, scale: 1), in: border)
             }
         case .crop:
             graphics.stroke(Path(rect), with: .color(.white), style: StrokeStyle(lineWidth: 2, dash: [4, 3]))

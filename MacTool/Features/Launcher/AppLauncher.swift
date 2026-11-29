@@ -191,12 +191,11 @@ final class LauncherController: NSObject, Feature {
     }
 
     private func presentOpenError(for url: URL) {
-        let alert = NSAlert()
-        alert.messageText = String(localized: "无法打开 \(url.deletingPathExtension().lastPathComponent)")
-        alert.informativeText = String(localized: "请确认应用仍在原位置，或从启动器设置重新添加。")
-        alert.addButton(withTitle: String(localized: "确定"))
-        NSApp.activate(ignoringOtherApps: true)
-        alert.runModal()
+        let name = url.deletingPathExtension().lastPathComponent
+        AppNoticeCenter.shared.show(
+            String(localized: "无法打开 \(name)：请确认应用仍在原位置，或从启动器设置重新添加。"),
+            kind: .error
+        )
     }
 
     private func handleModifier(_ event: NSEvent) {

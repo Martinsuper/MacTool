@@ -6,13 +6,27 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
 
   private var statusItem: NSStatusItem!
   private(set) var features: [Feature] = []
+  private var activationObserver: NSObjectProtocol?
   private var clipboard: ClipboardController? {
     features.compactMap { $0 as? ClipboardController }.first
   }
 
   func applicationDidFinishLaunching(_ notification: Notification) {
+    // 二次启动只激活既有实例后退出，避免热键注册与事件 tap 双实例冲突。
+    // UI 测试/单元测试宿主不注册全局副作用，也跳过该保护，避免测试被本机常驻实例打断。
+    if AppRuntime.shouldRunAppStartupSideEffects, SingleInstanceGuard.activateExistingInstanceIfNeeded() {
+      NSApp.terminate(nil)
+      return
+    }
+
     MacToolAppDelegate.shared = self
     NSApp.setActivationPolicy(.accessory)
+
+    activationObserver = DistributedNotificationCenter.default().addObserver(
+      forName: .macToolActivateExistingInstance, object: nil, queue: .main
+    ) { _ in
+      MainActor.assumeIsolated { UnifiedSettings.shared.show() }
+    }
 
     setupStatusItem()
     setupFeatures()
@@ -22,8 +36,8 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     if AppRuntime.shouldRunAppStartupSideEffects,
-       (ProcessInfo.processInfo.arguments.contains("--show-settings") ||
-        !UserDefaults.standard.bool(forKey: "mactool.hasShownOverview")) {
+       ProcessInfo.processInfo.arguments.contains("--show-settings") ||
+        !UserDefaults.standard.bool(forKey: "mactool.hasShownOverview") {
       UserDefaults.standard.set(true, forKey: "mactool.hasShownOverview")
       DispatchQueue.main.async { UnifiedSettings.shared.show() }
     }
@@ -33,6 +47,14 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     // contracts to exercise real settings and panel hierarchies without global
     // monitors or fragile menu-bar coordinates.
     if AppRuntime.isRunningUITest {
+      // UI smoke intercepts 搜索 so a test click never opens a real browser.
+      ScreenshotSearch.testOpenHandler = { query, engine in
+        let arguments = ProcessInfo.processInfo.arguments
+        guard let index = arguments.firstIndex(of: "--ui-test-search-log"), index + 1 < arguments.count else { return }
+        let line = "\(engine.rawValue)\t\(ScreenshotSearch.query(for: query))\n"
+        try? line.write(toFile: arguments[index + 1], atomically: true, encoding: .utf8)
+      }
+
       if ProcessInfo.processInfo.arguments.contains("--ui-test-open-settings") {
         DispatchQueue.main.async {
           UnifiedSettings.shared.show()
@@ -43,7 +65,8 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
           self?.clipboard?.togglePopup()
         }
       }
-      if ProcessInfo.processInfo.arguments.contains("--ui-test-open-screenshot") {
+      if ProcessInfo.processInfo.arguments.contains("--ui-test-open-screenshot") ||
+          ProcessInfo.processInfo.arguments.contains("--ui-test-open-ocr") {
         DispatchQueue.main.async { [weak self] in
           guard let context = CGContext(data: nil, width: 320, height: 200, bitsPerComponent: 8,
                                        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -51,7 +74,16 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
           context.setFillColor(NSColor.systemTeal.cgColor)
           context.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
           guard let image = context.makeImage() else { return }
-          self?.features.compactMap { $0 as? ScreenshotController }.first?.openEditor(image)
+          // Never read or write the user's upload history from a UI test.
+          let store = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactool-ui-test-upload-history.json")
+          try? FileManager.default.removeItem(at: store)
+          let history = UploadHistory(store: store)
+          guard let screenshot = self?.features.compactMap({ $0 as? ScreenshotController }).first else { return }
+          screenshot.openEditor(image, history: history)
+          if ProcessInfo.processInfo.arguments.contains("--ui-test-open-ocr") {
+            screenshot.presentUITestOCRResult("MacTool OCR 测试文本 Hello")
+          }
         }
       }
     }
@@ -187,6 +219,10 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    if let activationObserver {
+      DistributedNotificationCenter.default().removeObserver(activationObserver)
+    }
+    activationObserver = nil
     for feature in features {
       feature.applicationWillTerminate()
     }

@@ -175,7 +175,7 @@ struct InputProfile: Identifiable, Codable, Equatable {
     var name: String
     var inherits = true
     var wheel = WheelTuning()
-    var rules: [InputRule]? = nil
+    var rules: [InputRule]?
 
     func matches(_ app: NSRunningApplication?) -> Bool {
         guard let app else { return false }
@@ -204,6 +204,7 @@ final class InputSettings {
             defaults.set(data, forKey: Self.storageKey)
         }
     }
+
     private let persistent: Bool
 
     init(defaults: UserDefaults = .standard, persistent: Bool = true) {

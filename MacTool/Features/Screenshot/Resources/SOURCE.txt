@@ -1,3 +1,0 @@
-Screenshot localization tables adapted from capcap
-https://github.com/realskyrin/capcap/tree/02afcb466595b29a76eac44dfe0667f4c8314992/Resources
-MIT License; see capcap-LICENSE.txt.
