@@ -71,6 +71,9 @@ class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
     private(set) var previewImage: NSImage?
     private(set) var imageRotation: ImageRotation = .none
     private(set) var presentationScale: CGFloat = 1
+    /// Changes only when the document coordinate space is rebuilt (a new base
+    /// image). Async insertions captured before that point are discarded.
+    private var geometryVersion = UUID()
     var onImageRotationChanged: (() -> Void)?
 
     var orientedDisplaySize: NSSize {
@@ -855,7 +858,41 @@ class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
         guard size.width > 0, size.height > 0 else { return false }
         let rect = insertionRect(size: size)
         recordUndo()
-        annotations.append(ImageAnnotation(image: image, rect: rect))
+        annotations.append(ImageAnnotation(image: image, rect: rect, memoryLease: nil))
+        selectedIndex = annotations.indices.last
+        needsDisplay = true
+        refreshCursorAtCurrentLocation()
+        return true
+    }
+
+    /// Captures the insertion point once, on the main thread, at trigger time.
+    /// Later scrolling, zooming or mouse movement cannot change it.
+    func captureInsertionPlacement() -> EditorInsertionPlacement {
+        let center = insertionCenter()
+        return EditorInsertionPlacement(
+            anchor: .point(CGPoint(x: center.x, y: center.y)),
+            canvasBounds: bounds,
+            imageRotation: imageRotation.degrees,
+            geometryVersion: geometryVersion
+        )
+    }
+
+    /// Atomic main-thread commit for a background-decoded image. Exactly one
+    /// undo point is recorded, against the canvas as it is *now*, so work the
+    /// user did while importing is preserved.
+    @discardableResult
+    func insertDecodedImage(_ decoded: DecodedImage, using placement: EditorInsertionPlacement) -> Bool {
+        guard placement.geometryVersion == geometryVersion else { return false }
+        let size = InsertionGeometry.fittedSize(for: decoded.image.size, canvasBounds: placement.canvasBounds)
+        guard size.width > 0, size.height > 0 else { return false }
+        let rect = InsertionGeometry.insertionRect(
+            size: size,
+            anchor: placement.anchor,
+            canvasBounds: placement.canvasBounds,
+            currentBounds: bounds
+        )
+        recordUndo()
+        annotations.append(ImageAnnotation(image: decoded.image, rect: rect, memoryLease: decoded.memoryLease))
         selectedIndex = annotations.indices.last
         needsDisplay = true
         refreshCursorAtCurrentLocation()
@@ -863,18 +900,16 @@ class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
     }
 
     private func fittedInsertedImageSize(for image: NSImage) -> NSSize {
-        let imageSize = image.size
-        guard imageSize.width > 0, imageSize.height > 0 else { return .zero }
-        let maxWidth = min(max(24, bounds.width - 16), 360)
-        let maxHeight = min(max(24, bounds.height - 16), 360)
-        let scale = min(1, maxWidth / imageSize.width, maxHeight / imageSize.height)
-        return NSSize(width: imageSize.width * scale, height: imageSize.height * scale)
+        InsertionGeometry.fittedSize(for: image.size, canvasBounds: bounds)
     }
 
     private func insertionRect(size: NSSize) -> NSRect {
-        let center = insertionCenter()
-        let origin = NSPoint(x: center.x - size.width / 2, y: center.y - size.height / 2)
-        return clampedInsertionRect(NSRect(origin: origin, size: size))
+        InsertionGeometry.insertionRect(
+            size: size,
+            anchor: .point(insertionCenter()),
+            canvasBounds: bounds,
+            currentBounds: bounds
+        )
     }
 
     private func emojiRect(centeredAt point: NSPoint) -> NSRect {
@@ -895,23 +930,7 @@ class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
     }
 
     private func clampedInsertionRect(_ rect: NSRect) -> NSRect {
-        let margin: CGFloat = 8
-        var result = rect
-        let available = bounds.insetBy(dx: margin, dy: margin)
-
-        if result.width <= available.width {
-            result.origin.x = min(max(result.minX, available.minX), available.maxX - result.width)
-        } else {
-            result.origin.x = bounds.midX - result.width / 2
-        }
-
-        if result.height <= available.height {
-            result.origin.y = min(max(result.minY, available.minY), available.maxY - result.height)
-        } else {
-            result.origin.y = bounds.midY - result.height / 2
-        }
-
-        return result
+        InsertionGeometry.clampedRect(rect, in: bounds)
     }
 
     // MARK: - Selection adjustment (sub-toolbar driven)
@@ -2077,6 +2096,7 @@ class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
     func loadPreviewImage(_ image: NSImage) {
         cancelInFlightInteraction()
         previewImage = image
+        geometryVersion = UUID()
         setFrameSize(image.size)
         needsDisplay = true
     }

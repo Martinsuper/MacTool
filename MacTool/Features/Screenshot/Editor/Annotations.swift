@@ -2133,6 +2133,9 @@ struct ImageAnnotation: Annotation {
     let image: NSImage
     let rect: NSRect
     var rotation: CGFloat = 0
+    /// Keeps the decoded-image budget reserved for as long as this picture
+    /// (and any undo snapshot referencing it) exists.
+    var memoryLease: ImportMemoryLease?
 
     var boundingRect: NSRect { rect }
     var supportsRotation: Bool { true }
@@ -2160,16 +2163,17 @@ struct ImageAnnotation: Annotation {
         ImageAnnotation(
             image: image,
             rect: rect.offsetBy(dx: delta.x, dy: delta.y),
-            rotation: rotation
+            rotation: rotation,
+            memoryLease: memoryLease
         )
     }
 
     func withRotation(_ rotation: CGFloat) -> Annotation {
-        ImageAnnotation(image: image, rect: rect, rotation: rotation)
+        ImageAnnotation(image: image, rect: rect, rotation: rotation, memoryLease: memoryLease)
     }
 
     func withRect(_ rect: NSRect) -> ImageAnnotation {
-        ImageAnnotation(image: image, rect: rect, rotation: rotation)
+        ImageAnnotation(image: image, rect: rect, rotation: rotation, memoryLease: memoryLease)
     }
 }
 

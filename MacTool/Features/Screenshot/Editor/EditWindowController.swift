@@ -161,6 +161,14 @@ class EditWindowController { // swiftlint:disable:this type_body_length
     /// Optional vertical toolbar on the left/right of the selection. Created
     /// only when the user has assigned tools to it in settings.
     private var sideToolbarView: EditorToolbarView?
+
+    // Trigger-time image import state (PASI-158). The coordinator owns the
+    // single task; the controller only drives toolbar UI and canvas commits.
+    private let importCoordinator = EditorImageImportCoordinator()
+    private var isImportingImage = false
+    private var activeImportPlacement: EditorInsertionPlacement?
+    private var reduceMotionForImport = false
+
     private var subToolbarView: NSView?
     private var qrCodeOverlayView: QRCodeChoiceOverlayView?
     private var qrCodeDetectionGeneration = 0
@@ -2547,6 +2555,11 @@ class EditWindowController { // swiftlint:disable:this type_body_length
     }
 
     private func showInsertImageMenu() {
+        guard importCoordinator.canBegin else {
+            ScreenshotToast.show(message: L10n.imageImportInProgressWait, on: screen, duration: 0.9)
+            bringEditorToFront()
+            return
+        }
         canvasView?.commitActiveTextEditing()
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -2560,12 +2573,12 @@ class EditWindowController { // swiftlint:disable:this type_body_length
     }
 
     private func insertImageFromClipboard() {
-        guard let image = ClipboardImageSource.currentImage() else {
+        guard let snapshot = ClipboardImageSource.snapshot() else {
             ScreenshotToast.show(message: L10n.insertImageNoClipboardImage, on: screen)
             bringEditorToFront()
             return
         }
-        insertImage(image)
+        beginImageImport(source: snapshot.source, displayName: snapshot.displayName)
     }
 
     private func insertImageFromFile() {
@@ -2578,15 +2591,13 @@ class EditWindowController { // swiftlint:disable:this type_body_length
         panel.allowedContentTypes = [.image]
 
         let completion: (NSApplication.ModalResponse) -> Void = { [weak self, panel] response in
-            guard
-                response == .OK,
-                let url = panel.url,
-                let image = Self.loadImageForInsertion(from: url)
-            else {
+            guard response == .OK, let url = panel.url else {
                 self?.bringEditorToFront()
                 return
             }
-            self?.insertImage(image)
+            // The panel is already closing. Only the URL crosses this boundary;
+            // reading and decoding happen on the background pipeline.
+            self?.beginImageImport(source: .fileURL(url), displayName: url.lastPathComponent)
         }
 
         if let hostWindow = hostSelectionView?.window {
@@ -2596,10 +2607,70 @@ class EditWindowController { // swiftlint:disable:this type_body_length
         }
     }
 
-    private func insertImage(_ image: NSImage) {
-        selectTool(.none)
-        _ = canvasView?.insertImage(image)
-        bringEditorToFront()
+    /// Enters the in-progress state and captures the insertion point on the
+    /// main thread. Only value-type sources cross into the background actor.
+    private func beginImageImport(source: ImageImportSource, displayName: String?) {
+        guard let placement = canvasView?.captureInsertionPlacement() else { return }
+        isImportingImage = true
+        activeImportPlacement = placement
+        reduceMotionForImport = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        updateImportToolbarState()
+
+        let onResult: (Result<DecodedImage, ImageImportError>) -> Void = { [weak self] result in
+            guard let self else { return }
+            self.finishImageImport(result: result, displayName: displayName)
+        }
+        let started = importCoordinator.begin(source: source, placement: placement, onResult: onResult)
+        guard started else {
+            finishImportState()
+            ScreenshotToast.show(message: L10n.imageImportInProgressWait, on: screen, duration: 0.9)
+            bringEditorToFront()
+            return
+        }
+    }
+
+    private func finishImportState() {
+        isImportingImage = false
+        activeImportPlacement = nil
+        updateImportToolbarState()
+    }
+
+    private func updateImportToolbarState() {
+        toolbars.forEach {
+            $0.setImporting(isImportingImage, for: .insertImage, reducedMotion: reduceMotionForImport)
+        }
+    }
+
+    /// Called on the main actor. The undo point is recorded against the
+    /// current canvas, so annotations made during the import are preserved.
+    private func finishImageImport(result: Result<DecodedImage, ImageImportError>, displayName: String?) {
+        guard let placement = activeImportPlacement else { return }
+        finishImportState()
+        switch result {
+        case .success(let decoded):
+            selectTool(.none)
+            if canvasView?.insertDecodedImage(decoded, using: placement) != true {
+                showImageImportFailure(displayName: displayName)
+            }
+            bringEditorToFront()
+        case .failure(.cancelled):
+            // User closed the editor: silent, no toast and no canvas access.
+            break
+        case .failure:
+            showImageImportFailure(displayName: displayName)
+            bringEditorToFront()
+        }
+    }
+
+    private func showImageImportFailure(displayName: String?) {
+        let message: String
+        if let displayName {
+            message = String(format: L10n.imageImportFailed, ImageImportDisplayName.truncated(displayName))
+        } else {
+            message = L10n.insertImageClipboardImportFailed
+        }
+        ScreenshotToast.show(message: message, on: screen, duration: 2.6)
+        PhotoImportInstrumentation.shared.record("image_import_failed")
     }
 
     private func popUpToolbarMenu(_ menu: NSMenu, anchoredTo itemID: ToolbarItemID) {
@@ -2626,19 +2697,6 @@ class EditWindowController { // swiftlint:disable:this type_body_length
             }
         }
         return nil
-    }
-
-    private static func loadImageForInsertion(from url: URL) -> NSImage? {
-        if let data = try? Data(contentsOf: url),
-           let rep = NSBitmapImageRep(data: data) {
-            let pixelSize = NSSize(width: rep.pixelsWide, height: rep.pixelsHigh)
-            guard pixelSize.width > 0, pixelSize.height > 0 else { return nil }
-            rep.size = pixelSize
-            let image = NSImage(size: pixelSize)
-            image.addRepresentation(rep)
-            return image
-        }
-        return NSImage(contentsOf: url)
     }
 
     private static let recentEmojiLimit = 10
@@ -2860,6 +2918,11 @@ class EditWindowController { // swiftlint:disable:this type_body_length
     }
 
     func tearDown() {
+        // First: invalidate any in-flight import so a late decode cannot touch
+        // a canvas or toolbar that is about to be destroyed (AC4).
+        importCoordinator.cancelForTearDown()
+        isImportingImage = false
+        activeImportPlacement = nil
         finishBeautifyShadowSizeAdjustment(repositionChrome: false)
         detachWindowCapturePreparation()
         pendingWindowCaptureAction = nil
@@ -3345,6 +3408,17 @@ class EditorToolbarView: NSView {
         btn.alphaValue = enabled ? 1.0 : 0.35
     }
 
+    /// Replaces the item's icon with a 16pt progress indicator (or a static
+    /// hourglass under Reduce Motion) while an import is running. The button
+    /// stays in place but becomes unclickable; its accessibility label is not
+    /// changed — only the dynamic value is.
+    func setImporting(_ importing: Bool, for id: ToolbarItemID, reducedMotion: Bool) {
+        guard let btn = buttons[id] as? ToolButton else { return }
+        btn.setLoading(importing, reducedMotion: reducedMotion, idleTip: id.tooltip)
+        btn.isEnabled = !importing
+        btn.alphaValue = importing ? 0.65 : 1.0
+    }
+
     /// `true` if this toolbar holds the given item.
     func contains(_ id: ToolbarItemID) -> Bool { buttons[id] != nil }
 
@@ -3444,6 +3518,8 @@ class ToolButton: NSButton {
     private let normalColor: NSColor
     private let selectedColor: NSColor
     private var hoverTrackingArea: NSTrackingArea?
+    private var loadingIndicator: NSView?
+    private var idleHoverTip: String?
 
     init(frame: NSRect, symbolName: String, normalColor: NSColor, selectedColor: NSColor, symbolPointSize: CGFloat = 14, iconImage: NSImage? = nil) {
         self.normalColor = normalColor
@@ -3465,6 +3541,49 @@ class ToolButton: NSButton {
 
         contentTintColor = normalColor
         wantsLayer = true
+    }
+
+    /// Replaces the icon with a 16pt spinner, or a static hourglass when the
+    /// user has Reduce Motion enabled. Accessibility label stays "Insert
+    /// Image"; only the dynamic value announces the in-progress state.
+    func setLoading(_ loading: Bool, reducedMotion: Bool, idleTip: String?) {
+        idleHoverTip = idleTip
+        if loading {
+            if loadingIndicator == nil {
+                let indicator: NSView
+                if reducedMotion {
+                    let symbol = NSImage(systemSymbolName: "hourglass", accessibilityDescription: nil) ?? NSImage()
+                    let imageView = NSImageView(image: symbol)
+                    imageView.imageScaling = NSImageScaling.scaleProportionallyUpOrDown
+                    imageView.contentTintColor = NSColor.controlAccentColor
+                    indicator = imageView
+                } else {
+                    let spinner = NSProgressIndicator(frame: .zero)
+                    spinner.style = .spinning
+                    spinner.controlSize = .small
+                    spinner.isIndeterminate = true
+                    spinner.startAnimation(nil)
+                    indicator = spinner
+                }
+                indicator.frame = NSRect(
+                    x: (bounds.width - 16) / 2,
+                    y: (bounds.height - 16) / 2,
+                    width: 16,
+                    height: 16
+                )
+                indicator.setAccessibilityElement(false)
+                addSubview(indicator)
+                loadingIndicator = indicator
+            }
+            hoverTip = L10n.imageImportInProgressShort
+            setAccessibilityValue(L10n.imageImportInProgressShort)
+        } else {
+            loadingIndicator?.removeFromSuperview()
+            loadingIndicator = nil
+            hoverTip = idleHoverTip
+            setAccessibilityValue(nil)
+        }
+        needsDisplay = true
     }
 
     required init?(coder: NSCoder) {
@@ -3524,7 +3643,7 @@ class ToolButton: NSButton {
         // which excludes some ascenders/descenders. Its rendering can clip
         // those parts on a different backing scale. Draw the full symbol in
         // points and let NSImage rasterize for the current graphics context.
-        guard let image else { return }
+        guard let image, loadingIndicator == nil else { return }
         let color = isSelected ? selectedColor : normalColor
         let tinted = NSImage(size: image.size, flipped: false) { rect in
             image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
