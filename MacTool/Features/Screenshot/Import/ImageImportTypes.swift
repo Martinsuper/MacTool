@@ -17,9 +17,10 @@ enum ImageImportSource: Sendable {
 }
 
 /// The trigger-time request. `canvasColorSpace` is captured on the calling
-/// (main) thread via the default argument so the background decoder can build
-/// the ready bitmap in the canvas/window ICC space; matching that space keeps
-/// the first draw free of ColorSync conversion (PASI-158 / AC1).
+/// (main) thread via the default argument. It is the ICC space the canvas will
+/// draw into, so the decoder uses it for the background warm-up draw that
+/// absorbs ColorSync conversion (PASI-158 / AC1). The retained bitmap itself
+/// stays in the source profile so wide-gamut pixels survive undo/export.
 struct ImageImportRequest: @unchecked Sendable {
     let id: UUID
     let source: ImageImportSource
@@ -42,9 +43,10 @@ struct ImageImportRequest: @unchecked Sendable {
 /// The NSImage is immutable after the decoder returns it: no representation is
 /// added or removed on the background side, and all drawing happens on main.
 /// It wraps a single full-resolution, background-rasterized bitmap in the
-/// canvas color space — the same bitmap is used for drawing and for export.
-/// There is no separate display-sized copy (that dual representation is P2 and
-/// excluded from P0 by PASI-157 v2).
+/// source color space — the same bitmap is used for drawing and for export, and
+/// its profile/pixels are preserved for wide-gamut sources. There is no
+/// separate display-sized copy (that dual representation is P2 and excluded
+/// from P0 by PASI-157 v2).
 struct DecodedImage: @unchecked Sendable {
     let image: NSImage
     /// The exact full-resolution bitmap `image` wraps. Held so the canvas can

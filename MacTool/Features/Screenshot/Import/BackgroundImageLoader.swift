@@ -143,10 +143,16 @@ final class SystemImageDecoder: ImageDecoding {
     ///
     /// - Pixels are materialized here (on the background decoder), so the main
     ///   thread never performs lazy PNG decoding.
-    /// - The bitmap uses the canvas/window ICC color space, so the first main
-    ///   draw needs no ColorSync conversion (~90ms on a 144MB bitmap).
+    /// - The bitmap keeps the *source* color profile (e.g. Display P3), so undo
+    ///   and PNG export retain wide-gamut pixels instead of clipping them to
+    ///   the canvas/screen ICC space. Forcing the canvas space here was the
+    ///   PASI-158 wide-gamut regression.
+    /// - The first-draw cost (backing-store realization, high-quality downscale
+    ///   setup and any ColorSync conversion to the canvas space) is absorbed by
+    ///   a transient warm-up draw on this background decoder. No second image
+    ///   is retained.
     /// - The source bit depth (8 or 16) and full pixel dimensions are kept, so
-    ///   high-bit-depth and wide-gamut sources retain their export semantics.
+    ///   high-bit-depth sources retain their export semantics.
     private static func makeReadyCGImage(
         from data: Data,
         width: Int,
@@ -160,14 +166,18 @@ final class SystemImageDecoder: ImageDecoding {
               decoded.width > 0, decoded.height > 0
         else { return nil }
 
-        let space = canvasColorSpace ?? decoded.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        // Rasterize in the source RGB space to preserve its ICC profile and
+        // wide-gamut pixels. Non-RGB sources (grayscale/indexed/CMYK) have no
+        // wide gamut to keep and cannot pair with an RGBA bitmap context, so
+        // they fall back to the canvas/device RGB space.
+        let rasterSpace = Self.rasterColorSpace(for: decoded, fallback: canvasColorSpace)
         guard let context = CGContext(
             data: nil,
             width: width,
             height: height,
             bitsPerComponent: bitsPerComponent,
             bytesPerRow: 0,
-            space: space,
+            space: rasterSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
         context.interpolationQuality = .high
@@ -176,25 +186,37 @@ final class SystemImageDecoder: ImageDecoding {
 
         // A CGImage materialized off-screen pays a one-time cost on its first
         // real draw (~19ms for a 5000x5000 image: backing-store realization
-        // plus high-quality downscale setup). Absorb it here, on the background
-        // decoder, by drawing into a small off-screen canvas-sized context.
+        // plus high-quality downscale setup). Drawing a source-space bitmap
+        // into the canvas ICC space also needs a ColorSync conversion (~90ms
+        // on a 144MB bitmap). Absorb both here, on the background decoder, by
+        // drawing into a small off-screen context in the canvas color space.
         // This warms the *same* full-resolution bitmap — it is not a second,
-        // downsampled display representation. The main-thread commit and first
-        // draw then stay far below the 16ms AC1 budget.
+        // downsampled display representation. The warm context is discarded.
         let warmSide = ImportCanvasWarmup.side
+        let warmSpace = canvasColorSpace ?? rasterSpace
         if let warmContext = CGContext(
             data: nil,
             width: Int(warmSide),
             height: Int(warmSide),
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: space,
+            space: warmSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) {
             warmContext.interpolationQuality = .high
             warmContext.draw(ready, in: CGRect(x: 0, y: 0, width: warmSide, height: warmSide))
         }
         return ready
+    }
+
+    /// The color space used to rasterize the full-resolution bitmap. An RGB
+    /// source keeps its own profile so wide-gamut pixels survive undo/export;
+    /// anything else falls back to the canvas (or device RGB) space.
+    private static func rasterColorSpace(for image: CGImage, fallback: CGColorSpace?) -> CGColorSpace {
+        if let space = image.colorSpace, space.numberOfComponents == 3 {
+            return space
+        }
+        return fallback ?? CGColorSpaceCreateDeviceRGB()
     }
 
     private static func pixelInfo(of source: CGImageSource?) -> PixelInfo {

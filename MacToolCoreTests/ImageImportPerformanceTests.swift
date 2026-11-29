@@ -77,14 +77,84 @@ final class ImageImportPerformanceTests: XCTestCase {
         withExtendedLifetime(decoded) {}
     }
 
-    private func makeDrawContext(side: Int) -> CGContext? {
+    /// AC1 for a wide-gamut source on an sRGB canvas: the bitmap keeps the P3
+    /// profile for export, while the background warm-up absorbs the first-draw
+    /// ColorSync conversion so the main thread still stays under 16ms.
+    func testWideGamutFirstDrawStaysWithinAC1Budget() throws {
+        let width = 5000
+        let height = 5000
+        let displayP3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let sRGB = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        for index in 0..<(width * height) {
+            bytes[index * 4] = UInt8(truncatingIfNeeded: index & 0xff)
+            bytes[index * 4 + 1] = UInt8(truncatingIfNeeded: (index >> 4) & 0xff)
+            bytes[index * 4 + 2] = UInt8(truncatingIfNeeded: (index >> 8) & 0xff)
+            bytes[index * 4 + 3] = 255
+        }
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(bytes) as CFData))
+        let cgImage = try XCTUnwrap(CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: displayP3,
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        ))
+        let encoded = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(
+            encoded,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ))
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+
+        let decoded = try SystemImageDecoder().decode(
+            ImageImportRequest(
+                id: UUID(),
+                source: .clipboardData(encoded as Data, contentType: .png),
+                displayName: "large-p3.png",
+                canvasColorSpace: sRGB
+            )
+        )
+        XCTAssertEqual(decoded.readyImage.colorSpace?.name, displayP3.name)
+
+        let annotation = ImageAnnotation(
+            image: decoded.image,
+            rect: CGRect(x: 0, y: 0, width: 360, height: 360),
+            memoryLease: decoded.memoryLease,
+            readyImage: decoded.readyImage
+        )
+        var samples: [Double] = []
+        for _ in 0..<10 {
+            let context = try XCTUnwrap(makeDrawContext(side: 360, space: sRGB))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            let start = CFAbsoluteTimeGetCurrent()
+            annotation.draw(in: context, bounds: CGRect(x: 0, y: 0, width: 360, height: 360))
+            samples.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        let maxMs = samples.max() ?? .infinity
+        XCTAssertLessThan(maxMs, 16, "Wide-gamut first draw \(maxMs)ms exceeds the 16ms AC1 budget")
+        withExtendedLifetime(decoded) {}
+    }
+
+    private func makeDrawContext(side: Int, space: CGColorSpace = CGColorSpaceCreateDeviceRGB()) -> CGContext? {
         CGContext(
             data: nil,
             width: side,
             height: side,
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )
     }

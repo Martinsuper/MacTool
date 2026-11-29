@@ -56,7 +56,16 @@ final class ImageImportTests: XCTestCase {
         let raster = decoded.readyImage
         XCTAssertEqual(raster.width, 64)
         XCTAssertEqual(raster.height, 48, "The single bitmap must stay full resolution — no P2 downsampling")
-        XCTAssertEqual(raster.colorSpace, request.canvasColorSpace ?? CGColorSpaceCreateDeviceRGB())
+        let sourceDecoded = try XCTUnwrap(
+            CGImageSourceCreateImageAtIndex(
+                try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil)), 0, nil
+            )
+        )
+        XCTAssertEqual(
+            raster.colorSpace?.name,
+            sourceDecoded.colorSpace?.name,
+            "The single bitmap must keep the source color profile, not the canvas ICC space"
+        )
 
         let annotation = ImageAnnotation(
             image: decoded.image,
