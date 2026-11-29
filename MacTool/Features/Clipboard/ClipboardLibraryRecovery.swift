@@ -9,9 +9,10 @@ extension ClipboardLibrary {
     /// 当前读写路径依赖的最小表结构。未来版本只新增表或列时不影响使用。
     ///
     /// 探测必须覆盖代码真正会读写的每一列（漏掉 `fingerprint` 会让 `record()`
-    /// 在“兼容”库上失败）、FTS 表/触发器及其到 entry 的内容绑定、以及 UPSERT
-    /// 与去重依赖的单列唯一约束：结构名称相同但语义不符的库必须隔离重建，
-    /// 不能接受后再让正常写入或搜索失败。
+    /// 在“兼容”库上失败）、FTS 表/触发器及其到 entry 的内容绑定、UPSERT 与去重
+    /// 依赖的单列唯一约束，以及子表外键引用的父键唯一性（如 `entry.id` 不唯一
+    /// 会让任何 INSERT 报 "foreign key mismatch"）：结构名称相同但语义不符的库
+    /// 必须隔离重建，不能接受后再让正常写入或搜索失败。
     static func hasUsableSchema(_ database: SQLiteDatabase) throws -> Bool {
         let required: [(String, Set<String>)] = [
             ("entry", ["id", "title", "origin", "created", "last_used", "pinned", "kind", "fingerprint", "search"]),
@@ -72,12 +73,15 @@ extension ClipboardLibrary {
             }
         }
 
-        // UPSERT 依赖单列唯一约束：saveCollection/savePhrase 的 ON CONFLICT(id)
-        // 遇到没有唯一约束的 id 会抛 "does not match any PRIMARY KEY or UNIQUE
-        // constraint"；record() 则依赖 fingerprint 去重。缺任一约束都必须隔离重建，
-        // 不能接受后再让正常写入失败。
+        // 单列唯一约束：saveCollection/savePhrase 的 ON CONFLICT(id) 遇到没有
+        // 唯一约束的 id 会抛 "does not match any PRIMARY KEY or UNIQUE
+        // constraint"；record() 依赖 fingerprint 去重。更关键的是 format 与
+        // membership 的外键都指向 entry.id，父键不唯一时 SQLite 会直接报
+        // "foreign key mismatch - membership referencing entry"，任何 INSERT
+        // 都失败。缺任一约束都必须隔离重建，不能接受后再让正常写入失败。
         guard try hasUniqueColumn(in: "collection", named: "id", database: database),
               try hasUniqueColumn(in: "phrase", named: "id", database: database),
+              try hasUniqueColumn(in: "entry", named: "id", database: database),
               try hasUniqueColumn(in: "entry", named: "fingerprint", database: database) else {
             return false
         }
