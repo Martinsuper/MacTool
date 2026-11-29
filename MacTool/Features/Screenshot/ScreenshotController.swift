@@ -8,6 +8,9 @@ extension GlobalHotkeys.Name {
 
 @MainActor
 final class ScreenshotController: NSObject, Feature {
+    static private(set) var shared: ScreenshotController?
+    private var classicOverlay: OverlayWindowController?
+    private let snapshotProvider = ScreenSnapshotProvider()
     let id: FeatureID = .screenshot
     let title = String(localized: "截图")
 
@@ -23,8 +26,9 @@ final class ScreenshotController: NSObject, Feature {
     private var pinnedWindows: [NSPanel] = []
 
     func boot() {
+        Self.shared = self
         if !AppRuntime.shouldRunAppStartupSideEffects { return }
-        GlobalHotkeys.shared.onKeyDown(for: .screenshotCapture) { [weak self] in self?.beginCapture() }
+        GlobalHotkeys.shared.onKeyDown(for: .screenshotCapture) { [weak self] in self?.beginClassicCapture() }
         if isEnabled { start() }
     }
 
@@ -32,6 +36,8 @@ final class ScreenshotController: NSObject, Feature {
 
     func stop() {
         GlobalHotkeys.shared.disable(.screenshotCapture)
+        classicOverlay?.cancel()
+        classicOverlay = nil
         overlay?.close()
         overlay = nil
         captureTask?.cancel()
@@ -47,7 +53,8 @@ final class ScreenshotController: NSObject, Feature {
 
     func menuActions() -> [NSMenuItem] {
         [
-            menu("开始截图…", #selector(beginCapture)),
+            menu("开始截图…", #selector(beginClassicCapture)),
+            menu("M1 截图编辑器…", #selector(beginCapture)),
             menu("编辑剪贴板图片…", #selector(editClipboardImage)),
             menu("钉住 Finder 图片…", #selector(pinFinderImages)),
             menu("上传 Finder 文件…", #selector(uploadFinderFiles)),
@@ -62,8 +69,33 @@ final class ScreenshotController: NSObject, Feature {
         return item
     }
 
+    @objc private func beginClassicCapture() {
+        guard isEnabled else { return }
+        AppPermissions.shared.refresh()
+        guard AppPermissions.shared.screenRecording else {
+            UnifiedSettings.shared.showPermissions()
+            return
+        }
+        overlay?.close()
+        overlay = nil
+        captureTask?.cancel()
+        editorSession?.stop()
+        editor?.close()
+        classicOverlay?.cancel()
+        let controller = OverlayWindowController(snapshotProvider: snapshotProvider) { [weak self] image in
+            self?.classicOverlay = nil
+            guard let image else { return }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.writeObjects([image])
+        }
+        classicOverlay = controller
+        controller.activate()
+    }
+
     @objc private func beginCapture() {
         guard isEnabled else { return }
+        classicOverlay?.cancel()
+        classicOverlay = nil
         AppPermissions.shared.refresh()
         guard AppPermissions.shared.screenRecording else {
             UnifiedSettings.shared.showPermissions()
