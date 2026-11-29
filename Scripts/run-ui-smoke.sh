@@ -2,8 +2,10 @@
 # 固定 UI 冒烟入口：生成 Xcode 工程并以固定参数运行 MacToolUITests。
 #
 # 用法：
-#   ./Scripts/run-ui-smoke.sh                              # 运行整个 MacToolUITests
+#   ./Scripts/run-ui-smoke.sh                              # 运行整个 MacToolUITests（含 OCR/上传用例）
 #   ./Scripts/run-ui-smoke.sh testQuickPhraseManagement    # 仅运行某个用例
+#   ./Scripts/run-ui-smoke.sh testOCRResultToolsEndToEnd   # OCR 三入口端到端
+#   ./Scripts/run-ui-smoke.sh testUploadProgressAndHistoryEndToEnd
 #   ./Scripts/run-ui-smoke.sh MacToolUITests/testQuickPhraseManagement
 #
 # 单用例会被规范化为 target/class/method 三段式；若实际执行 0 条则判定失败，

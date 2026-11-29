@@ -56,7 +56,7 @@ xcodebuild -project MacTool.xcodeproj -scheme MacTool -destination 'platform=mac
 
 `./make-dmg.sh` 可生成供本机验证的临时签名包。正式包使用 `./make-dmg.sh --production`，需要 **Developer ID Application** 签名和 Apple 公证凭据。发布工作流会测试核心功能、构建通用二进制、开启 Hardened Runtime 后签名、公证并验证 DMG 与 ZIP，然后创建 GitHub Release 草稿。
 
-打包前会校验 `project.yml` 的 `MARKETING_VERSION` 与当前 `git tag`（形如 `v1.0.6`）一致；`--production` 还要求 HEAD 位于对应 tag 上。只想跑预检、不实际打包时使用 `./make-dmg.sh --dry-run`（正式发布为 `--production --dry-run`）。Release 配置启用 Hardened Runtime（Debug 保持关闭），`Scripts/sign-release.sh` 会复核签名带 `runtime` 标记，缺失时直接失败。
+打包前会校验 `project.yml` 的 `MARKETING_VERSION` 与当前 `git tag` 一致（支持 semver 预发布段，如 `v1.1.0-beta.1` 对应 `1.1.0-beta.1`）；`--production` 还要求 HEAD 位于对应 tag 上。只想跑预检、不实际打包时使用 `./make-dmg.sh --dry-run`（正式发布为 `--production --dry-run`）。Release 配置启用 Hardened Runtime（Debug 保持关闭），`Scripts/sign-release.sh` 会复核签名带 `runtime` 标记，缺失时直接失败。
 
 GitHub 的 `production` 环境需要这些 secrets。
 
