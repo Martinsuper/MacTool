@@ -204,7 +204,7 @@ final class ClipboardLibrary {
         try database.exec(searchTriggers)
     }
 
-    private static func importLibrary(_ source: URL, into target: SQLiteDatabase) throws {
+    static func importLibrary(_ source: URL, into target: SQLiteDatabase) throws {
         var snapshot = URLComponents(url: source, resolvingAgainstBaseURL: false)
         snapshot?.queryItems = [.init(name: "mode", value: "ro"), .init(name: "immutable", value: "1")]
         guard let address = snapshot?.url?.absoluteString else { throw CocoaError(.fileReadInvalidFileName) }
@@ -222,7 +222,7 @@ final class ClipboardLibrary {
                     WHEN EXISTS(SELECT 1 FROM legacy.ZHISTORYITEMCONTENT f WHERE f.ZITEM=h.Z_PK AND f.ZTYPE IN ('public.png','public.tiff','public.jpeg'))
                     THEN 'image' ELSE 'text' END
                 FROM legacy.ZHISTORYITEM h;
-                INSERT INTO format
+                INSERT INTO format (entry_id, position, uti, payload)
                 SELECT 'import-' || f.ZITEM,
                     row_number() OVER (PARTITION BY f.ZITEM, f.ZTYPE ORDER BY f.Z_PK) - 1, f.ZTYPE, f.ZVALUE
                 FROM legacy.ZHISTORYITEMCONTENT f JOIN legacy.ZHISTORYITEM h ON h.Z_PK=f.ZITEM
@@ -230,8 +230,8 @@ final class ClipboardLibrary {
                 """)
             if try exists("ZCLIPBOARDCOLLECTION"), try exists("ZCLIPBOARDCOLLECTIONMEMBERSHIP") {
                 try target.exec("""
-                    INSERT INTO collection SELECT 'import-' || Z_PK, COALESCE(ZNAME,'') FROM legacy.ZCLIPBOARDCOLLECTION;
-                    INSERT OR IGNORE INTO membership SELECT 'import-' || m.ZCOLLECTION, 'import-' || m.ZHISTORYITEM
+                    INSERT INTO collection (id, name) SELECT 'import-' || Z_PK, COALESCE(ZNAME,'') FROM legacy.ZCLIPBOARDCOLLECTION;
+                    INSERT OR IGNORE INTO membership (collection_id, entry_id) SELECT 'import-' || m.ZCOLLECTION, 'import-' || m.ZHISTORYITEM
                     FROM legacy.ZCLIPBOARDCOLLECTIONMEMBERSHIP m
                     JOIN legacy.ZCLIPBOARDCOLLECTION c ON c.Z_PK=m.ZCOLLECTION
                     JOIN legacy.ZHISTORYITEM h ON h.Z_PK=m.ZHISTORYITEM;
@@ -239,8 +239,8 @@ final class ClipboardLibrary {
             }
             if try exists("ZSHORTCUTPHRASE"), try exists("ZSHORTCUTPHRASECANDIDATE") {
                 try target.exec("""
-                    INSERT INTO phrase SELECT 'import-' || Z_PK, COALESCE(ZTRIGGER,'') FROM legacy.ZSHORTCUTPHRASE;
-                    INSERT INTO phrase_value SELECT 'import-' || v.ZPHRASE, v.Z_PK, COALESCE(v.ZCONTENT,'')
+                    INSERT INTO phrase (id, trigger) SELECT 'import-' || Z_PK, COALESCE(ZTRIGGER,'') FROM legacy.ZSHORTCUTPHRASE;
+                    INSERT INTO phrase_value (phrase_id, position, value) SELECT 'import-' || v.ZPHRASE, v.Z_PK, COALESCE(v.ZCONTENT,'')
                     FROM legacy.ZSHORTCUTPHRASECANDIDATE v JOIN legacy.ZSHORTCUTPHRASE p ON p.Z_PK=v.ZPHRASE;
                     """)
             }
@@ -287,7 +287,7 @@ final class ClipboardLibrary {
                 for (position, item) in formats.enumerated() {
                     for type in item.keys.sorted() {
                         if let data = item[type] {
-                            try database.run("INSERT INTO format VALUES (?,?,?,?)",
+                            try database.run("INSERT INTO format (entry_id, position, uti, payload) VALUES (?,?,?,?)",
                                              [.text(id), .integer(Int64(position)), .text(type), .blob(data)])
                         }
                     }
@@ -342,7 +342,7 @@ final class ClipboardLibrary {
     }
 
     func saveCollection(id: String, name: String) throws {
-        try database.run("INSERT INTO collection VALUES (?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name",
+        try database.run("INSERT INTO collection (id, name) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name",
                          [.text(id), .text(name)])
     }
 
@@ -356,7 +356,7 @@ final class ClipboardLibrary {
             if try database.scalar("SELECT count(*) FROM membership WHERE collection_id=? AND entry_id=?", arguments) > 0 {
                 try database.run("DELETE FROM membership WHERE collection_id=? AND entry_id=?", arguments)
             } else {
-                try database.run("INSERT INTO membership VALUES (?,?)", arguments)
+                try database.run("INSERT INTO membership (collection_id, entry_id) VALUES (?,?)", arguments)
             }
         }
     }
@@ -374,11 +374,11 @@ final class ClipboardLibrary {
 
     func savePhrase(_ phrase: ClipPhrase) throws {
         try database.transaction {
-            try database.run("INSERT INTO phrase VALUES (?,?) ON CONFLICT(id) DO UPDATE SET trigger=excluded.trigger",
+            try database.run("INSERT INTO phrase (id, trigger) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET trigger=excluded.trigger",
                              [.text(phrase.id), .text(phrase.trigger)])
             try database.run("DELETE FROM phrase_value WHERE phrase_id=?", [.text(phrase.id)])
             for (index, value) in phrase.values.enumerated() {
-                try database.run("INSERT INTO phrase_value VALUES (?,?,?)",
+                try database.run("INSERT INTO phrase_value (phrase_id, position, value) VALUES (?,?,?)",
                                  [.text(phrase.id), .integer(Int64(index)), .text(value)])
             }
         }
