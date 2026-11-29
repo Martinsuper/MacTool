@@ -54,6 +54,9 @@ extension ClipboardLibrary {
         }
 
         // 外键关系与当前读写路径一致，级联删除/收藏关系才不会失效。
+        // 仅核对父表/列不够：delete(entry) 与 trim() 只删父行，子表清理依赖
+        // ON DELETE CASCADE。无级联的库会被接受，随后删除报 foreign key
+        // constraint failed（code 19），必须隔离重建。
         let foreignKeys: [(String, String, String)] = [
             ("format", "entry_id", "entry"),
             ("membership", "collection_id", "collection"),
@@ -61,8 +64,12 @@ extension ClipboardLibrary {
             ("phrase_value", "phrase_id", "phrase")
         ]
         for (table, column, parent) in foreignKeys {
-            let relations = try database.rows("PRAGMA foreign_key_list(\(table))") { ($0.string(2), $0.string(3)) }
-            guard relations.contains(where: { $0.0 == parent && $0.1 == column }) else { return false }
+            let relations = try database.rows("PRAGMA foreign_key_list(\(table))") {
+                ($0.string(2), $0.string(3), $0.string(6).uppercased())
+            }
+            guard relations.contains(where: { $0.0 == parent && $0.1 == column && $0.2 == "CASCADE" }) else {
+                return false
+            }
         }
 
         // UPSERT 依赖单列唯一约束：saveCollection/savePhrase 的 ON CONFLICT(id)
@@ -86,9 +93,15 @@ extension ClipboardLibrary {
     }
 
     /// 单列唯一约束存在时，SQLite 会为其生成唯一索引（含主键的自动索引）。
+    /// 只认「唯一 + 单列」还不够：partial index（带 WHERE 子句）不能满足
+    /// saveCollection/savePhrase 的 ON CONFLICT(id)，会把库误判为可用后在
+    /// 正常写入时抛 "does not match any PRIMARY KEY or UNIQUE constraint"。
+    /// index_list 的第 5 列为 partial，必须排除。
     private static func hasUniqueColumn(in table: String, named column: String, database: SQLiteDatabase) throws -> Bool {
-        let indexes = try database.rows("PRAGMA index_list(\(table))") { ($0.string(1), $0.integer(2) != 0) }
-        for (name, unique) in indexes where unique {
+        let indexes = try database.rows("PRAGMA index_list(\(table))") {
+            ($0.string(1), $0.integer(2) != 0, $0.integer(4) == 0)
+        }
+        for (name, unique, nonPartial) in indexes where unique && nonPartial {
             let columns = try database.rows("PRAGMA index_info(\(name))") { $0.string(2) }
             if columns == [column] { return true }
         }

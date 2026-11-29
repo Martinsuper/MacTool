@@ -93,4 +93,116 @@ final class ClipboardSchemaCompatibilityTests: XCTestCase {
                            fingerprint: "fresh", limit: 10, retentionDays: 0)
         XCTAssertEqual(try library.database.scalar("SELECT count(*) FROM entry_fts WHERE entry_fts MATCH 'fresh'"), 1)
     }
+
+    func testNewerDatabaseWithPartialUniqueCollectionIDMustBeRebuilt() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let current = root.appending(path: "ClipboardLibrary.sqlite")
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(current.path, &connection), SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        // collection.id 只有 partial unique index（带 WHERE），不能满足
+        // saveCollection 的 ON CONFLICT(id)，必须隔离重建后再写入。
+        let schema = """
+            CREATE TABLE entry (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, origin TEXT NOT NULL DEFAULT '',
+                created REAL NOT NULL, last_used REAL NOT NULL, pinned INTEGER NOT NULL DEFAULT 0,
+                kind TEXT NOT NULL, fingerprint TEXT UNIQUE, search TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE format (
+                entry_id TEXT NOT NULL REFERENCES entry(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL, uti TEXT NOT NULL, payload BLOB NOT NULL
+            );
+            CREATE TABLE collection (id TEXT NOT NULL, name TEXT NOT NULL);
+            CREATE UNIQUE INDEX collection_partial_id ON collection(id) WHERE name <> '';
+            CREATE TABLE membership (
+                collection_id TEXT REFERENCES collection(id) ON DELETE CASCADE,
+                entry_id TEXT REFERENCES entry(id) ON DELETE CASCADE,
+                PRIMARY KEY (collection_id, entry_id)
+            );
+            CREATE TABLE phrase (id TEXT PRIMARY KEY, trigger TEXT NOT NULL);
+            CREATE TABLE phrase_value (
+                phrase_id TEXT REFERENCES phrase(id) ON DELETE CASCADE, position INTEGER NOT NULL, value TEXT NOT NULL
+            );
+            CREATE VIRTUAL TABLE entry_fts USING fts5(
+                search, content='entry', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
+            );
+            CREATE TRIGGER entry_ai AFTER INSERT ON entry BEGIN
+                INSERT INTO entry_fts(rowid, search) VALUES (new.rowid, new.search);
+            END;
+            CREATE TRIGGER entry_ad AFTER DELETE ON entry BEGIN
+                INSERT INTO entry_fts(entry_fts, rowid, search) VALUES ('delete', old.rowid, old.search);
+            END;
+            CREATE TRIGGER entry_au AFTER UPDATE OF search ON entry BEGIN
+                INSERT INTO entry_fts(entry_fts, rowid, search) VALUES ('delete', old.rowid, old.search);
+                INSERT INTO entry_fts(rowid, search) VALUES (new.rowid, new.search);
+            END;
+            PRAGMA user_version=9;
+            """
+        XCTAssertEqual(sqlite3_exec(connection, schema, nil, nil, nil), SQLITE_OK)
+
+        let library = try ClipboardLibrary(persistent: true, directory: root)
+        XCTAssertNotNil(library.recoveryNotice, "A partial unique index cannot satisfy ON CONFLICT(id)")
+        try library.saveCollection(id: "group", name: "分组")
+        XCTAssertEqual(try library.collections().map(\.id), ["group"])
+    }
+
+    func testNewerDatabaseWithoutForeignKeyCascadeMustBeRebuilt() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let current = root.appending(path: "ClipboardLibrary.sqlite")
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(current.path, &connection), SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        // format.entry_id 外键无 ON DELETE CASCADE：delete(entry)/trim 只删父行，
+        // 子行会残留并触发外键约束错误，必须隔离重建。
+        let schema = """
+            CREATE TABLE entry (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, origin TEXT NOT NULL DEFAULT '',
+                created REAL NOT NULL, last_used REAL NOT NULL, pinned INTEGER NOT NULL DEFAULT 0,
+                kind TEXT NOT NULL, fingerprint TEXT UNIQUE, search TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE format (
+                entry_id TEXT NOT NULL REFERENCES entry(id),
+                position INTEGER NOT NULL, uti TEXT NOT NULL, payload BLOB NOT NULL
+            );
+            CREATE INDEX format_entry ON format(entry_id);
+            CREATE TABLE collection (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+            CREATE TABLE membership (
+                collection_id TEXT REFERENCES collection(id) ON DELETE CASCADE,
+                entry_id TEXT REFERENCES entry(id) ON DELETE CASCADE,
+                PRIMARY KEY (collection_id, entry_id)
+            );
+            CREATE TABLE phrase (id TEXT PRIMARY KEY, trigger TEXT NOT NULL);
+            CREATE TABLE phrase_value (
+                phrase_id TEXT REFERENCES phrase(id) ON DELETE CASCADE, position INTEGER NOT NULL, value TEXT NOT NULL
+            );
+            CREATE VIRTUAL TABLE entry_fts USING fts5(
+                search, content='entry', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
+            );
+            CREATE TRIGGER entry_ai AFTER INSERT ON entry BEGIN
+                INSERT INTO entry_fts(rowid, search) VALUES (new.rowid, new.search);
+            END;
+            CREATE TRIGGER entry_ad AFTER DELETE ON entry BEGIN
+                INSERT INTO entry_fts(entry_fts, rowid, search) VALUES ('delete', old.rowid, old.search);
+            END;
+            CREATE TRIGGER entry_au AFTER UPDATE OF search ON entry BEGIN
+                INSERT INTO entry_fts(entry_fts, rowid, search) VALUES ('delete', old.rowid, old.search);
+                INSERT INTO entry_fts(rowid, search) VALUES (new.rowid, new.search);
+            END;
+            PRAGMA user_version=9;
+            """
+        XCTAssertEqual(sqlite3_exec(connection, schema, nil, nil, nil), SQLITE_OK)
+
+        let library = try ClipboardLibrary(persistent: true, directory: root)
+        XCTAssertNotNil(library.recoveryNotice, "A non-cascading format foreign key breaks entry deletion")
+        try library.record(title: "fresh", source: "test", kind: .text,
+                           formats: [["public.utf8-plain-text": Data("fresh".utf8)]],
+                           fingerprint: "fresh", limit: 10, retentionDays: 0)
+        let entry = try XCTUnwrap(library.entries().first)
+        try library.delete(entry)
+        XCTAssertTrue(try library.entries().isEmpty)
+    }
 }
