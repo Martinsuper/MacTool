@@ -177,6 +177,48 @@ final class ImageImportTests: XCTestCase {
         XCTAssertTrue(box.values.isEmpty, "A closed editor must receive no result at all")
     }
 
+    /// Regression for the duplicate-trigger bug: the controller used to write
+    /// the placement before asking the coordinator and then clear it when the
+    /// duplicate was rejected, silently dropping the first image.
+    func testControllerDuplicateTriggerKeepsInFlightPlacement() {
+        let firstPlacement = EditorInsertionPlacement(
+            anchor: .point(CGPoint(x: 41, y: 42)),
+            canvasBounds: CGRect(x: 0, y: 0, width: 200, height: 200),
+            imageRotation: 0,
+            geometryVersion: UUID()
+        )
+        var state = EditorImageImportState()
+        XCTAssertTrue(
+            state.begin(canBegin: true, placement: firstPlacement, reducedMotion: false),
+            "The first trigger must enter the in-progress state"
+        )
+
+        let duplicatePlacement = EditorInsertionPlacement(
+            anchor: .center,
+            canvasBounds: CGRect(x: 0, y: 0, width: 500, height: 500),
+            imageRotation: 90,
+            geometryVersion: UUID()
+        )
+        XCTAssertFalse(
+            state.begin(canBegin: false, placement: duplicatePlacement, reducedMotion: true),
+            "A duplicate must be rejected by the controller-side gate"
+        )
+        XCTAssertTrue(state.isImporting, "A rejected trigger must not clear the in-progress flag")
+        XCTAssertEqual(
+            state.placement?.geometryVersion,
+            firstPlacement.geometryVersion,
+            "A rejected trigger must not replace or clear the in-flight placement"
+        )
+        XCTAssertFalse(state.reducedMotion, "A rejected trigger must not change toolbar state")
+
+        // The original decode still commits against the original snapshot.
+        let consumed = state.consumePlacement()
+        XCTAssertEqual(consumed?.geometryVersion, firstPlacement.geometryVersion)
+        XCTAssertFalse(state.isImporting)
+        XCTAssertNil(state.placement)
+        XCTAssertNil(state.consumePlacement(), "A late result must not be applied twice")
+    }
+
     private static func describe(_ result: Result<DecodedImage, ImageImportError>) -> String {
         switch result {
         case .success: return "success"

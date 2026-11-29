@@ -165,9 +165,7 @@ class EditWindowController { // swiftlint:disable:this type_body_length
     // Trigger-time image import state (PASI-158). The coordinator owns the
     // single task; the controller only drives toolbar UI and canvas commits.
     private let importCoordinator = EditorImageImportCoordinator()
-    private var isImportingImage = false
-    private var activeImportPlacement: EditorInsertionPlacement?
-    private var reduceMotionForImport = false
+    private var importState = EditorImageImportState()
 
     private var subToolbarView: NSView?
     private var qrCodeOverlayView: QRCodeChoiceOverlayView?
@@ -2611,9 +2609,18 @@ class EditWindowController { // swiftlint:disable:this type_body_length
     /// main thread. Only value-type sources cross into the background actor.
     private func beginImageImport(source: ImageImportSource, displayName: String?) {
         guard let placement = canvasView?.captureInsertionPlacement() else { return }
-        isImportingImage = true
-        activeImportPlacement = placement
-        reduceMotionForImport = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // Ask the coordinator before touching any controller state. A duplicate
+        // trigger must not clear the placement owned by the in-flight import,
+        // otherwise its late result would be dropped and the picture lost.
+        guard importState.begin(
+            canBegin: importCoordinator.canBegin,
+            placement: placement,
+            reducedMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        ) else {
+            ScreenshotToast.show(message: L10n.imageImportInProgressWait, on: screen, duration: 0.9)
+            bringEditorToFront()
+            return
+        }
         updateImportToolbarState()
 
         let onResult: (Result<DecodedImage, ImageImportError>) -> Void = { [weak self] result in
@@ -2622,30 +2629,28 @@ class EditWindowController { // swiftlint:disable:this type_body_length
         }
         let started = importCoordinator.begin(source: source, placement: placement, onResult: onResult)
         guard started else {
-            finishImportState()
-            ScreenshotToast.show(message: L10n.imageImportInProgressWait, on: screen, duration: 0.9)
-            bringEditorToFront()
+            // Unreachable in practice: canBegin was true above on this thread.
+            // Never clear state here — an in-flight import may already own it.
+            assertionFailure("Image import coordinator rejected a trigger after canBegin returned true")
             return
         }
     }
 
-    private func finishImportState() {
-        isImportingImage = false
-        activeImportPlacement = nil
-        updateImportToolbarState()
-    }
-
     private func updateImportToolbarState() {
         toolbars.forEach {
-            $0.setImporting(isImportingImage, for: .insertImage, reducedMotion: reduceMotionForImport)
+            $0.setImporting(
+                importState.isImporting,
+                for: .insertImage,
+                reducedMotion: importState.reducedMotion
+            )
         }
     }
 
     /// Called on the main actor. The undo point is recorded against the
     /// current canvas, so annotations made during the import are preserved.
     private func finishImageImport(result: Result<DecodedImage, ImageImportError>, displayName: String?) {
-        guard let placement = activeImportPlacement else { return }
-        finishImportState()
+        guard let placement = importState.consumePlacement() else { return }
+        updateImportToolbarState()
         switch result {
         case .success(let decoded):
             selectTool(.none)
@@ -2921,8 +2926,7 @@ class EditWindowController { // swiftlint:disable:this type_body_length
         // First: invalidate any in-flight import so a late decode cannot touch
         // a canvas or toolbar that is about to be destroyed (AC4).
         importCoordinator.cancelForTearDown()
-        isImportingImage = false
-        activeImportPlacement = nil
+        importState.finish()
         finishBeautifyShadowSizeAdjustment(repositionChrome: false)
         detachWindowCapturePreparation()
         pendingWindowCaptureAction = nil
