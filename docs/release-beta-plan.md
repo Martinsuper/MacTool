@@ -2,8 +2,9 @@
 
 ## 状态
 
-**代码准备已完成，尚未打 tag、尚未触发发布。** 按 PASI-127 的执行约束，正式打 tag
-属于发布操作，需 Martin 明确确认后再执行；本文件是待确认的发布方案与留档模板。
+**代码准备已完成；经 Martin 确认已打并推送 `v1.1.0-beta.1`，首次发布 run 因
+`production` 环境缺少签名/公证密钥而失败。** 配置密钥并重跑失败步骤后即可完成签名、公证与
+Release 草稿；本文件同时保留发布方案与留档模板。
 
 ## 已完成的准备
 
@@ -31,6 +32,19 @@ xcodegen generate + xcodebuild ... -only-testing:MacToolCoreTests test
 
 未执行：本地或远端打 tag、推送 tag、触发 `release.yml`、签名/公证与 Release 草稿。
 这些都等 Martin 明确确认后按下方步骤执行。
+
+## 首次执行结果（2026-11-29，Martin 确认后）
+
+- 已打并推送 annotated tag `v1.1.0-beta.1`，指向 `b19d3bf`（PR #10 的 HEAD；PR 尚未合入 main，
+  故本次 beta 从 PR HEAD 切出，check.yml 在该提交上为 success）。
+- `release.yml` run：https://github.com/Martinsuper/MacTool/actions/runs/46223072653
+  - ✓ Verify tag matches version（预发布 tag 被版本校验接受）
+  - ✓ Build universal release（核心测试 + `arm64 x86_64` Release 构建通过）
+  - ✗ Sign and notarize DMG and ZIP：`MACTOOL_CERTIFICATE_B64: parameter null or not set`
+- 结论：代码侧流水线已打通；失败原因是 GitHub `production` environment 未配置 5 个发布密钥
+  （`MACTOOL_CERTIFICATE_B64`、`MACTOOL_CERTIFICATE_PASSWORD`、`MACTOOL_NOTARY_KEY_B64`、
+  `MACTOOL_NOTARY_KEY_ID`、`MACTOOL_NOTARY_ISSUER`；仓库与 environment secrets 列表均为空）。
+  配置后在该 run 上点击 “Re-run failed jobs” 即可复用已通过的构建步骤。
 
 ## 待确认后的执行步骤
 
