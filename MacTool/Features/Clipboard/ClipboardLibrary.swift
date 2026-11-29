@@ -38,25 +38,47 @@ final class ClipboardLibrary {
         let directory = requestedDirectory ?? Self.directory
         let current = directory.appending(path: "ClipboardLibrary.sqlite")
         location = persistent ? current : nil
+        var notice: String?
+        let opened: SQLiteDatabase
         if persistent {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             if !FileManager.default.fileExists(atPath: current.path) {
                 try Self.prepare(directory: directory, destination: current)
             }
-            database = try SQLiteDatabase(path: current.path, flags: SQLITE_OPEN_READWRITE)
-            let version = try database.scalar("PRAGMA user_version")
-            guard version <= Self.schemaVersion else { throw ClipboardDataError.incompatibleVersion }
+            // 探测连接限定在作用域内，隔离/替换数据库前先释放，避免旧连接干扰新库。
+            let version: Int64
+            let reusable: Bool
+            do {
+                let probe = try SQLiteDatabase(path: current.path, flags: SQLITE_OPEN_READWRITE)
+                version = try probe.scalar("PRAGMA user_version")
+                if version <= Self.schemaVersion {
+                    reusable = true
+                } else {
+                    reusable = (try? Self.hasUsableSchema(probe)) ?? false
+                }
+            }
+            if !reusable {
+                try Self.quarantineIncompatibleDatabase(at: current, version: version)
+                try Self.prepare(directory: directory, destination: current)
+                notice = String(localized: "剪贴板数据库版本较新且结构不兼容，原库已备份，历史记录在新库中继续。")
+            }
+            let database = try SQLiteDatabase(path: current.path, flags: SQLITE_OPEN_READWRITE)
             try database.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
-            if version < Self.schemaVersion { try Self.upgrade(database, from: version) }
+            let installed = try database.scalar("PRAGMA user_version")
+            if installed < Self.schemaVersion { try Self.upgrade(database, from: installed) }
+            opened = database
         } else {
-            database = try SQLiteDatabase(path: ":memory:", flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
-            try database.exec(Self.schema)
+            opened = try SQLiteDatabase(path: ":memory:", flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+            try opened.exec(Self.schema)
         }
+        self.database = opened
+        recoveryNotice = notice
     }
 
     static let schemaVersion: Int64 = 2
 
     var databaseURL: URL? { location }
+    private(set) var recoveryNotice: String?
 
     var fileSize: String {
         guard let location else { return "" }
@@ -362,17 +384,6 @@ final class ClipboardLibrary {
 
     func deletePhrase(_ id: String) throws {
         try database.run("DELETE FROM phrase WHERE id=?", [.text(id)])
-    }
-}
-
-enum ClipboardDataError: LocalizedError {
-    case incompatibleVersion
-    case unsupportedArchive
-    var errorDescription: String? {
-        switch self {
-        case .incompatibleVersion: "剪贴板数据库版本不受支持。"
-        case .unsupportedArchive: "剪贴板归档版本不受支持。"
-        }
     }
 }
 

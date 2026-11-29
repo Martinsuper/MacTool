@@ -75,6 +75,58 @@ final class ClipboardLibraryTests: XCTestCase {
     }
 
     @MainActor
+    func testNewerCompatibleDatabaseKeepsHistory() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let library = try ClipboardLibrary(persistent: true, directory: root)
+        let variants = [["public.utf8-plain-text": Data("kept".utf8)]]
+        try library.record(title: "kept", source: "test", kind: .text, formats: variants,
+                           fingerprint: "kept", limit: 10, retentionDays: 0)
+
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(try XCTUnwrap(library.databaseURL).path, &connection), SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        XCTAssertEqual(sqlite3_exec(connection, "PRAGMA user_version=9;", nil, nil, nil), SQLITE_OK)
+
+        let reopened = try ClipboardLibrary(persistent: true, directory: root)
+        XCTAssertNil(reopened.recoveryNotice)
+        let kept = try XCTUnwrap(reopened.entries().first)
+        XCTAssertEqual(kept.title, "kept")
+        XCTAssertEqual(try reopened.formats(id: kept.id), variants)
+        try reopened.record(title: "added", source: "test", kind: .text, formats: variants,
+                            fingerprint: "added", limit: 10, retentionDays: 0)
+        XCTAssertEqual(Set(try reopened.entries().map(\.title)), ["kept", "added"])
+    }
+
+    @MainActor
+    func testIncompatibleNewerDatabaseIsBackedUpAndRebuilt() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let current = root.appending(path: "ClipboardLibrary.sqlite")
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(current.path, &connection), SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        let schema = "CREATE TABLE future_only(x); PRAGMA user_version=9;"
+        XCTAssertEqual(sqlite3_exec(connection, schema, nil, nil, nil), SQLITE_OK)
+
+        let library = try ClipboardLibrary(persistent: true, directory: root)
+        XCTAssertNotNil(library.recoveryNotice)
+        XCTAssertTrue(try library.entries().isEmpty)
+        let backups = try FileManager.default.contentsOfDirectory(atPath: root.appending(path: "Clipboard Backups").path)
+        XCTAssertEqual(backups.count, 1, "Backup directory contents: \(backups)")
+        XCTAssertTrue(backups.first?.contains("unsupported") == true)
+        try library.record(title: "fresh", source: "test", kind: .text,
+                           formats: [["public.utf8-plain-text": Data("fresh".utf8)]],
+                           fingerprint: "fresh", limit: 10, retentionDays: 0)
+        XCTAssertEqual(try library.entries().map(\.title), ["fresh"])
+        let reopened = try ClipboardLibrary(persistent: true, directory: root)
+        XCTAssertNil(reopened.recoveryNotice)
+        XCTAssertEqual(try reopened.entries().map(\.title), ["fresh"])
+    }
+
+    @MainActor
     func testBrokenSourceDoesNotCreateAnEmptyReplacement() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
