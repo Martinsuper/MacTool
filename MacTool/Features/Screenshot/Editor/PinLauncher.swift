@@ -847,13 +847,13 @@ private final class TextPinContentView: NSView, NSTextViewDelegate {
     private func editTextImage() {
         guard commitTextEditingIfNeeded() else { return }
         guard let pinWindow,
-              let appDelegate = NSApp.delegate as? MacToolAppDelegate,
+              let controller = ScreenshotController.shared,
               let image = TextPinLayout.renderImage(for: text, size: bounds.size)
         else { return }
 
-        appDelegate.handlePinnedImageEditRequest(image) {
-            pinWindow.dismiss()
-        }
+        guard let bitmap = image.cgImagePreservingBacking() else { return }
+        pinWindow.dismiss()
+        controller.openEditor(bitmap)
     }
 }
 
@@ -1409,15 +1409,15 @@ final class PinContentView: NSView, NSDraggingSource {
     private func editPinnedImage() {
         guard let image,
               let pinWindow,
-              let appDelegate = NSApp.delegate as? MacToolAppDelegate
+              let controller = ScreenshotController.shared
         else {
             return
         }
 
         let imageForEditing = image.copy() as? NSImage ?? image
-        appDelegate.handlePinnedImageEditRequest(imageForEditing) {
-            pinWindow.dismiss()
-        }
+        guard let bitmap = imageForEditing.cgImagePreservingBacking() else { return }
+        pinWindow.dismiss()
+        controller.openEditor(bitmap)
     }
 
     private func prepareInteractivePreview(for image: NSImage?) {

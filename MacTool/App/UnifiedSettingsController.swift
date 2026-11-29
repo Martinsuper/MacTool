@@ -1,16 +1,6 @@
 import AppKit
 import SwiftUI
-import Settings
 
-/// MacTool 的统一设置窗口:一个**固定尺寸**的 SwiftUI 窗口,侧栏聚合四个功能的设置页。
-///
-/// 取代原先 sindresorhus `Settings` 包的工具栏标签页窗口——那种窗口在每次切换标签时
-/// 会把尺寸重设为当前页的 `fittingSize`,导致忽大忽小、风格割裂。这里改为自持有一个
-/// 尺寸恒定的 `NSWindow`,内容是 `NSHostingController(SettingsRootView)`,切换页面时
-/// **窗口零跳动**。
-///
-/// 公共入口 `show(_:)` 的签名保持不变(仍接受 `Settings.PaneIdentifier?`),
-/// 因此现有 8 处调用点无需改动;内部按 `rawValue` 映射到 `SettingsPaneID`。
 @MainActor
 final class UnifiedSettings {
   static let shared = UnifiedSettings()
@@ -63,29 +53,14 @@ final class UnifiedSettings {
     return window
   }
 
-  /// 打开统一设置窗口;传入 paneIdentifier 可直接跳到对应标签。
-  /// 参数类型用 `AppSettings.PaneIdentifier`(Settings 包的 typealias)以避开与
-  /// `SwiftUI.Settings` 的命名冲突;调用点仍可传 `.launcherApps` 等既有值。
-    func showPermissions() {
-        selection.pane = .permissions
-        show()
-    }
+  func showPermissions() { showPane(.permissions) }
 
-    func showScreenshot() {
-        selection.pane = .screenshotGeneral
-        show()
-    }
+  func showPane(_ pane: SettingsPaneID) {
+    selection.pane = pane
+    show()
+  }
 
-    func showAbout() {
-        selection.pane = .about
-        show()
-    }
-
-  func show(_ pane: AppSettings.PaneIdentifier? = nil) {
-    if let pane {
-      selection.pane = SettingsPaneID.pane(forLegacy: pane.rawValue)
-    }
-
+  func show() {
     window.makeKeyAndOrderFront(nil)
     window.orderFrontRegardless()
     ensureOnScreen()

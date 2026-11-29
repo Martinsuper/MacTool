@@ -1,5 +1,4 @@
 import SwiftUI
-import LaunchAtLogin
 
 struct AppOverviewView: View {
   let onOpenPermissions: () -> Void
@@ -20,7 +19,7 @@ struct AppOverviewView: View {
                        detail: "收起不常用的菜单栏图标")
       Divider()
       FeatureToggleRow(id: .screenshot, title: "截图", symbol: "camera.viewfinder",
-                       detail: "快捷键截取屏幕区域或窗口，自动进入剪贴板历史")
+                       detail: "快捷键截取屏幕区域或窗口，标注后可复制、保存或钉在桌面")
     }
     MTSettingsSection("系统权限") {
       HStack(spacing: 10) {
@@ -38,7 +37,7 @@ struct AppOverviewView: View {
       }
     }
     MTSettingsSection("启动") {
-      LaunchAtLogin.Toggle("登录时启动 MacTool")
+      LoginItemSettings()
     }
     .onAppear { permissions.refresh() }
   }

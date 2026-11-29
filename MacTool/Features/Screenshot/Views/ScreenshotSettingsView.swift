@@ -4,18 +4,17 @@
 //  截图设置页：快捷键录制与保存行为。
 
 import SwiftUI
-import KeyboardShortcuts
 
 struct ScreenshotSettingsView: View {
   @State private var savePNGToDesktop = ScreenshotSettings.savePNGToDesktop
   @State private var permissions = AppPermissions.shared
   /// 嵌入中心页时为 true：跳过自带 scaffold，只返回 sections，由 hub 统一滚动。
-  var embedded: Bool = false
+  var embedded: Bool = true
 
   @ViewBuilder
   private var sections: some View {
     MTSettingsSection("快捷键") {
-      KeyboardShortcuts.Recorder(for: .screenshotCapture)
+      HotkeyRecorder(name: .screenshotCapture)
       Text("在任意界面按下快捷键即可开始截图：悬停点击截取整个窗口，拖拽框选任意区域，Esc 或右键取消。")
         .font(.system(size: 12)).foregroundStyle(.secondary)
       Text("提示：F1–F12 单键默认被系统用作媒体键（亮度、音量等），按了不生效。请改用带修饰键的组合，或在「系统设置 → 键盘」开启「将 F1、F2 等键用作标准功能键」。")
@@ -46,8 +45,12 @@ struct ScreenshotSettingsView: View {
   var body: some View {
     if embedded {
       sections
+      ScreenshotProviderSettingsView()
     } else {
-      MTSettingsScaffold { sections }
+      MTSettingsScaffold {
+        sections
+        ScreenshotProviderSettingsView()
+      }
     }
   }
 }

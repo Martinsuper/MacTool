@@ -1,0 +1,356 @@
+import AppKit
+import SwiftUI
+import Translation
+import UniformTypeIdentifiers
+
+struct ScreenshotProviderSettingsView: View {
+    @AppStorage("ocr.provider") private var ocr = ScreenshotOCR.apple
+    @State private var editing: ProviderForm?
+    @State private var permissions = AppPermissions.shared
+
+    var body: some View {
+        MTSettingsSection("文字识别", footer: "Apple Vision 在本机识别。选择云端服务时，点击识别会将图片发送到该服务。") {
+            Picker("识别服务", selection: $ocr) {
+                ForEach(ScreenshotOCR.allCases) { Text($0.label).tag($0) }
+            }
+            if ocr != .apple { Button("配置 \(ocr.label)…") { editing = .ocr(ocr) } }
+        }
+        MTSettingsSection("翻译", footer: "使用配置的网络翻译服务时，选中的文本会发送到该服务。") {
+            ForEach(ScreenshotTranslation.allCases.filter { $0 != .apple }) { provider in
+                LabeledContent(provider.label) {
+                    Button(provider.enabled ? "已启用 · 设置…" : "配置…") { editing = .translation(provider) }
+                }
+            }
+        }
+        MTSettingsSection("图片与文件上传", footer: "仅在选择上传动作后发送数据。上传凭据存放在 macOS 钥匙串。") {
+            ForEach(ScreenshotUpload.allCases) { provider in
+                LabeledContent(provider.label) {
+                    Button(provider.isEnabled ? "已启用 · 设置…" : "配置…") { editing = .upload(provider) }
+                }
+            }
+        }
+        .sheet(item: $editing) { value in ProviderFormView(provider: value) }
+        .onAppear { permissions.refresh() }
+    }
+}
+
+private enum ProviderForm: Identifiable {
+    case ocr(ScreenshotOCR), translation(ScreenshotTranslation), upload(ScreenshotUpload)
+
+    var id: String { settings.key }
+    var title: String {
+        switch self {
+        case let .ocr(provider): provider.label
+        case let .translation(provider): provider.label
+        case let .upload(provider): provider.label
+        }
+    }
+
+    var settings: SecureProviderSettings {
+        switch self {
+        case let .ocr(provider): provider.settings
+        case let .translation(provider): provider.settings
+        case let .upload(provider): provider.settings
+        }
+    }
+
+    var enabledKey: String? {
+        switch self {
+        case .ocr: nil
+        case let .translation(provider): "translation.\(provider.rawValue).enabled"
+        case let .upload(provider): "uploader.\(provider.rawValue).enabled"
+        }
+    }
+
+    var fields: [ScreenshotUpload.Field] {
+        let key = ScreenshotUpload.Field(id: "apiKey", label: "API Key", secret: true, required: false)
+        let endpoint = ScreenshotUpload.Field(id: "endpoint", label: "接口地址", secret: false, required: false)
+        let model = ScreenshotUpload.Field(id: "model", label: "模型", secret: false, required: false)
+        return switch self {
+        case let .ocr(provider):
+            switch provider {
+            case .apple: []
+            case .openAICompatible, .ollama: [endpoint, model, key]
+            case .baidu: [key, .init(id: "secretKey", label: "Secret Key", secret: true)]
+            case .tencent: [key, .init(id: "secretKey", label: "Secret Key", secret: true),
+                            .init(id: "region", label: "地域", secret: false, required: false)]
+            case .azure: [endpoint, key]
+            case .google, .ocrSpace: [key]
+            }
+        case let .translation(provider):
+            switch provider {
+            case .apple: []
+            case .deepl, .deeplx: [endpoint, key]
+            default: [endpoint, model, key]
+            }
+        case let .upload(provider): provider.fields
+        }
+    }
+
+    func defaultValue(for field: String) -> String {
+        switch self {
+        case let .ocr(provider):
+            return field == "endpoint" ? provider.defaultAddress : (field == "region" ? "ap-guangzhou" : "")
+        case let .translation(provider):
+            return field == "endpoint" ? provider.defaultAddress : (field == "model" ? provider.defaultModel : "")
+        case .upload: return ""
+        }
+    }
+}
+
+private struct ProviderFormView: View {
+    let provider: ProviderForm
+    @Environment(\.dismiss) private var dismiss
+    @State private var values: [String: String] = [:]
+    @State private var enabled = false
+    @State private var problem: String?
+    @State private var cannotRead = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(provider.title).font(.headline)
+            if provider.enabledKey != nil { Toggle("启用服务", isOn: $enabled) }
+            ForEach(provider.fields) { field in
+                let binding = Binding(
+                    get: { values[field.id, default: ""] },
+                    set: { values[field.id] = $0 }
+                )
+                LabeledContent(field.label) {
+                    if field.secret {
+                        SecureField(field.label, text: binding).labelsHidden()
+                    } else {
+                        TextField(provider.defaultValue(for: field.id), text: binding)
+                            .accessibilityLabel(field.label)
+                    }
+                }
+            }
+            if let problem { Label(problem, systemImage: "exclamationmark.circle").foregroundStyle(.red) }
+            HStack {
+                Button("清除配置", role: .destructive) { clear() }.disabled(cannotRead)
+                Spacer()
+                Button("取消") { dismiss() }
+                Button("保存") { save() }.disabled(cannotRead).keyboardShortcut(.defaultAction)
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+        .padding(18).frame(width: 460)
+        .onAppear { load() }
+    }
+
+    private func load() {
+        do {
+            let existing = try provider.settings.load()
+            values = existing ?? [:]
+            for field in provider.fields where values[field.id] == nil {
+                values[field.id] = provider.defaultValue(for: field.id)
+            }
+            if let key = provider.enabledKey {
+                enabled = UserDefaults.standard.object(forKey: key) as? Bool ?? (existing != nil)
+            }
+        } catch {
+            problem = error.localizedDescription
+            cannotRead = true
+        }
+    }
+
+    private func save() {
+        do {
+            let fields = values.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            try provider.settings.save(fields)
+            if let key = provider.enabledKey { UserDefaults.standard.set(enabled, forKey: key) }
+            dismiss()
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    private func clear() {
+        do {
+            try provider.settings.clear()
+            if let key = provider.enabledKey { UserDefaults.standard.set(false, forKey: key) }
+            dismiss()
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+}
+
+struct ScreenshotResultView: View {
+    let text: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var provider = ScreenshotTranslation.allCases.first(where: \.enabled)
+    @AppStorage("mactool.screenshot.translationLanguage") private var language = "zh-Hans"
+    @State private var translated = ""
+    @State private var error: String?
+    @State private var busy = false
+    @State private var translateTask: Task<Void, Never>?
+
+    private let languages = [
+        ("zh-Hans", "简体中文"), ("zh-Hant", "繁體中文"), ("en", "English"),
+        ("ja", "日本語"), ("ko", "한국어"), ("fr", "Français"), ("de", "Deutsch"), ("es", "Español")
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("识别结果").font(.headline)
+            ScrollView {
+                Text(text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if ScreenshotTranslation.allCases.contains(where: \.enabled) {
+                Divider()
+                HStack {
+                    Picker("翻译服务", selection: $provider) {
+                        ForEach(ScreenshotTranslation.allCases.filter(\.enabled)) { item in
+                            Text(item.label).tag(Optional(item))
+                        }
+                    }
+                    Picker("目标语言", selection: $language) {
+                        ForEach(languages, id: \.0) { Text($0.1).tag($0.0) }
+                    }
+                    if provider == .apple {
+                        if #available(macOS 15, *) {
+                            AppleScreenshotTranslator(text: text, language: language, translation: $translated, error: $error)
+                        }
+                    } else {
+                        Button("开始翻译") { sendTranslation() }.disabled(busy || provider == nil)
+                    }
+                }
+                if busy { ProgressView().controlSize(.small) }
+                if let error { Text(error).foregroundStyle(.red) }
+                if !translated.isEmpty {
+                    ScrollView {
+                        Text(translated).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            HStack {
+                Button("复制原文") { copy(text) }
+                if !translated.isEmpty { Button("复制译文") { copy(translated) } }
+                Spacer()
+                Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+            }
+        }
+        .padding(16).frame(width: 580, height: 405)
+        .onDisappear { translateTask?.cancel() }
+        .onChange(of: provider) { translateTask?.cancel(); translated = ""; error = nil; busy = false }
+    }
+
+    private func sendTranslation() {
+        guard let provider else { return }
+        let language = language
+        busy = true
+        error = nil
+        translated = ""
+        translateTask = Task {
+            defer { busy = false }
+            do {
+                let result = try await ScreenshotServices.translate(text, into: language, provider: provider)
+                try Task.checkCancellation()
+                translated = result
+            } catch is CancellationError {
+            } catch let failure {
+                error = failure.localizedDescription
+            }
+        }
+    }
+
+    private func copy(_ value: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(value, forType: .string)
+    }
+}
+
+@available(macOS 15, *)
+private struct AppleScreenshotTranslator: View {
+    let text: String
+    let language: String
+    @Binding var translation: String
+    @Binding var error: String?
+    @State private var configuration: TranslationSession.Configuration?
+
+    var body: some View {
+        Button("开始翻译") {
+            translation = ""
+            error = nil
+            let target = Locale.Language(identifier: language)
+            if configuration?.target == target {
+                configuration?.invalidate()
+            } else {
+                configuration = TranslationSession.Configuration(source: nil, target: target)
+            }
+        }
+        .translationTask(configuration) { session in
+            do {
+                let response = try await session.translate(text)
+                translation = response.targetText
+            } catch is CancellationError {
+            } catch let failure {
+                error = failure.localizedDescription
+            }
+        }
+    }
+}
+
+struct FinderUploadPanel: View {
+    let files: [URL]
+    @State private var provider = ScreenshotUpload.ready.first
+    @State private var running: Task<Void, Never>?
+    @State private var output: [String] = []
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if ScreenshotUpload.ready.isEmpty {
+                Text("请先在截图设置中配置上传服务。")
+                Button("打开截图设置…") { UnifiedSettings.shared.showPane(.screenshotGeneral) }
+            } else {
+                Picker("上传服务", selection: $provider) {
+                    ForEach(ScreenshotUpload.ready) { Text($0.label).tag(Optional($0)) }
+                }
+                Text("将向所选服务发送 \(files.count) 个文件。").foregroundStyle(.secondary)
+                List(Array(files.enumerated()), id: \.offset) { _, url in
+                    Text(url.lastPathComponent)
+                }
+                .frame(minHeight: 125)
+                if !output.isEmpty { Text(output.joined(separator: "\n")).textSelection(.enabled) }
+                if let error { Text(error).foregroundStyle(.red) }
+                HStack {
+                    Button("开始上传") { upload() }.disabled(running != nil || provider == nil)
+                    if running != nil { Button("取消") { running?.cancel() } }
+                    if !output.isEmpty {
+                        Button("复制链接") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(output.joined(separator: "\n"), forType: .string)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(15).frame(width: 440)
+        .onDisappear { running?.cancel() }
+    }
+
+    private func upload() {
+        guard let provider else { return }
+        output = []
+        error = nil
+        running = Task {
+            defer { running = nil }
+            for url in files {
+                do {
+                    try Task.checkCancellation()
+                    let values = try url.resourceValues(forKeys: [.fileSizeKey, .contentTypeKey])
+                    guard let count = values.fileSize, count > 0, count <= 100 * 1024 * 1024 else { throw CaptureError.configuration }
+                    let data = try Data(contentsOf: url, options: .mappedIfSafe)
+                    let uploaded = try await provider.upload(data: data, name: url.lastPathComponent,
+                                                             type: values.contentType?.preferredMIMEType ?? "application/octet-stream")
+                    output.append(uploaded.absoluteString)
+                } catch is CancellationError {
+                    return
+                } catch let failure {
+                    error = "\(url.lastPathComponent) · \(failure.localizedDescription)"
+                }
+            }
+        }
+    }
+}

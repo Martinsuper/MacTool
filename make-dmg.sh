@@ -1,53 +1,101 @@
 #!/bin/bash
-# Package a finalized ad-hoc signed distribution copy, then verify the DMG copy.
 set -euo pipefail
 cd "$(dirname "$0")"
-APP_PATH="${MACTOOL_APP_PATH:-./DerivedDataRelease/Build/Products/Release/MacTool.app}"
-APP_NAME="MacTool"
-if [ ! -d "$APP_PATH" ]; then
-  echo "找不到 $APP_PATH，请先构建 Release 版。" >&2
-  exit 1
+PRODUCTION=false
+case "${1:-}" in
+  --production) PRODUCTION=true; shift ;;
+  '') ;;
+  *) echo "Usage: $0 [--production]" >&2; exit 2 ;;
+esac
+[ "$#" -eq 0 ] || { echo "Usage: $0 [--production]" >&2; exit 2; }
+
+if "$PRODUCTION"; then
+  : "${MACTOOL_SIGNING_IDENTITY:?Set a Developer ID Application identity}"
+  [ "$MACTOOL_SIGNING_IDENTITY" != - ] || { echo "A Developer ID Application identity is required" >&2; exit 1; }
+  if [ -n "${MACTOOL_NOTARY_PROFILE:-}" ]; then
+    NOTARY_ARGS=(--keychain-profile "$MACTOOL_NOTARY_PROFILE")
+  else
+    NOTARY_ARGS=(--key "${MACTOOL_NOTARY_KEY:?}" --key-id "${MACTOOL_NOTARY_KEY_ID:?}" --issuer "${MACTOOL_NOTARY_ISSUER:?}")
+  fi
+else
+  export MACTOOL_SIGNING_IDENTITY=-
 fi
-codesign --verify --deep --strict --verbose=2 "$APP_PATH"
-# The distribution is a universal binary (Apple Silicon + Intel);
-# fail before packaging if either architecture is missing.
-ARCHS_FOUND="$(lipo -archs "$APP_PATH/Contents/MacOS/$APP_NAME")"
-for arch in arm64 x86_64; do
-  case "$ARCHS_FOUND" in
-    *"$arch"*) ;;
-    *) echo "缺少 $arch 架构（实际：${ARCHS_FOUND}），请用 ARCHS=\"arm64 x86_64\" 重新构建。" >&2; exit 1 ;;
-  esac
-done
+
+APP_PATH="${MACTOOL_APP_PATH:-./DerivedDataRelease/Build/Products/Release/MacTool.app}"
+[ -d "$APP_PATH" ] || { echo "找不到 Release App: $APP_PATH" >&2; exit 1; }
+codesign --verify --deep --strict "$APP_PATH"
+lipo "$APP_PATH/Contents/MacOS/MacTool" -verify_arch arm64 x86_64
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")"
-DMG_NAME="${APP_NAME}-${VERSION}.dmg"
-ZIP_NAME="${APP_NAME}-${VERSION}.zip"
-SUMS_NAME="${APP_NAME}-${VERSION}-SHA256SUMS.txt"
+DMG_NAME="MacTool-${VERSION}.dmg"
+ZIP_NAME="MacTool-${VERSION}.zip"
+SUMS_NAME="MacTool-${VERSION}-SHA256SUMS.txt"
 WORK="$(mktemp -d)"
 MOUNT="$WORK/mount"
+APP="$WORK/staging/MacTool.app"
 MOUNTED=false
+
 cleanup() {
-  if [ "$MOUNTED" = true ]; then hdiutil detach "$MOUNT" >/dev/null || true; fi
+  if "$MOUNTED"; then hdiutil detach "$MOUNT" >/dev/null || return; fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
+
+notarize() {
+  local artifact="$1" response="$WORK/notary.json" request_id
+  if xcrun notarytool submit "$artifact" "${NOTARY_ARGS[@]}" --wait --output-format json > "$response" \
+      && [ "$(/usr/bin/plutil -extract status raw "$response")" = Accepted ]; then
+    return
+  fi
+  cat "$response" >&2
+  if request_id="$(/usr/bin/plutil -extract id raw "$response" 2>/dev/null)"; then
+    xcrun notarytool log "$request_id" "${NOTARY_ARGS[@]}" >&2 || true
+  fi
+  return 1
+}
+
 mkdir -p "$WORK/staging" "$MOUNT" "$WORK/unpacked"
-ditto "$APP_PATH" "$WORK/staging/$APP_NAME.app"
-./Scripts/sign-release.sh "$WORK/staging/$APP_NAME.app"
+ditto "$APP_PATH" "$APP"
+./Scripts/sign-release.sh "$APP"
 ln -s /Applications "$WORK/staging/Applications"
-cp docs/INSTALL.txt "$WORK/staging/安装说明.txt"
-hdiutil create -volname "$APP_NAME $VERSION" -srcfolder "$WORK/staging" -ov -format UDZO "$WORK/$DMG_NAME"
+if "$PRODUCTION"; then
+  codesign -dvv "$APP" 2>&1 | /usr/bin/grep '^Authority=Developer ID Application:'
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$WORK/notarization.zip"
+  notarize "$WORK/notarization.zip"
+  xcrun stapler staple "$APP"
+  xcrun stapler validate "$APP"
+  cp docs/INSTALL.txt "$WORK/staging/安装说明.txt"
+else
+  printf 'MacTool 本地测试包\n\n此包使用临时签名，供开发验证。\n' > "$WORK/staging/安装说明.txt"
+fi
+
+hdiutil create -volname "MacTool $VERSION" -srcfolder "$WORK/staging" -format UDZO "$WORK/$DMG_NAME"
+if "$PRODUCTION"; then
+  DMG_SIGN_ARGS=(--sign "$MACTOOL_SIGNING_IDENTITY" --timestamp)
+  if [ -n "${MACTOOL_SIGNING_KEYCHAIN:-}" ]; then
+    DMG_SIGN_ARGS+=(--keychain "$MACTOOL_SIGNING_KEYCHAIN")
+  fi
+  codesign "${DMG_SIGN_ARGS[@]}" "$WORK/$DMG_NAME"
+  notarize "$WORK/$DMG_NAME"
+  xcrun stapler staple "$WORK/$DMG_NAME"
+  xcrun stapler validate "$WORK/$DMG_NAME"
+  spctl --assess --type open --context context:primary-signature "$WORK/$DMG_NAME"
+fi
 hdiutil verify "$WORK/$DMG_NAME"
 hdiutil attach "$WORK/$DMG_NAME" -readonly -nobrowse -mountpoint "$MOUNT"
 MOUNTED=true
-# Verify the bytes actually distributed, rather than just the build directory.
-codesign --verify --deep --strict --verbose=2 "$MOUNT/$APP_NAME.app"
+codesign --verify --deep --strict --verbose=2 "$MOUNT/MacTool.app"
 hdiutil detach "$MOUNT"
 MOUNTED=false
-ditto -c -k --sequesterRsrc --keepParent "$WORK/staging/$APP_NAME.app" "$WORK/$ZIP_NAME"
+
+ditto -c -k --sequesterRsrc --keepParent "$APP" "$WORK/$ZIP_NAME"
 ditto -x -k "$WORK/$ZIP_NAME" "$WORK/unpacked"
-codesign --verify --deep --strict --verbose=2 "$WORK/unpacked/$APP_NAME.app"
-# Publish artifacts only after both round trips pass.
+codesign --verify --deep --strict --verbose=2 "$WORK/unpacked/MacTool.app"
+if "$PRODUCTION"; then
+  xcrun stapler validate "$WORK/unpacked/MacTool.app"
+  spctl --assess --type execute "$WORK/unpacked/MacTool.app"
+fi
+
 mv -f "$WORK/$DMG_NAME" "$DMG_NAME"
 mv -f "$WORK/$ZIP_NAME" "$ZIP_NAME"
 shasum -a 256 "$DMG_NAME" "$ZIP_NAME" > "$SUMS_NAME"
-echo "完成：${DMG_NAME}、${ZIP_NAME}、${SUMS_NAME}"
+printf '完成：%s、%s、%s\n' "$DMG_NAME" "$ZIP_NAME" "$SUMS_NAME"

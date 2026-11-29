@@ -416,6 +416,10 @@ class EditWindowController {
         scrollView.automaticallyAdjustsContentInsets = false
 
         let canvas = EditCanvasView(frame: NSRect(origin: .zero, size: canvasSize))
+        canvas.setAccessibilityIdentifier("screenshot-editor-canvas")
+        canvas.setAccessibilityElement(true)
+        canvas.setAccessibilityRole(.image)
+        canvas.setAccessibilityLabel("截图标注画布")
         canvas.hostSelectionView = hostSelectionView
         canvas.captureRect = captureRect
         canvas.captureScreen = screen

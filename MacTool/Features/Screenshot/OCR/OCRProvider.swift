@@ -90,17 +90,20 @@ struct OCRProviderConfig: Codable {
 /// provider retains its own settings when the selected provider changes.
 enum OCRConfigStore {
     static func load(_ kind: OCRProviderKind) -> OCRProviderConfig {
-        guard let data = UserDefaults.standard.data(forKey: key(kind)),
-              let config = try? JSONDecoder().decode(OCRProviderConfig.self, from: data) else {
+        guard let fields = try? ScreenshotOCR(rawValue: kind.rawValue)?.settings.load() else {
             return OCRProviderConfig()
         }
-        return config.normalized()
+        return OCRProviderConfig(apiKey: fields["apiKey"] ?? "", secretKey: fields["secretKey"] ?? "",
+                                 endpoint: fields["endpoint"] ?? "", model: fields["model"] ?? "",
+                                 region: fields["region"] ?? "ap-guangzhou").normalized()
     }
 
     static func save(_ config: OCRProviderConfig, for kind: OCRProviderKind) {
-        if let data = try? JSONEncoder().encode(config.normalized()) {
-            UserDefaults.standard.set(data, forKey: key(kind))
-        }
+        let config = config.normalized()
+        try? ScreenshotOCR(rawValue: kind.rawValue)?.settings.save([
+            "apiKey": config.apiKey, "secretKey": config.secretKey,
+            "endpoint": config.endpoint, "model": config.model, "region": config.region
+        ])
     }
 
     private static func key(_ kind: OCRProviderKind) -> String { "ocr.\(kind.rawValue).config" }

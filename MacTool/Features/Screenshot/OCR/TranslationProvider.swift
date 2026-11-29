@@ -305,8 +305,7 @@ enum TranslationConfigStore {
     }
 
     static func load(_ kind: TranslationProviderKind) -> TranslationConfig {
-        guard let data = UserDefaults.standard.data(forKey: configKey(for: kind)),
-              let dict = try? JSONDecoder().decode([String: String].self, from: data) else {
+        guard let dict = try? ScreenshotTranslation(rawValue: kind.rawValue)?.settings.load() else {
             return TranslationConfig()
         }
         return TranslationConfig(
@@ -322,14 +321,12 @@ enum TranslationConfigStore {
             "model": config.model.trimmingCharacters(in: .whitespacesAndNewlines),
             "endpoint": config.endpoint.trimmingCharacters(in: .whitespacesAndNewlines),
         ]
-        if let data = try? JSONEncoder().encode(dict) {
-            UserDefaults.standard.set(data, forKey: configKey(for: kind))
-        }
+        try? ScreenshotTranslation(rawValue: kind.rawValue)?.settings.save(dict)
         NotificationCenter.default.post(name: .translationConfigDidChange, object: nil)
     }
 
     static func clear(_ kind: TranslationProviderKind) {
-        UserDefaults.standard.removeObject(forKey: configKey(for: kind))
+        try? ScreenshotTranslation(rawValue: kind.rawValue)?.settings.clear()
         NotificationCenter.default.post(name: .translationConfigDidChange, object: nil)
     }
 

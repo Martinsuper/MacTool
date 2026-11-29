@@ -45,10 +45,10 @@ enum Localizer {
     /// crashing or blanking the UI.
     static func string(_ key: String) -> String {
         let lang = SCDefaults.language
-        let value = bundle(for: lang).localizedString(forKey: key, value: missing, table: nil)
+        let value = bundle(for: lang).localizedString(forKey: key, value: missing, table: "Screenshot")
         if value != missing { return value }
         if lang != .en {
-            let english = bundle(for: .en).localizedString(forKey: key, value: missing, table: nil)
+            let english = bundle(for: .en).localizedString(forKey: key, value: missing, table: "Screenshot")
             if english != missing { return english }
         }
         return key

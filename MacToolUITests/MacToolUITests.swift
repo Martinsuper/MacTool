@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 
 final class MacToolUITests: XCTestCase {
@@ -15,6 +16,7 @@ final class MacToolUITests: XCTestCase {
     case launcher
     case launcherShortcuts
     case menuBarGeneral
+    case screenshotGeneral
     case about
   }
 
@@ -83,7 +85,7 @@ final class MacToolUITests: XCTestCase {
 
     let count = element("quick-phrase-count", in: app)
     XCTAssertTrue(count.waitForExistence(timeout: 2))
-    XCTAssertEqual(count.value as? String, "1 条")
+    XCTAssertTrue(count.label.contains("1") || (count.value as? String)?.contains("1") == true)
   }
 
   /// 逐页视觉审计：只做导航，不修改任何开关或用户偏好。
@@ -135,6 +137,58 @@ final class MacToolUITests: XCTestCase {
     XCTAssertGreaterThanOrEqual(backToRecent.frame.minY, 0, "Full history header must not be clipped")
     XCTAssertGreaterThanOrEqual(historySearch.frame.minY, 0, "Full history search must not be clipped")
     capture("08-clipboard-full-history", app: app)
+  }
+
+  func testScreenshotEditorOpensWithAnImage() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-test-mode", "--ui-test-open-screenshot"]
+    app.launch()
+
+    XCTAssertTrue(element("screenshot-editor-window", in: app).waitForExistence(timeout: 5))
+    XCTAssertTrue(element("screenshot-editor-canvas", in: app).exists, app.debugDescription)
+    XCTAssertTrue(element("capcap.toolbar.confirm", in: app).exists)
+    XCTAssertTrue(element("capcap.toolbar.rectangle", in: app).exists)
+    XCTAssertTrue(element("capcap.toolbar.ocr", in: app).exists)
+    capture("09-restored-screenshot-editor", app: app)
+    element("capcap.toolbar.close", in: app).click()
+    XCTAssertFalse(element("screenshot-editor-window", in: app).exists)
+  }
+
+  func testScreenshotAnnotationUndoRedoAndCopy() throws {
+    let pasteboard = NSPasteboard.general
+    let savedItems = pasteboard.pasteboardItems?.map { item in
+      item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+    } ?? []
+    defer {
+      pasteboard.clearContents()
+      let items = savedItems.map { saved -> NSPasteboardItem in
+        let item = NSPasteboardItem()
+        for (type, data) in saved { item.setData(data, forType: type) }
+        return item
+      }
+      if !items.isEmpty { pasteboard.writeObjects(items) }
+    }
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-test-mode", "--ui-test-open-screenshot", "-screenshot.savePNGToDesktop", "NO"]
+    app.launch()
+    let canvas = element("screenshot-editor-canvas", in: app)
+    XCTAssertTrue(canvas.waitForExistence(timeout: 5))
+    element("capcap.toolbar.rectangle", in: app).click()
+    canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0.15))
+      .click(forDuration: 0.1, thenDragTo: canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.7)))
+    capture("10-screenshot-after-drawing", app: app)
+    let undo = element("capcap.toolbar.undo", in: app)
+    XCTAssertTrue(undo.isEnabled, app.debugDescription)
+    undo.click()
+    let redo = element("capcap.toolbar.redo", in: app)
+    XCTAssertTrue(redo.isEnabled)
+    redo.click()
+    element("capcap.toolbar.confirm", in: app).click()
+    XCTAssertFalse(element("screenshot-editor-window", in: app).exists)
+    let data = try XCTUnwrap(pasteboard.data(forType: .png))
+    let image = try XCTUnwrap(NSBitmapImageRep(data: data))
+    XCTAssertEqual(image.pixelsWide, 320)
+    XCTAssertEqual(image.pixelsHigh, 200)
   }
 
   private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {

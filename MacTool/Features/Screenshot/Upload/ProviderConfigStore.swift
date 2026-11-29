@@ -13,22 +13,19 @@ enum ProviderConfigStore {
     }
 
     static func load(kind: UploadProviderKind) -> ProviderConfig? {
-        guard let data = UserDefaults.standard.data(forKey: configKey(for: kind)),
-              let dict = try? JSONDecoder().decode([String: String].self, from: data) else {
+        guard let dict = try? ScreenshotUpload(rawValue: kind.rawValue)?.settings.load() else {
             return nil
         }
         return ProviderConfig(kind: kind, fields: dict)
     }
 
     static func save(_ config: ProviderConfig) {
-        if let data = try? JSONEncoder().encode(config.fields) {
-            UserDefaults.standard.set(data, forKey: configKey(for: config.kind))
-        }
+        try? ScreenshotUpload(rawValue: config.kind.rawValue)?.settings.save(config.fields)
         NotificationCenter.default.post(name: .uploadProvidersDidChange, object: nil)
     }
 
     static func clear(kind: UploadProviderKind) {
-        UserDefaults.standard.removeObject(forKey: configKey(for: kind))
+        try? ScreenshotUpload(rawValue: kind.rawValue)?.settings.clear()
         NotificationCenter.default.post(name: .uploadProvidersDidChange, object: nil)
     }
 

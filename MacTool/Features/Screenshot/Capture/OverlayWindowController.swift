@@ -147,7 +147,8 @@ class OverlayWindowController {
         self.presetImage = presetImage
         self.snapshotProvider = ScreenSnapshotProvider()
         self.windowSnapshotLoader = { WindowDetector.snapshot(primaryScreenArea: $0) }
-        self.windowImageLoader = WindowCaptureSource.makeLoader()
+        // Editing an existing image must not enumerate or capture the screen.
+        self.windowImageLoader = { _, _ in nil }
         self.snapshotTimeout = 8
         self.windowCaptureTimeout = 2
         self.onComplete = onComplete
@@ -226,8 +227,8 @@ class OverlayWindowController {
             ] as? CGDirectDisplayID else { continue }
             preparedOverlayPanels[displayID] = OverlayPanelPool.shared.lease(for: screen)
         }
-        startWindowEnumeration(generation: generation)
         if shouldCaptureSnapshots {
+            startWindowEnumeration(generation: generation)
             startSnapshotCapture(targets: targets, generation: generation)
         }
         scheduleOverlayPresentation(generation: generation)
@@ -368,6 +369,7 @@ class OverlayWindowController {
             let window = displayID.flatMap { preparedOverlayPanels.removeValue(forKey: $0) }
                 ?? OverlayPanelPool.shared.lease(for: screen)
             let surfacePresentationToken = window.surfacePresentationToken
+            window.identifier = NSUserInterfaceItemIdentifier("screenshot-editor-window")
             window.level = .screenSaver
             window.isOpaque = false
             window.backgroundColor = .clear
@@ -1035,14 +1037,7 @@ extension OverlayWindowController: SelectionViewDelegate {
         guard !sessionEnded else { return }
         tearDown()
         onComplete(nil)
-        Notifier.notify(
-            body: NSLocalizedString(
-                "screenshot_capture_failed",
-                value: "截图失败。请检查“屏幕录制”权限后重试。",
-                comment: "Screenshot capture failure notification"
-            ),
-            sound: nil
-        )
+        ScreenshotToast.show(message: "截图失败。请检查“屏幕录制”权限后重试。")
     }
 
     private func showEditor(
