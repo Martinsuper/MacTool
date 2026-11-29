@@ -1,3 +1,6 @@
+// Classic screenshot module restored from v1.0.6: its pre-existing size/complexity
+// predates the M0 lint baseline. Structural refactor tracked as follow-up.
+// swiftlint:disable file_length
 //  Adapted from capcap (https://github.com/realskyrin/capcap) — MIT License
 //  Copyright (c) 2026 realskyrin
 import AppKit
@@ -20,7 +23,7 @@ enum EditTool {
     case scrollCapture
 }
 
-class EditCanvasView: NSView {
+class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
     private static let fallbackShapePreviewSeed: UInt64 = 0xC0DEC0DEC0DEC0DE
 
     var captureRect: CGRect?
@@ -439,14 +442,14 @@ class EditCanvasView: NSView {
     /// magnifier source / resize). The original annotation is captured so
     /// escape-style cancellations (e.g. tool switch mid-drag) can restore it
     /// cleanly.
-    private struct HandleDragState {
-        enum Kind {
-            case rotate, curve, tip, textCalloutTip, secondTextCalloutTip
-            case magnifierSource, arrowStart, arrowEnd
-            case resize(ResizeAnchor)
-        }
+    private enum HandleDragKind {
+        case rotate, curve, tip, textCalloutTip, secondTextCalloutTip
+        case magnifierSource, arrowStart, arrowEnd
+        case resize(ResizeAnchor)
+    }
 
-        let kind: Kind
+    private struct HandleDragState {
+        let kind: HandleDragKind
         let index: Int
         let original: Annotation
         let startMouse: NSPoint
@@ -1125,6 +1128,7 @@ class EditCanvasView: NSView {
 
     // MARK: - Mouse Events
 
+// swiftlint:disable:next cyclomatic_complexity function_body_length
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         defer { updateMarkerPreview(at: point) }
@@ -1389,6 +1393,7 @@ class EditCanvasView: NSView {
         }
     }
 
+// swiftlint:disable:next cyclomatic_complexity function_body_length
     override func mouseUp(with event: NSEvent) {
         if marqueeSelection != nil {
             updateMarqueeSelection(to: convert(event.locationInWindow, from: nil))
@@ -1678,6 +1683,7 @@ class EditCanvasView: NSView {
 
     // MARK: - Drawing
 
+// swiftlint:disable:next cyclomatic_complexity function_body_length
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
 
@@ -2212,10 +2218,8 @@ class EditCanvasView: NSView {
 
     /// Topmost annotation under `point` that the user can grab.
     private func hitTestAnnotation(at point: NSPoint) -> Int? {
-        for i in annotations.indices.reversed() {
-            if annotations[i].containsPoint(point) {
-                return i
-            }
+        for i in annotations.indices.reversed() where annotations[i].containsPoint(point) {
+            return i
         }
         return nil
     }
@@ -2838,6 +2842,7 @@ class EditCanvasView: NSView {
         context.restoreGState()
     }
 
+// swiftlint:disable:next function_body_length
     private func drawSelectionHandles(for annotation: Annotation, in context: CGContext) {
         // 1. Dashed selection box — rotated with the annotation so it stays
         // wrapped around the visible content at any angle.
@@ -3170,7 +3175,7 @@ class EditCanvasView: NSView {
         rotated(anchor.point(in: annotation.boundingRect), for: annotation)
     }
 
-    private func hitTestSelectionHandle(at point: NSPoint) -> HandleDragState.Kind? {
+    private func hitTestSelectionHandle(at point: NSPoint) -> HandleDragKind? {
         guard
             selectedIndexes.count == 1,
             let idx = selectedIndex,
@@ -3260,6 +3265,7 @@ class EditCanvasView: NSView {
         )
     }
 
+// swiftlint:disable:next cyclomatic_complexity function_body_length
     private func applyHandleDrag(state: HandleDragState, currentMouse: NSPoint) {
         guard state.index < annotations.count else { return }
 
@@ -4044,14 +4050,14 @@ class EditCanvasView: NSView {
     private static func isSelectionDeleteKey(_ event: NSEvent) -> Bool {
         let blockedModifiers: NSEvent.ModifierFlags = [.command, .control, .option]
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard modifiers.intersection(blockedModifiers).isEmpty else { return false }
+        guard modifiers.isDisjoint(with: blockedModifiers) else { return false }
         return event.keyCode == 51 || event.keyCode == 117
     }
 
     private static func selectionNudgeDelta(for event: NSEvent) -> NSPoint? {
         let blockedModifiers: NSEvent.ModifierFlags = [.command, .control, .option]
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard modifiers.intersection(blockedModifiers).isEmpty else { return nil }
+        guard modifiers.isDisjoint(with: blockedModifiers) else { return nil }
 
         let step: CGFloat = 1
         switch event.keyCode {

@@ -1,3 +1,6 @@
+// Classic screenshot module restored from v1.0.6: its pre-existing size/complexity
+// predates the M0 lint baseline. Structural refactor tracked as follow-up.
+// swiftlint:disable file_length
 //  WindowEffects.swift
 //  MacTool
 //
@@ -11,7 +14,7 @@ import QuartzCore
 /// shape of a real macOS window, borrowing the WindowServer alpha silhouette
 /// when available. Applied only to single-window screenshots, never to
 /// free-drag regions.
-enum WindowEffects {
+enum WindowEffects { // swiftlint:disable:this type_body_length
     /// Fallback corner radius when a real WindowServer alpha mask is not
     /// available. Normal clicked-window captures use the system-provided mask
     /// instead, because macOS varies the actual corner shape by OS/window style.
@@ -529,9 +532,14 @@ enum WindowEffects {
         )
     }
 
-    private static func shadowOutsets(
-        for layers: [ShadowLayer]
-    ) -> (left: CGFloat, right: CGFloat, top: CGFloat, bottom: CGFloat) {
+    private struct ShadowOutsets {
+        let left: CGFloat
+        let right: CGFloat
+        let top: CGFloat
+        let bottom: CGFloat
+    }
+
+    private static func shadowOutsets(for layers: [ShadowLayer]) -> ShadowOutsets {
         var left: CGFloat = 0
         var right: CGFloat = 0
         var top: CGFloat = 0
@@ -545,7 +553,7 @@ enum WindowEffects {
             bottom = max(bottom, fringe + max(-layer.offset.height, 0))
         }
 
-        return (left, right, top, bottom)
+        return ShadowOutsets(left: left, right: right, top: top, bottom: bottom)
     }
 
     private static func shadowFringe(forBlur blur: CGFloat) -> CGFloat {

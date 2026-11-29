@@ -11,10 +11,8 @@ enum AliyunOSSUploader: UploaderProtocol {
     static let kind: UploadProviderKind = .aliyun
 
     static func validate(_ config: ProviderConfig) -> String? {
-        for key in ["accessKeyId", "accessKeySecret", "bucket", "area"] {
-            if config.nonEmpty(key) == nil {
-                return L10n.missingField(key)
-            }
+        for key in ["accessKeyId", "accessKeySecret", "bucket", "area"] where config.nonEmpty(key) == nil {
+            return L10n.missingField(key)
         }
         return nil
     }

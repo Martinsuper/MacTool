@@ -1,3 +1,6 @@
+// Classic screenshot module restored from v1.0.6: its pre-existing size/complexity
+// predates the M0 lint baseline. Structural refactor tracked as follow-up.
+// swiftlint:disable file_length
 //  Adapted from capcap (https://github.com/realskyrin/capcap) — MIT License
 //  Copyright (c) 2026 realskyrin
 import AppKit
@@ -1223,7 +1226,7 @@ private enum PinInteractivePreviewRenderer {
     }
 }
 
-final class PinContentView: NSView, NSDraggingSource {
+final class PinContentView: NSView, NSDraggingSource { // swiftlint:disable:this type_body_length
     var image: NSImage? {
         didSet {
             prepareInteractivePreview(for: image)

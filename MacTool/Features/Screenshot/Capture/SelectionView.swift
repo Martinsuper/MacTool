@@ -1,3 +1,6 @@
+// Classic screenshot module restored from v1.0.6: its pre-existing size/complexity
+// predates the M0 lint baseline. Structural refactor tracked as follow-up.
+// swiftlint:disable file_length
 //  SelectionView.swift
 //  MacTool
 //
@@ -29,7 +32,7 @@ extension SelectionViewDelegate {
     func selectionDidChange(rect: NSRect, inView view: NSView) {}
 }
 
-class SelectionView: NSView {
+class SelectionView: NSView { // swiftlint:disable:this type_body_length
     weak var delegate: SelectionViewDelegate?
     var onFirstDrawCompleted: (() -> Void)?
     var onFirstFramePresented: (() -> Void)?
@@ -339,7 +342,7 @@ class SelectionView: NSView {
 
         case .move:
             NSCursor.arrow.set()
-            guard let _ = selectionRect else { return }
+            guard selectionRect != nil else { return }
             let dx = point.x - dragStart.x
             let dy = point.y - dragStart.y
             var newRect = dragOriginalRect.offsetBy(dx: dx, dy: dy)

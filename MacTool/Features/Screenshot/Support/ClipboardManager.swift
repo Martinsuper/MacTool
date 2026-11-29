@@ -83,6 +83,7 @@ final class ClipboardTextHistoryMonitor: NSObject {
     private var timer: Timer?
     private var lastChangeCount = 0
     private var isStarted = false
+    private var cacheSettingObserver: NSObjectProtocol?
 
     init(pasteboard: NSPasteboard = .general) {
         self.pasteboard = pasteboard
@@ -90,7 +91,9 @@ final class ClipboardTextHistoryMonitor: NSObject {
     }
 
     deinit {
-        NotificationCenter.default.removeObserver(self)
+        if let observer = cacheSettingObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         timer?.invalidate()
     }
 
@@ -98,23 +101,27 @@ final class ClipboardTextHistoryMonitor: NSObject {
         guard !isStarted else { return }
         isStarted = true
         lastChangeCount = pasteboard.changeCount
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(cacheSettingChanged),
-            name: .clipboardTextCacheEnabledDidChange,
-            object: nil
-        )
+        cacheSettingObserver = NotificationCenter.default.addObserver(
+            forName: .clipboardTextCacheEnabledDidChange,
+            object: nil,
+            queue: nil
+        ) { [weak self] _ in
+            self?.cacheSettingChanged()
+        }
         updateTimerState()
     }
 
     func stop() {
         guard isStarted else { return }
         isStarted = false
-        NotificationCenter.default.removeObserver(self)
+        if let observer = cacheSettingObserver {
+            NotificationCenter.default.removeObserver(observer)
+            cacheSettingObserver = nil
+        }
         stopTimer()
     }
 
-    @objc private func cacheSettingChanged() {
+    private func cacheSettingChanged() {
         lastChangeCount = pasteboard.changeCount
         updateTimerState()
     }

@@ -1,9 +1,12 @@
+// Classic screenshot module restored from v1.0.6: its pre-existing size/complexity
+// predates the M0 lint baseline. Structural refactor tracked as follow-up.
+// swiftlint:disable file_length
 import Carbon
 //  Adapted from capcap (https://github.com/realskyrin/capcap) — MIT License
 //  Copyright (c) 2026 realskyrin
 import Cocoa
 
-final class HotkeyManager {
+final class HotkeyManager { // swiftlint:disable:this type_body_length
     static let shared = HotkeyManager()
 
     private(set) var isRecording: Bool = false
@@ -998,6 +1001,7 @@ final class HotkeyManager {
         case historyPanel
     }
 
+    // swiftlint:disable cyclomatic_complexity function_body_length
     /// Returns a localized message describing the existing binding a candidate
     /// `(keyCode, modifiers)` would collide with, or nil when it is free to
     /// assign. `slot` is the function being edited and is excluded from the
@@ -1214,8 +1218,11 @@ final class HotkeyManager {
         return nil
     }
 
+    // swiftlint:enable cyclomatic_complexity function_body_length
+
     // MARK: - Event handler
 
+// swiftlint:disable:next cyclomatic_complexity
     private func installEventHandlerIfNeeded() {
         guard eventHandlerRef == nil else { return }
         var spec = EventTypeSpec(

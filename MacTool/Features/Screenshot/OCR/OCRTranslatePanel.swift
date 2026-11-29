@@ -1,3 +1,6 @@
+// Classic screenshot module restored from v1.0.6: its pre-existing size/complexity
+// predates the M0 lint baseline. Structural refactor tracked as follow-up.
+// swiftlint:disable file_length
 import AppKit
 //  Adapted from capcap (https://github.com/realskyrin/capcap) — MIT License
 //  Copyright (c) 2026 realskyrin
@@ -495,10 +498,9 @@ final class OCRLineSelectionOverlayView: NSView {
     }
 
     private func lineIndex(at point: NSPoint, in imageRect: NSRect) -> Int? {
-        for index in lines.indices.reversed() {
-            if lineHitRect(at: index, in: imageRect).contains(point) {
-                return index
-            }
+        for index in lines.indices.reversed()
+            where lineHitRect(at: index, in: imageRect).contains(point) {
+            return index
         }
         return nil
     }
@@ -1318,7 +1320,7 @@ private final class DictionaryResultView: NSView {
 
 /// Floating dialog shown after text recognition or screenshot translation.
 /// It stays centered near the top of the target screen.
-final class OCRTranslatePanel: NSPanel, NSTextViewDelegate {
+final class OCRTranslatePanel: NSPanel, NSTextViewDelegate { // swiftlint:disable:this type_body_length
     private enum Mode {
         case textRecognition
         case screenshotTranslation

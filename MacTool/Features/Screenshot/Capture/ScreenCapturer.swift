@@ -126,10 +126,9 @@ struct ScreenCapturer {
 
         guard drewImage else { return false }
 
-        for index in stride(from: 3, to: rgba.count, by: bytesPerPixel) {
-            if rgba[index] > alphaThreshold {
-                return false
-            }
+        for index in stride(from: 3, to: rgba.count, by: bytesPerPixel)
+            where rgba[index] > alphaThreshold {
+            return false
         }
         return true
     }

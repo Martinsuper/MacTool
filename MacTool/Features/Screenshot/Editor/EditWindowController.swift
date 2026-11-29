@@ -1,3 +1,6 @@
+// Classic screenshot module restored from v1.0.6: its pre-existing size/complexity
+// predates the M0 lint baseline. Structural refactor tracked as follow-up.
+// swiftlint:disable file_length
 //  Adapted from capcap (https://github.com/realskyrin/capcap) — MIT License
 //  Copyright (c) 2026 realskyrin
 import AppKit
@@ -148,7 +151,7 @@ enum FixedImageCropRenderer {
     }
 }
 
-class EditWindowController {
+class EditWindowController { // swiftlint:disable:this type_body_length
     private var canvasView: EditCanvasView?
     private var beautifyContainerView: BeautifyContainerView?
     private var canvasScrollView: EditorScrollView?
@@ -523,6 +526,7 @@ class EditWindowController {
     }
 
     @discardableResult
+// swiftlint:disable:next cyclomatic_complexity
     private func performToolbarItem(
         _ item: ToolbarItemID,
         togglesSelectedTool: Bool
@@ -899,6 +903,7 @@ class EditWindowController {
         currentShapeStrokeStyle = .standard
     }
 
+// swiftlint:disable:next function_body_length
     private func showSubToolbar(for tool: EditTool) {
         dismissEmojiPopover()
         dismissBeautifyPresetPopover()
@@ -2701,7 +2706,7 @@ class EditWindowController {
 
         guard !isScrollCaptureBusy,
               !isCropping,
-              event.modifierFlags.intersection([.command, .shift]).isEmpty,
+              event.modifierFlags.isDisjoint(with: [.command, .shift]),
               hostSelectionView.selectionLocked,
               hostSelectionView.selectionInteractionEnabled,
               event.window === hostSelectionView.window
@@ -2766,7 +2771,7 @@ class EditWindowController {
         guard isCropping else { return false }
         let blockedModifiers: NSEvent.ModifierFlags = [.command, .control, .option]
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard modifiers.intersection(blockedModifiers).isEmpty else { return false }
+        guard modifiers.isDisjoint(with: blockedModifiers) else { return false }
 
         switch Int(event.keyCode) {
         case kVK_Return, kVK_ANSI_KeypadEnter:
@@ -4500,6 +4505,7 @@ private class ColorSizeSubToolbar: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+// swiftlint:disable:next function_body_length
     private func setup() {
         var x = Self.leadingPad
         let midY = bounds.midY

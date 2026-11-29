@@ -11,10 +11,8 @@ enum QiniuUploader: UploaderProtocol {
     static let kind: UploadProviderKind = .qiniu
 
     static func validate(_ config: ProviderConfig) -> String? {
-        for key in ["accessKey", "secretKey", "bucket", "domain"] {
-            if config.nonEmpty(key) == nil {
-                return L10n.missingField(key)
-            }
+        for key in ["accessKey", "secretKey", "bucket", "domain"] where config.nonEmpty(key) == nil {
+            return L10n.missingField(key)
         }
         return nil
     }
@@ -62,17 +60,17 @@ enum QiniuUploader: UploaderProtocol {
         let boundary = "----capcap-\(UUID().uuidString)"
         var body = Data()
         func addField(_ name: String, _ value: String) {
-            body.append("--\(boundary)\r\n".data(using: .utf8)!)
-            body.append("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".data(using: .utf8)!)
-            body.append("\(value)\r\n".data(using: .utf8)!)
+            body.append(Data("--\(boundary)\r\n".utf8))
+            body.append(Data("Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n".utf8))
+            body.append(Data("\(value)\r\n".utf8))
         }
         addField("key", key)
         addField("token", token)
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: \(contentType)\r\n\r\n".data(using: .utf8)!)
+        body.append(Data("--\(boundary)\r\n".utf8))
+        body.append(Data("Content-Disposition: form-data; name=\"file\"; filename=\"\(fileName)\"\r\n".utf8))
+        body.append(Data("Content-Type: \(contentType)\r\n\r\n".utf8))
         body.append(data)
-        body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
 
         var req = URLRequest(url: url)
         req.httpMethod = "POST"

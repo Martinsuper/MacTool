@@ -1,3 +1,6 @@
+// Classic screenshot module restored from v1.0.6: its pre-existing size/complexity
+// predates the M0 lint baseline. Structural refactor tracked as follow-up.
+// swiftlint:disable file_length
 //  OverlayWindowController.swift
 //  MacTool
 //
@@ -21,7 +24,7 @@ struct CaptureResult {
 /// snapshots, runs window hover detection, and hosts the annotation editor
 /// over the completed selection. One instance drives one capture session;
 /// create a new instance for the next capture.
-class OverlayWindowController {
+class OverlayWindowController { // swiftlint:disable:this type_body_length
     typealias WindowSnapshotLoader = @Sendable (CGFloat) -> Result<[DetectedWindow], WindowDetectionError>
 
     private var windows: [NSWindow] = []
@@ -497,6 +500,7 @@ class OverlayWindowController {
         )
     }
 
+// swiftlint:disable:next cyclomatic_complexity
     private func installEventMonitors() {
         escLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self else { return event }
@@ -705,7 +709,7 @@ extension OverlayWindowController: SelectionViewDelegate {
     func selectionDidStart(reason: SelectionStartReason) {}
 
     func selectionDidChange(rect: NSRect, inView view: NSView) {
-        guard let _ = view.window else { return }
+        guard view.window != nil else { return }
         let screenRect = convertToScreenRect(rect, view: view)
         let cgRect = convertToCGRect(screenRect)
         if let context = activeEditorContext {

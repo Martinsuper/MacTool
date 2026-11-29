@@ -145,10 +145,9 @@ enum TranslationService {
         config: TranslationConfig
     ) async -> Error? {
         do {
-            for try await delta in stream(text: "hello", target: .chinese, kind: kind, config: config) {
-                if !delta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return nil // translated text arrived — credentials work
-                }
+            for try await delta in stream(text: "hello", target: .chinese, kind: kind, config: config)
+                where !delta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return nil // translated text arrived — credentials work
             }
             return TranslationError.badResponse
         } catch {

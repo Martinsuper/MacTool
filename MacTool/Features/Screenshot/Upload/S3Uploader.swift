@@ -16,10 +16,8 @@ enum S3Uploader: UploaderProtocol {
     static let kind: UploadProviderKind = .s3
 
     static func validate(_ config: ProviderConfig) -> String? {
-        for key in ["accessKeyId", "secretAccessKey", "bucket", "region"] {
-            if config.nonEmpty(key) == nil {
-                return L10n.missingField(key)
-            }
+        for key in ["accessKeyId", "secretAccessKey", "bucket", "region"] where config.nonEmpty(key) == nil {
+            return L10n.missingField(key)
         }
         return nil
     }
@@ -73,7 +71,7 @@ enum S3Uploader: UploaderProtocol {
             publicURL = u
         }
 
-        S3Common.put(
+        S3Common.put(S3Common.PutRequest(
             data: data,
             host: host,
             canonicalURI: canonicalURI,
@@ -84,6 +82,6 @@ enum S3Uploader: UploaderProtocol {
             publicURL: publicURL,
             progress: progress,
             completion: completion
-        )
+        ))
     }
 }

@@ -133,44 +133,46 @@ enum S3Common {
         return URL(string: "\(base)/\(encodedKey)")
     }
 
+    struct PutRequest {
+        let data: Data
+        let host: String
+        let canonicalURI: String
+        let region: String
+        let accessKeyId: String
+        let secretAccessKey: String
+        let contentType: String
+        let publicURL: URL
+        let progress: (Double) -> Void
+        let completion: (Result<URL, Error>) -> Void
+    }
+
     /// Signs and PUTs `data` to an S3-style location, reporting `publicURL` on success.
-    static func put(
-        data: Data,
-        host: String,
-        canonicalURI: String,
-        region: String,
-        accessKeyId: String,
-        secretAccessKey: String,
-        contentType: String,
-        publicURL: URL,
-        progress: @escaping (Double) -> Void,
-        completion: @escaping (Result<URL, Error>) -> Void
-    ) {
+    static func put(_ request: PutRequest) {
         guard let req = AWSV4Signer.signedPutRequest(
-            host: host,
-            canonicalURI: canonicalURI,
-            region: region,
-            accessKeyId: accessKeyId,
-            secretAccessKey: secretAccessKey,
-            payload: data,
-            contentType: contentType
+            host: request.host,
+            canonicalURI: request.canonicalURI,
+            region: request.region,
+            accessKeyId: request.accessKeyId,
+            secretAccessKey: request.secretAccessKey,
+            payload: request.data,
+            contentType: request.contentType
         ) else {
-            completion(.failure(UploadError.invalidConfig("bad endpoint")))
+            request.completion(.failure(UploadError.invalidConfig("bad endpoint")))
             return
         }
 
         let client = UploadHTTPClient()
-        client.upload(request: req, body: data, progress: progress) { result in
+        client.upload(request: req, body: request.data, progress: request.progress) { result in
             withExtendedLifetime(client) {
                 switch result {
                 case .failure(let err):
-                    completion(.failure(err))
+                    request.completion(.failure(err))
                 case .success(let (body, response)):
                     if (200..<300).contains(response.statusCode) {
-                        completion(.success(publicURL))
+                        request.completion(.success(request.publicURL))
                     } else {
                         let msg = String(data: body, encoding: .utf8) ?? "HTTP \(response.statusCode)"
-                        completion(.failure(UploadError.server(response.statusCode, msg)))
+                        request.completion(.failure(UploadError.server(response.statusCode, msg)))
                     }
                 }
             }

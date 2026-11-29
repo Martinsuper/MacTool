@@ -1,3 +1,6 @@
+// Classic screenshot module restored from v1.0.6: its pre-existing size/complexity
+// predates the M0 lint baseline. Structural refactor tracked as follow-up.
+// swiftlint:disable file_length
 //  Adapted from capcap (https://github.com/realskyrin/capcap) — MIT License
 //  Copyright (c) 2026 realskyrin
 import AppKit
@@ -182,7 +185,7 @@ private func distanceFrom(_ point: NSPoint, toSegmentFrom start: NSPoint, to end
     return hypot(point.x - closest.x, point.y - closest.y)
 }
 
-private enum ShapeDrawing {
+private enum ShapeDrawing { // swiftlint:disable:this type_body_length
     static func fillRect(_ rect: NSRect, color: NSColor, lineWidth: CGFloat, fillMode: ShapeFillMode, strokeStyle: ShapeStrokeStyle, roughStyle: RoughShapeStyle, in context: CGContext) {
         guard fillMode.isFilled else { return }
         context.saveGState()
@@ -765,7 +768,7 @@ struct PenAnnotation: Annotation {
     }
 
     func translated(by delta: NSPoint) -> Annotation {
-        let copy = path.copy() as! NSBezierPath
+        let copy = path.copy() as? NSBezierPath ?? path
         var transform = AffineTransform.identity
         transform.translate(x: delta.x, y: delta.y)
         copy.transform(using: transform)
@@ -837,7 +840,7 @@ struct MarkerAnnotation: Annotation {
     }
 
     func translated(by delta: NSPoint) -> Annotation {
-        let copy = path.copy() as! NSBezierPath
+        let copy = path.copy() as? NSBezierPath ?? path
         var transform = AffineTransform.identity
         transform.translate(x: delta.x, y: delta.y)
         copy.transform(using: transform)
@@ -1023,7 +1026,14 @@ struct MagnifierAnnotation: Annotation {
         max(12, min(24, lensRadius * 0.14))
     }
 
-    private var detachedSourceGeometry: (source: NSPoint, start: NSPoint, end: NSPoint, indicatorRadius: CGFloat)? {
+    private struct DetachedSourceGeometry {
+        let source: NSPoint
+        let start: NSPoint
+        let end: NSPoint
+        let indicatorRadius: CGFloat
+    }
+
+    private var detachedSourceGeometry: DetachedSourceGeometry? {
         guard let source = sourceCenter else { return nil }
         let dx = source.x - center.x
         let dy = source.y - center.y
@@ -1033,7 +1043,7 @@ struct MagnifierAnnotation: Annotation {
 
         let ux = dx / distance
         let uy = dy / distance
-        return (
+        return DetachedSourceGeometry(
             source: source,
             start: NSPoint(x: center.x + ux * radius, y: center.y + uy * radius),
             end: NSPoint(x: source.x - ux * indicatorRadius, y: source.y - uy * indicatorRadius),
@@ -1082,7 +1092,7 @@ struct MagnifierAnnotation: Annotation {
     }
 
     private func drawSourceConnector(
-        _ geometry: (source: NSPoint, start: NSPoint, end: NSPoint, indicatorRadius: CGFloat),
+        _ geometry: DetachedSourceGeometry,
         in context: CGContext
     ) {
         context.saveGState()
@@ -1096,7 +1106,7 @@ struct MagnifierAnnotation: Annotation {
     }
 
     private func drawSourceIndicator(
-        _ geometry: (source: NSPoint, start: NSPoint, end: NSPoint, indicatorRadius: CGFloat),
+        _ geometry: DetachedSourceGeometry,
         in context: CGContext
     ) {
         let rect = NSRect(
@@ -1384,7 +1394,7 @@ struct EllipseAnnotation: Annotation {
 
 // MARK: - Arrow Annotation
 
-struct ArrowAnnotation: Annotation {
+struct ArrowAnnotation: Annotation { // swiftlint:disable:this type_body_length
     let startPoint: NSPoint
     let endPoint: NSPoint
     let color: NSColor
@@ -2234,7 +2244,7 @@ private enum EmojiGlyphRenderer {
 
 // MARK: - Text Annotation
 
-struct TextAnnotation: Annotation {
+struct TextAnnotation: Annotation { // swiftlint:disable:this type_body_length
     let text: String
     /// Bottom-left of the editing/drawing frame, in canvas coordinates.
     let origin: NSPoint

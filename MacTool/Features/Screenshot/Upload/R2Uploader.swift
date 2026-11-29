@@ -17,10 +17,8 @@ enum R2Uploader: UploaderProtocol {
     static let kind: UploadProviderKind = .r2
 
     static func validate(_ config: ProviderConfig) -> String? {
-        for key in ["accessKeyId", "secretAccessKey", "accountId", "bucket"] {
-            if config.nonEmpty(key) == nil {
-                return L10n.missingField(key)
-            }
+        for key in ["accessKeyId", "secretAccessKey", "accountId", "bucket"] where config.nonEmpty(key) == nil {
+            return L10n.missingField(key)
         }
         return nil
     }
@@ -58,7 +56,7 @@ enum R2Uploader: UploaderProtocol {
             publicURL = u
         }
 
-        S3Common.put(
+        S3Common.put(S3Common.PutRequest(
             data: data,
             host: host,
             canonicalURI: canonicalURI,
@@ -69,7 +67,7 @@ enum R2Uploader: UploaderProtocol {
             publicURL: publicURL,
             progress: progress,
             completion: completion
-        )
+        ))
     }
 
     /// Accepts either a bare Cloudflare account ID or a pasted full endpoint and

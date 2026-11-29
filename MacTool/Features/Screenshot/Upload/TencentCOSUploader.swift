@@ -9,10 +9,8 @@ enum TencentCOSUploader: UploaderProtocol {
     static let kind: UploadProviderKind = .tencent
 
     static func validate(_ config: ProviderConfig) -> String? {
-        for key in ["secretId", "secretKey", "bucket", "region"] {
-            if config.nonEmpty(key) == nil {
-                return L10n.missingField(key)
-            }
+        for key in ["secretId", "secretKey", "bucket", "region"] where config.nonEmpty(key) == nil {
+            return L10n.missingField(key)
         }
         return nil
     }
