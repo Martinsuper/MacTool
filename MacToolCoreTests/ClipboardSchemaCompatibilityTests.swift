@@ -262,4 +262,37 @@ final class ClipboardSchemaCompatibilityTests: XCTestCase {
                            fingerprint: "fresh", limit: 10, retentionDays: 0)
         XCTAssertEqual(try library.entries().map(\.title), ["fresh"])
     }
+
+    func testNewerDatabaseWithWrongForeignKeyParentColumnMustBeRebuilt() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = try ClipboardLibrary(persistent: true, directory: root)
+        // format.entry_id 指向 entry(fingerprint) 而非 entry(id)：父表、子列和级联
+        // 动作都没变，但唯一列 fingerprint 不是主外键目标，INSERT 子行会按该列
+        // 查找父键而失败（code 19），事务回滚后剪贴板无法采集，必须隔离重建。
+        try original.database.exec("""
+            PRAGMA foreign_keys=OFF;
+            BEGIN IMMEDIATE;
+            CREATE TABLE format_new (
+                entry_id TEXT NOT NULL REFERENCES entry(fingerprint) ON DELETE CASCADE,
+                position INTEGER NOT NULL, uti TEXT NOT NULL, payload BLOB NOT NULL
+            );
+            INSERT INTO format_new SELECT entry_id, position, uti, payload FROM format;
+            DROP TABLE format;
+            ALTER TABLE format_new RENAME TO format;
+            CREATE INDEX format_entry ON format(entry_id);
+            COMMIT;
+            PRAGMA foreign_keys=ON;
+            PRAGMA user_version=9;
+            """)
+
+        let library = try ClipboardLibrary(persistent: true, directory: root)
+        XCTAssertNotNil(library.recoveryNotice,
+                        "format.entry_id must reference entry.id, not another unique entry column")
+        try library.record(title: "fresh", source: "test", kind: .text,
+                           formats: [["public.utf8-plain-text": Data("fresh".utf8)]],
+                           fingerprint: "fresh", limit: 10, retentionDays: 0)
+        XCTAssertEqual(try library.entries().map(\.title), ["fresh"])
+    }
 }

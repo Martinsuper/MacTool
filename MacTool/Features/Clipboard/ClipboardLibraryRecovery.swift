@@ -10,9 +10,17 @@ extension ClipboardLibrary {
     ///
     /// 探测必须覆盖代码真正会读写的每一列（漏掉 `fingerprint` 会让 `record()`
     /// 在“兼容”库上失败）、FTS 表/触发器及其到 entry 的内容绑定、UPSERT 与去重
-    /// 依赖的单列唯一约束，以及子表外键引用的父键唯一性（如 `entry.id` 不唯一
-    /// 会让任何 INSERT 报 "foreign key mismatch"）：结构名称相同但语义不符的库
+    /// 依赖的单列唯一约束，以及子表外键引用的父键唯一性与指向（如 `entry.id`
+    /// 不唯一会让任何 INSERT 报 "foreign key mismatch"，指向 `entry.fingerprint`
+    /// 则让子行 INSERT 报 constraint failed）：结构名称相同但语义不符的库
     /// 必须隔离重建，不能接受后再让正常写入或搜索失败。
+    private struct RequiredForeignKey {
+        let table: String
+        let column: String
+        let parentTable: String
+        let parentColumn: String
+    }
+
     static func hasUsableSchema(_ database: SQLiteDatabase) throws -> Bool {
         let required: [(String, Set<String>)] = [
             ("entry", ["id", "title", "origin", "created", "last_used", "pinned", "kind", "fingerprint", "search"]),
@@ -58,17 +66,22 @@ extension ClipboardLibrary {
         // 仅核对父表/列不够：delete(entry) 与 trim() 只删父行，子表清理依赖
         // ON DELETE CASCADE。无级联的库会被接受，随后删除报 foreign key
         // constraint failed（code 19），必须隔离重建。
-        let foreignKeys: [(String, String, String)] = [
-            ("format", "entry_id", "entry"),
-            ("membership", "collection_id", "collection"),
-            ("membership", "entry_id", "entry"),
-            ("phrase_value", "phrase_id", "phrase")
+        // 被引用的父列（foreign_key_list 第 4 列）也必须核对：指向另一个唯一列
+        // （如 entry(fingerprint) 而非 entry(id)）的库看似兼容，但 INSERT 子行
+        // 会按该列查找父键而失败（code 19），事务回滚后剪贴板仍无法采集。
+        let foreignKeys = [
+            RequiredForeignKey(table: "format", column: "entry_id", parentTable: "entry", parentColumn: "id"),
+            RequiredForeignKey(table: "membership", column: "collection_id", parentTable: "collection", parentColumn: "id"),
+            RequiredForeignKey(table: "membership", column: "entry_id", parentTable: "entry", parentColumn: "id"),
+            RequiredForeignKey(table: "phrase_value", column: "phrase_id", parentTable: "phrase", parentColumn: "id")
         ]
-        for (table, column, parent) in foreignKeys {
-            let relations = try database.rows("PRAGMA foreign_key_list(\(table))") {
-                ($0.string(2), $0.string(3), $0.string(6).uppercased())
+        for key in foreignKeys {
+            let relations = try database.rows("PRAGMA foreign_key_list(\(key.table))") {
+                ($0.string(2), $0.string(3), $0.string(4), $0.string(6).uppercased())
             }
-            guard relations.contains(where: { $0.0 == parent && $0.1 == column && $0.2 == "CASCADE" }) else {
+            guard relations.contains(where: {
+                $0.0 == key.parentTable && $0.1 == key.column && $0.2 == key.parentColumn && $0.3 == "CASCADE"
+            }) else {
                 return false
             }
         }
