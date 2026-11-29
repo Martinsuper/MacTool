@@ -8,11 +8,11 @@ MacTool 是一款 macOS 菜单栏效率工具，提供剪贴板历史、鼠标�
 
 | 功能 | 用法 |
 | --- | --- |
-| 剪贴板 | 左键点击 MacTool 图标或按 ⇧⌘C 打开最近历史。完整历史支持筛选、固定、集合、图片预览和快捷短语。 |
+| 剪贴板 | 左键点击 MacTool 图标或按 ⇧⌘C 打开最近历史。完整历史支持 SQLite FTS5 中英文搜索、类型与集合筛选、固定、图片预览、快捷短语，以及批量/按序粘贴、历史导入导出与定时备份。 |
 | 鼠标与滚动 | 支持平滑、方向反转、按应用覆盖和按键绑定。标准鼠标按键由 macOS 输入事件识别。特定设备独有的按键能否录制取决于设备向 macOS 提供的事件。 |
 | 应用启动器 | 添加应用后设置全局快捷键。同一应用位于前台时，再按快捷键可将其隐藏。 |
 | 菜单栏整理 | 按住 Command 拖动图标，将想收起的图标放在分隔线左侧。设置支持热键、自动收起和临时展开。 |
-| 截图 | 按 ⇧⌃⌥⌘S 开始截图。拖动截取区域，点击截取窗口，按 Esc 退出。编辑器支持标注、裁剪、美化、OCR、二维码、钉图、长截图和上传。 |
+| 截图 | 按 ⇧⌃⌥⌘S 开始截图。拖动截取区域，点击截取窗口，按 Esc 退出。编辑器支持画笔、箭头、序号、马赛克与模糊标注（均可撤销 / 重做）、裁剪、美化、OCR、二维码、钉图、长截图和上传。OCR 结果可直接复制、翻译回写或在搜索网站中打开；上传时显示进度，并在上传历史中保留最近的链接。 |
 
 右键点击 MacTool 图标可打开功能菜单和设置。各功能可单独启停，设置会保留。
 
@@ -29,9 +29,11 @@ MacTool 是一款 macOS 菜单栏效率工具，提供剪贴板历史、鼠标�
 
 剪贴板数据库位于 ~/Library/Application Support/MacTool/ClipboardLibrary.sqlite。升级时，应用会用 SQLite 快照导入旧库中的历史、固定项、集合和快捷短语。旧库和其快照会保留，快照位于同目录下的 Clipboard Backups。备份或移动当前数据库前请先退出应用。
 
-系统标记为机密或临时的剪贴板内容会被跳过。可在设置中暂停记录、排除应用或内容、限制历史大小并清理历史。
+系统标记为机密或临时的剪贴板内容会被跳过。可在设置中暂停记录、排除应用或内容、限制历史大小并清理历史。设置页的「导入导出」可把历史、固定项、集合和快捷短语导出为 JSON 并完整还原；「定时备份」默认每 24 小时在 Clipboard Backups 目录保留最近 7 份快照。性能基准见 [剪贴板性能](docs/clipboard-performance.md)。
 
 默认 OCR 使用本机 Apple Vision。选择云端 OCR 后，识别会发送选中的截图；选择网络翻译时会发送待翻译文本；上传时将文件发给你选择的存储服务。OCR、翻译和上传的密钥存放在登录钥匙串。旧配置会在读取时迁移，钥匙串写入成功后清理原偏好设置中的密钥。
+
+上传历史保存在 ~/Library/Application Support/MacTool/upload-history.json，最多保留 200 条成功上传的链接；文件权限为仅当前用户可读写，损坏时会备份为 upload-history.corrupt-*.json 并重新开始记录。
 
 ## 从源码构建与验证
 
@@ -40,15 +42,21 @@ MacTool 是一款 macOS 菜单栏效率工具，提供剪贴板历史、鼠标�
 ```bash
 brew install xcodegen
 xcodegen generate --spec project.yml
+swiftlint lint --strict
+swiftformat --lint .
 xcodebuild -project MacTool.xcodeproj -scheme MacTool -destination 'platform=macOS' \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- -only-testing:MacToolCoreTests test
 ```
+
+静态检查使用 `.swiftlint.yml` 与 `.swiftformat` 中的宽松基线（只启用存量代码已满足的规则，豁免项在文件内注明原因）。CI 固定使用 SwiftLint 0.65.1 与 SwiftFormat 0.64.7，本地请保持同版本或在改动规则前先跑通这两条命令。
 
 完整 UI 测试需要可交互的 macOS 桌面和 Xcode 自动化权限。运行上面的命令时移除 `-only-testing:MacToolCoreTests` 即可包含 UI 测试。测试使用独立的临时数据或内存数据库。
 
 ## 生产打包
 
 `./make-dmg.sh` 可生成供本机验证的临时签名包。正式包使用 `./make-dmg.sh --production`，需要 **Developer ID Application** 签名和 Apple 公证凭据。发布工作流会测试核心功能、构建通用二进制、开启 Hardened Runtime 后签名、公证并验证 DMG 与 ZIP，然后创建 GitHub Release 草稿。
+
+打包前会校验 `project.yml` 的 `MARKETING_VERSION` 与当前 `git tag` 一致（支持 semver 预发布段，如 `v1.1.0-beta.1` 对应 `1.1.0-beta.1`）；`--production` 还要求 HEAD 位于对应 tag 上。只想跑预检、不实际打包时使用 `./make-dmg.sh --dry-run`（正式发布为 `--production --dry-run`）。Release 配置启用 Hardened Runtime（Debug 保持关闭），`Scripts/sign-release.sh` 会复核签名带 `runtime` 标记，缺失时直接失败。
 
 GitHub 的 `production` 环境需要这些 secrets。
 
@@ -64,4 +72,4 @@ GitHub 的 `production` 环境需要这些 secrets。
 - 确认覆盖安装后快捷键、历史、固定项、集合、快捷短语及已配置的服务仍可访问。
 - 在多显示器和高分辨率屏幕验证截图、标注、保存、长截图和钉图。使用测试凭据逐一验证准备公开支持的云服务。
 
-反馈问题时请附上 MacTool 版本、macOS 版本及复现步骤。鼠标问题请注明设备型号。[问题反馈](https://github.com/Martinsuper/MacTool/issues)
+反馈问题时请附上 MacTool 版本、macOS 版本及复现步骤；可在「设置 → 关于 → 复制诊断信息」一键复制这些内容（含权限状态和剪贴板数据库大小，不含剪贴板内容）。鼠标问题请注明设备型号。[问题反馈](https://github.com/Martinsuper/MacTool/issues)

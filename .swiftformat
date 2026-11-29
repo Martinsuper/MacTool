@@ -1,0 +1,10 @@
+# MacTool SwiftFormat 基线（M0 · P0-4/5 发布加固）
+#
+# 原则：只启用存量代码已经满足的规则，先保证 `swiftformat --lint .` 零差异；
+# 缩进/大范围重排类规则（indent、redundantSelf、spaceAroundOperators 等）
+# 暂不启用，避免与既有代码风格产生大规模冲突。新增规则前须先本地跑通。
+# 本地校验：swiftformat --lint .
+
+--swiftversion 5
+--exclude DerivedData,DerivedDataRelease,.build,MacTool.xcodeproj
+--rules blankLinesAroundMark,blankLinesAtEndOfScope,blankLinesAtStartOfScope,blankLinesBetweenScopes,consecutiveBlankLines,consecutiveSpaces,duplicateImports,elseOnSameLine,emptyBraces,leadingDelimiters,linebreakAtEndOfFile,linebreaks,opaqueGenericParameters,preferKeyPath,redundantBackticks,redundantBreak,redundantClosure,redundantExtensionACL,redundantFileprivate,redundantGet,redundantInit,redundantInternal,redundantLet,redundantLetError,redundantNilInit,redundantObjc,redundantOptionalBinding,redundantPattern,redundantRawValues,redundantReturn,redundantStaticSelf,redundantVoidReturnType,semicolons,sortImports,spaceAroundBraces,spaceAroundBrackets,spaceAroundComments,spaceAroundGenerics,spaceAroundParens,spaceInsideBraces,spaceInsideBrackets,spaceInsideComments,spaceInsideGenerics,spaceInsideParens,todos,trailingSpace,typeSugar,unusedPrivateDeclarations,void,yodaConditions

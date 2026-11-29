@@ -1,5 +1,5 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
 /// 把现有 AppKit `NSViewController` 页面桥接进 SwiftUI 设置外壳。
 ///
