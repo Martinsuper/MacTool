@@ -1,0 +1,91 @@
+import AppKit
+import CoreGraphics
+import Foundation
+import ImageIO
+@testable import MacTool
+import UniformTypeIdentifiers
+import XCTest
+
+final class ImageImportPerformanceTests: XCTestCase {
+    /// AC1 regression on a spec-sized fixture (5000x5000). The background
+    /// decoder fully rasterizes the bitmap and absorbs the one-time CG draw
+    /// setup, so every main-thread draw of the ready bitmap — including the
+    /// first — stays well under the 16ms hitch budget (PASI-158 / PASI-157 v2).
+    func testLargeImageFirstDrawStaysWithinAC1Budget() throws {
+        let width = 5000
+        let height = 5000
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        for index in 0..<(width * height) {
+            bytes[index * 4] = UInt8(truncatingIfNeeded: index & 0xff)
+            bytes[index * 4 + 1] = UInt8(truncatingIfNeeded: (index >> 4) & 0xff)
+            bytes[index * 4 + 2] = UInt8(truncatingIfNeeded: (index >> 8) & 0xff)
+            bytes[index * 4 + 3] = 255
+        }
+        let provider = try XCTUnwrap(CGDataProvider(data: Data(bytes) as CFData))
+        let cgImage = try XCTUnwrap(CGImage(
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bitsPerPixel: 32,
+            bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider,
+            decode: nil,
+            shouldInterpolate: false,
+            intent: .defaultIntent
+        ))
+        let encoded = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(
+            encoded,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ))
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+
+        let decoded = try SystemImageDecoder().decode(
+            ImageImportRequest(
+                id: UUID(),
+                source: .clipboardData(encoded as Data, contentType: .png),
+                displayName: "large-5000.png",
+                canvasColorSpace: CGColorSpaceCreateDeviceRGB()
+            )
+        )
+        XCTAssertEqual(decoded.readyImage.width, width)
+        XCTAssertEqual(decoded.readyImage.height, height, "No P2 downsampling: one full-resolution bitmap")
+
+        let annotation = ImageAnnotation(
+            image: decoded.image,
+            rect: CGRect(x: 0, y: 0, width: 360, height: 360),
+            memoryLease: decoded.memoryLease,
+            readyImage: decoded.readyImage
+        )
+        var samples: [Double] = []
+        for _ in 0..<10 {
+            let context = try XCTUnwrap(makeDrawContext(side: 360))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+            let start = CFAbsoluteTimeGetCurrent()
+            annotation.draw(in: context, bounds: CGRect(x: 0, y: 0, width: 360, height: 360))
+            samples.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        let maxMs = samples.max() ?? .infinity
+        XCTAssertLessThan(maxMs, 16, "Max first-draw hitch \(maxMs)ms exceeds the 16ms AC1 budget")
+        withExtendedLifetime(decoded) {}
+    }
+
+    private func makeDrawContext(side: Int) -> CGContext? {
+        CGContext(
+            data: nil,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        )
+    }
+}

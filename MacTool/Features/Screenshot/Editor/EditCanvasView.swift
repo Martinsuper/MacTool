@@ -897,7 +897,7 @@ class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
                 image: decoded.image,
                 rect: rect,
                 memoryLease: decoded.memoryLease,
-                renderImage: decoded.renderImage
+                readyImage: decoded.readyImage
             )
         )
         selectedIndex = annotations.indices.last

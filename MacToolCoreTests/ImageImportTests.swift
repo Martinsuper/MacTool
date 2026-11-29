@@ -36,129 +36,133 @@ final class ImageImportTests: XCTestCase {
         withExtendedLifetime(decoded) {}
     }
 
-    /// AC1 regression: the decoder must hand back a bitmap whose pixels are
-    /// already materialized, and the annotation must draw that bitmap directly
-    /// so the main thread never performs the PNG decode (PASI-158 rework).
-    func testSystemDecoderProducesRenderReadyBitmap() throws {
+    /// AC1 / P0 regression: the decoder hands back a single, full-resolution
+    /// bitmap whose pixels are already materialized in the canvas color space.
+    /// The annotation draws that bitmap directly, so the main thread performs
+    /// neither a lazy PNG decode nor a first-draw ColorSync conversion, and no
+    /// downsampled "display image" companion exists (PASI-157 v2).
+    func testSystemDecoderProducesFullResolutionReadyBitmap() throws {
         let data = try makeDetailedPNG(width: 64, height: 48)
         let request = ImageImportRequest(
             id: UUID(),
             source: .clipboardData(data, contentType: .png),
-            displayName: "ready.png"
+            displayName: "ready.png",
+            canvasColorSpace: CGColorSpaceCreateDeviceRGB()
         )
         let decoded = try SystemImageDecoder().decode(request)
 
-        let raster = try XCTUnwrap(decoded.renderImage)
+        XCTAssertEqual(decoded.pixelSize.width, 64)
+        XCTAssertEqual(decoded.pixelSize.height, 48)
+        let raster = decoded.readyImage
         XCTAssertEqual(raster.width, 64)
-        XCTAssertEqual(raster.height, 48)
-        // The display bitmap must use the window's color space so the first
-        // canvas draw does not pay for ColorSync conversion (AC1).
-        XCTAssertEqual(raster.colorSpace, request.displayColorSpace ?? CGColorSpaceCreateDeviceRGB())
+        XCTAssertEqual(raster.height, 48, "The single bitmap must stay full resolution — no P2 downsampling")
+        XCTAssertEqual(raster.colorSpace, request.canvasColorSpace ?? CGColorSpaceCreateDeviceRGB())
 
         let annotation = ImageAnnotation(
             image: decoded.image,
             rect: CGRect(x: 0, y: 0, width: 64, height: 48),
-            renderImage: decoded.renderImage
+            memoryLease: decoded.memoryLease,
+            readyImage: decoded.readyImage
         )
-        let context = try XCTUnwrap(
-            CGContext(
-                data: nil,
-                width: 64,
-                height: 48,
-                bitsPerComponent: 8,
-                bytesPerRow: 0,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            )
-        )
-        annotation.draw(in: context, bounds: CGRect(x: 0, y: 0, width: 64, height: 48))
+        let context = try XCTUnwrap(makeDrawContext(width: 64, height: 48))
+        draw(annotation, in: context, rect: CGRect(x: 0, y: 0, width: 64, height: 48))
 
         let drawn = try XCTUnwrap(context.makeImage())
         XCTAssertEqual(drawn.width, 64)
         XCTAssertEqual(drawn.height, 48)
 
-        // Copy semantics for an imported annotation must keep the ready bitmap.
+        // Move/rotate/resize keep the same single image and its lease.
         let moved = try XCTUnwrap(annotation.translated(by: NSPoint(x: 3, y: 4)) as? ImageAnnotation)
         let rotated = try XCTUnwrap(annotation.withRotation(90) as? ImageAnnotation)
         let resized = annotation.withRect(CGRect(x: 0, y: 0, width: 32, height: 24))
-        XCTAssertTrue(moved.renderImage === raster)
-        XCTAssertTrue(rotated.renderImage === raster)
-        XCTAssertTrue(resized.renderImage === raster)
+        XCTAssertTrue(moved.image === decoded.image)
+        XCTAssertTrue(rotated.image === decoded.image)
+        XCTAssertTrue(resized.image === decoded.image)
+        XCTAssertTrue(moved.memoryLease === decoded.memoryLease)
         withExtendedLifetime(decoded) {}
     }
 
     /// Compares the first visible draw of a decoded import against the old
     /// lazy NSBitmapImageRep(data:) path on the same PNG bytes. The ready path
-    /// must stay far below the 16ms AC1 budget and be several times faster
-    /// than the lazy path; a regression to lazy decoding fails both bounds.
+    /// must stay below the 16ms AC1 budget and be materially faster than the
+    /// lazy path; a regression to lazy decoding fails both bounds.
     func testImportedImageFirstDrawDoesNotTriggerLazyDecode() throws {
         let data = try makeDetailedPNG(width: 2000, height: 2000)
         let decoded = try SystemImageDecoder().decode(
             ImageImportRequest(
                 id: UUID(),
                 source: .clipboardData(data, contentType: .png),
-                displayName: "large.png"
+                displayName: "large.png",
+                canvasColorSpace: CGColorSpaceCreateDeviceRGB()
             )
         )
-        let render = try XCTUnwrap(decoded.renderImage)
-        XCTAssertLessThanOrEqual(max(render.width, render.height), 1024, "Render bitmap must be display-sized")
+        let raster = decoded.readyImage
+        XCTAssertEqual(raster.width, 2000, "The single representation must remain full resolution")
 
         // Framework warm-up so the measured cost is the image draw itself.
         let warm = try makePNG(width: 2, height: 2)
         let warmDecoded = try SystemImageDecoder().decode(
-            ImageImportRequest(id: UUID(), source: .clipboardData(warm, contentType: .png), displayName: nil)
+            ImageImportRequest(
+                id: UUID(),
+                source: .clipboardData(warm, contentType: .png),
+                displayName: nil,
+                canvasColorSpace: CGColorSpaceCreateDeviceRGB()
+            )
         )
         let warmAnnotation = ImageAnnotation(
             image: warmDecoded.image,
             rect: CGRect(x: 0, y: 0, width: 2, height: 2),
-            renderImage: warmDecoded.renderImage
+            memoryLease: warmDecoded.memoryLease,
+            readyImage: warmDecoded.readyImage
         )
-        warmAnnotation.draw(in: makeDrawContext(), bounds: CGRect(x: 0, y: 0, width: 2, height: 2))
+        draw(warmAnnotation, in: makeDrawContext(width: 2, height: 2), rect: CGRect(x: 0, y: 0, width: 2, height: 2))
 
         let annotation = ImageAnnotation(
             image: decoded.image,
             rect: CGRect(x: 0, y: 0, width: 800, height: 800),
-            renderImage: decoded.renderImage
+            memoryLease: decoded.memoryLease,
+            readyImage: decoded.readyImage
         )
+        let readyContext = makeDrawContext(width: 800, height: 800)
         let readyStart = CFAbsoluteTimeGetCurrent()
-        annotation.draw(in: makeDrawContext(), bounds: CGRect(x: 0, y: 0, width: 800, height: 800))
+        draw(annotation, in: readyContext, rect: CGRect(x: 0, y: 0, width: 800, height: 800))
         let readyMs = (CFAbsoluteTimeGetCurrent() - readyStart) * 1000
 
-        // The rejected implementation decoded the PNG here, on main. NSImage
-        // needs a current graphics context; the CG path does not.
-        let lazyContext = makeDrawContext()
+        // The rejected implementation decoded the PNG here, on the main thread.
         let lazyRep = try XCTUnwrap(NSBitmapImageRep(data: data))
         lazyRep.size = NSSize(width: 2000, height: 2000)
         let lazyImage = NSImage(size: lazyRep.size)
         lazyImage.addRepresentation(lazyRep)
-        let lazyStart = CFAbsoluteTimeGetCurrent()
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: lazyContext, flipped: false)
-        lazyImage.draw(
-            in: NSRect(x: 0, y: 0, width: 800, height: 800),
-            from: NSRect(origin: .zero, size: lazyImage.size),
-            operation: .sourceOver,
-            fraction: 1,
-            respectFlipped: false,
-            hints: [.interpolation: NSImageInterpolation.high.rawValue]
+        let lazyAnnotation = ImageAnnotation(
+            image: lazyImage,
+            rect: CGRect(x: 0, y: 0, width: 800, height: 800),
+            memoryLease: nil
         )
-        NSGraphicsContext.restoreGraphicsState()
+        let lazyStart = CFAbsoluteTimeGetCurrent()
+        draw(lazyAnnotation, in: makeDrawContext(width: 800, height: 800), rect: CGRect(x: 0, y: 0, width: 800, height: 800))
         let lazyMs = (CFAbsoluteTimeGetCurrent() - lazyStart) * 1000
 
         XCTAssertLessThan(readyMs, 16, "First draw of an imported image used \(readyMs)ms (AC1 budget is 16ms)")
-        XCTAssertLessThan(readyMs, lazyMs / 3, "Ready path \(readyMs)ms was not materially faster than lazy path \(lazyMs)ms")
+        XCTAssertLessThan(readyMs, lazyMs / 2, "Ready path \(readyMs)ms was not materially faster than lazy path \(lazyMs)ms")
     }
 
-    private func makeDrawContext() -> CGContext {
+    private func makeDrawContext(width: Int, height: Int) -> CGContext {
         CGContext(
             data: nil,
-            width: 800,
-            height: 800,
+            width: width,
+            height: height,
             bitsPerComponent: 8,
             bytesPerRow: 0,
             space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         )!
+    }
+
+    private func draw(_ annotation: ImageAnnotation, in context: CGContext, rect: CGRect) {
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        annotation.draw(in: context, bounds: rect)
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     func testCorruptedAndOversizedSourcesFailWithoutDecoding() throws {
@@ -452,8 +456,16 @@ private final class GatedDecoder: ImageDecoding, @unchecked Sendable {
         condition.unlock()
         try Task.checkCancellation()
         let lease = try ImportMemoryBudget(limit: 1024).reserve(4)
+        let provider = CGDataProvider(data: Data([UInt8](repeating: 0, count: 4)) as CFData)!
+        let ready = CGImage(
+            width: 1, height: 1, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        )!
         return DecodedImage(
-            image: NSImage(size: NSSize(width: 1, height: 1)),
+            image: NSImage(cgImage: ready, size: NSSize(width: 1, height: 1)),
+            readyImage: ready,
             pixelSize: CGSize(width: 1, height: 1),
             decodedByteCount: 4,
             memoryLease: lease

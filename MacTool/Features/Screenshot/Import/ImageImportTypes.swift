@@ -16,58 +16,45 @@ enum ImageImportSource: Sendable {
     }
 }
 
-/// The trigger-time request. `displayColorSpace` is captured on the calling
+/// The trigger-time request. `canvasColorSpace` is captured on the calling
 /// (main) thread via the default argument so the background decoder can build
-/// the display bitmap in the window's ICC space; matching that space keeps the
-/// first canvas draw free of ColorSync conversion (PASI-158 / AC1).
+/// the ready bitmap in the canvas/window ICC space; matching that space keeps
+/// the first draw free of ColorSync conversion (PASI-158 / AC1).
 struct ImageImportRequest: @unchecked Sendable {
     let id: UUID
     let source: ImageImportSource
     let displayName: String?
-    let displayColorSpace: CGColorSpace?
+    let canvasColorSpace: CGColorSpace?
 
     init(
         id: UUID,
         source: ImageImportSource,
         displayName: String?,
-        displayColorSpace: CGColorSpace? = NSScreen.main?.colorSpace?.cgColorSpace
+        canvasColorSpace: CGColorSpace? = NSScreen.main?.colorSpace?.cgColorSpace
     ) {
         self.id = id
         self.source = source
         self.displayName = displayName
-        self.displayColorSpace = displayColorSpace
+        self.canvasColorSpace = canvasColorSpace
     }
 }
 
 /// The NSImage is immutable after the decoder returns it: no representation is
 /// added or removed on the background side, and all drawing happens on main.
+/// It wraps a single full-resolution, background-rasterized bitmap in the
+/// canvas color space — the same bitmap is used for drawing and for export.
+/// There is no separate display-sized copy (that dual representation is P2 and
+/// excluded from P0 by PASI-157 v2).
 struct DecodedImage: @unchecked Sendable {
     let image: NSImage
+    /// The exact full-resolution bitmap `image` wraps. Held so the canvas can
+    /// draw it directly without paying NSImage's one-time first-draw cache
+    /// conversion on the main thread. This is the single P0 representation —
+    /// not a display-sized copy alongside a separate original (P2).
+    let readyImage: CGImage
     let pixelSize: CGSize
     let decodedByteCount: Int
     let memoryLease: ImportMemoryLease
-
-    /// A background-rendered, display-sized bitmap for canvas drawing.
-    /// `NSBitmapImageRep(data:)` defers PNG decoding until the first draw, and
-    /// even a fully decoded full-resolution bitmap pays a large one-time cost
-    /// when first drawn into the window's ICC color space (PASI-158 / AC1).
-    /// Drawing this bounded copy directly stays within the 16ms budget. The
-    /// full-resolution `image` is preserved for undo and export.
-    let renderImage: CGImage?
-
-    init(
-        image: NSImage,
-        pixelSize: CGSize,
-        decodedByteCount: Int,
-        memoryLease: ImportMemoryLease,
-        renderImage: CGImage? = nil
-    ) {
-        self.image = image
-        self.pixelSize = pixelSize
-        self.decodedByteCount = decodedByteCount
-        self.memoryLease = memoryLease
-        self.renderImage = renderImage
-    }
 }
 
 enum ImageImportError: Error, Equatable {

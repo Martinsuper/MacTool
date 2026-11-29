@@ -29,6 +29,9 @@ final class SystemImageDecoder: ImageDecoding {
         let height: Int
         let bytesPerPixel: Int
 
+        /// 8-bit RGBA reserves 4 bytes/pixel, 16-bit RGBA reserves 8.
+        var bitsPerComponent: Int { bytesPerPixel == 8 ? 16 : 8 }
+
         var byteCount: Int {
             let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
             guard !overflow else { return Int.max }
@@ -64,14 +67,14 @@ final class SystemImageDecoder: ImageDecoding {
             } catch {
                 throw ImageImportError.unreadableSource
             }
-            return try makeImage(from: data, info: info, lease: lease, displayColorSpace: request.displayColorSpace)
+            return try makeImage(from: data, info: info, lease: lease, canvasColorSpace: request.canvasColorSpace)
 
         case .clipboardData(let data, _):
             let source = CGImageSourceCreateWithData(data as CFData, nil)
             let info = Self.pixelInfo(of: source)
             try validate(info: info, encodedBytes: data.count)
             let lease = try budget.reserve(info.byteCount)
-            return try makeImage(from: data, info: info, lease: lease, displayColorSpace: request.displayColorSpace)
+            return try makeImage(from: data, info: info, lease: lease, canvasColorSpace: request.canvasColorSpace)
         }
     }
 
@@ -98,78 +101,100 @@ final class SystemImageDecoder: ImageDecoding {
         from data: Data,
         info: PixelInfo,
         lease: ImportMemoryLease,
-        displayColorSpace: CGColorSpace?
+        canvasColorSpace: CGColorSpace?
     ) throws -> DecodedImage {
-        // AC1: materialize the pixels *here*, on the background decoder.
-        // NSBitmapImageRep(data:) keeps the compressed source and decodes PNG
-        // lazily at first draw on the main thread (~0.43s for a 6000x6000
-        // fixture). A CGContext with explicit bytes fully decodes the bitmap
-        // before the image leaves this actor.
-        let images = autoreleasepool { Self.makeRenderImages(from: data, displayColorSpace: displayColorSpace) }
-        guard let (full, display) = images else { throw ImageImportError.unsupportedFormat }
+        // AC1: materialize the pixels *here*, on the background decoder. A lazy
+        // NSBitmapImageRep(data:) defers PNG decoding until the first draw on
+        // the main thread (~0.43s for a 6000x6000 fixture). Rasterizing into a
+        // context here means the image crossing back to main is already a
+        // ready bitmap in the canvas color space: the first draw performs no
+        // PNG decode and no ColorSync conversion.
+        let ready = autoreleasepool {
+            Self.makeReadyCGImage(
+                from: data,
+                width: info.width,
+                height: info.height,
+                bitsPerComponent: info.bitsPerComponent,
+                canvasColorSpace: canvasColorSpace
+            )
+        }
+        guard let ready else { throw ImageImportError.unsupportedFormat }
         try Task.checkCancellation()
 
         // NSImage(cgImage:size:) wraps the ready bitmap directly. Building it
         // with NSImage(size:) + addRepresentation would make the first
         // NSImage.draw pay a one-time full-size cache conversion on main.
-        let image = NSImage(cgImage: full, size: NSSize(width: info.width, height: info.height))
+        let image = NSImage(cgImage: ready, size: NSSize(width: info.width, height: info.height))
         return DecodedImage(
             image: image,
+            readyImage: ready,
             pixelSize: CGSize(width: info.width, height: info.height),
             decodedByteCount: lease.bytes,
-            memoryLease: lease,
-            renderImage: display
+            memoryLease: lease
         )
     }
 
-    /// Decodes the source into two context-owned bitmaps: a full-resolution
-    /// one for the NSImage, and a display-ready one for canvas drawing.
+    /// Decodes the source into a single, full-resolution, ready-to-draw bitmap.
     ///
-    /// The display bitmap matters for AC1: drawing a 144 MB CGImage into the
-    /// window's ICC color space the first time costs ~100ms even when the
-    /// pixels are already decoded. Rendering a bounded-size copy on the
-    /// background turns that first main-thread draw into a few milliseconds.
-    /// The full-resolution NSImage is kept intact for undo/export.
-    private static func makeRenderImages(from data: Data, displayColorSpace: CGColorSpace?) -> (full: CGImage, display: CGImage)? {
+    /// P0 keeps exactly one representation: this bitmap is both what the canvas
+    /// draws and what undo/export use. It is deliberately *not* downsampled —
+    /// a display-sized copy plus a separate full-resolution "original" is the
+    /// P2 dual-representation design that PASI-157 v2 excludes from P0.
+    ///
+    /// - Pixels are materialized here (on the background decoder), so the main
+    ///   thread never performs lazy PNG decoding.
+    /// - The bitmap uses the canvas/window ICC color space, so the first main
+    ///   draw needs no ColorSync conversion (~90ms on a 144MB bitmap).
+    /// - The source bit depth (8 or 16) and full pixel dimensions are kept, so
+    ///   high-bit-depth and wide-gamut sources retain their export semantics.
+    private static func makeReadyCGImage(
+        from data: Data,
+        width: Int,
+        height: Int,
+        bitsPerComponent: Int,
+        canvasColorSpace: CGColorSpace?
+    ) -> CGImage? {
+        let options: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let decoded = CGImageSourceCreateImageAtIndex(source, 0, options as CFDictionary),
               decoded.width > 0, decoded.height > 0
         else { return nil }
 
-        let width = decoded.width
-        let height = decoded.height
-        guard let fullContext = CGContext(
+        let space = canvasColorSpace ?? decoded.colorSpace ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
             data: nil,
             width: width,
             height: height,
-            bitsPerComponent: 8,
+            bitsPerComponent: bitsPerComponent,
             bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(),
+            space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
-        fullContext.draw(decoded, in: CGRect(x: 0, y: 0, width: width, height: height))
-        guard let full = fullContext.makeImage() else { return nil }
+        context.interpolationQuality = .high
+        context.draw(decoded, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let ready = context.makeImage() else { return nil }
 
-        let scale = CGFloat.minimum(1, CGFloat(ImportDisplayImage.maxLongSide) / CGFloat(max(width, height)))
-        let displayWidth = max(1, Int((CGFloat(width) * scale).rounded()))
-        let displayHeight = max(1, Int((CGFloat(height) * scale).rounded()))
-        // The canvas draws into the window's ICC color space. Building the
-        // display bitmap in that same space removes the ColorSync conversion
-        // that otherwise runs on first draw (~91ms before this fix).
-        let displaySpace = displayColorSpace ?? CGColorSpaceCreateDeviceRGB()
-        guard let displayContext = CGContext(
+        // A CGImage materialized off-screen pays a one-time cost on its first
+        // real draw (~19ms for a 5000x5000 image: backing-store realization
+        // plus high-quality downscale setup). Absorb it here, on the background
+        // decoder, by drawing into a small off-screen canvas-sized context.
+        // This warms the *same* full-resolution bitmap — it is not a second,
+        // downsampled display representation. The main-thread commit and first
+        // draw then stay far below the 16ms AC1 budget.
+        let warmSide = ImportCanvasWarmup.side
+        if let warmContext = CGContext(
             data: nil,
-            width: displayWidth,
-            height: displayHeight,
+            width: Int(warmSide),
+            height: Int(warmSide),
             bitsPerComponent: 8,
             bytesPerRow: 0,
-            space: displaySpace,
+            space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else { return nil }
-        displayContext.interpolationQuality = .high
-        displayContext.draw(full, in: CGRect(x: 0, y: 0, width: displayWidth, height: displayHeight))
-        guard let display = displayContext.makeImage() else { return nil }
-        return (full, display)
+        ) {
+            warmContext.interpolationQuality = .high
+            warmContext.draw(ready, in: CGRect(x: 0, y: 0, width: warmSide, height: warmSide))
+        }
+        return ready
     }
 
     private static func pixelInfo(of source: CGImageSource?) -> PixelInfo {
@@ -188,13 +213,9 @@ final class SystemImageDecoder: ImageDecoding {
     }
 }
 
-/// Canvas annotations are never displayed larger than the editor viewport;
-/// capping the render bitmap keeps first-draw work far below the 16ms AC1
-/// budget without touching the full-resolution source kept for undo/export.
-private enum ImportDisplayImage {
-    // A 1536px display bitmap still costs ~14ms for the first cached draw of
-    // a large import, which leaves no margin under the 16ms AC1 budget once
-    // the 1ms run-loop sampler's phase is included. 1024px keeps the canvas
-    // crisp at typical editor sizes while moving the first draw to ~6ms.
-    static let maxLongSide = 1024
+/// The editor never draws an inserted image larger than this (PASI-157 v2:
+/// 360pt fitted insert size). Pre-warming the decoder's ready bitmap at this
+/// size moves the one-time CG draw setup off the main thread.
+private enum ImportCanvasWarmup {
+    static let side: CGFloat = 360
 }

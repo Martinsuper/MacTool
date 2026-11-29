@@ -2136,10 +2136,12 @@ struct ImageAnnotation: Annotation {
     /// Keeps the decoded-image budget reserved for as long as this picture
     /// (and any undo snapshot referencing it) exists.
     var memoryLease: ImportMemoryLease?
-    /// Display-sized bitmap produced by the background decoder. Drawing it
-    /// directly avoids both NSImage's lazy representation cache and the
-    /// first-draw color conversion of the full-resolution bitmap (AC1).
-    var renderImage: CGImage?
+    /// The single full-resolution bitmap produced by the background decoder.
+    /// `image` is only an NSImage wrapper over these same pixels. Drawing the
+    /// CGImage directly avoids NSImage's one-time first-draw cache conversion
+    /// (~19ms for a 5000x5000 import, over the 16ms AC1 budget). It is not a
+    /// downsampled display copy (that P2 dual representation is excluded).
+    var readyImage: CGImage?
 
     var boundingRect: NSRect { rect }
     var supportsRotation: Bool { true }
@@ -2147,10 +2149,10 @@ struct ImageAnnotation: Annotation {
     func draw(in context: CGContext, bounds: NSRect) {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current?.imageInterpolation = .high
-        if let renderImage {
+        if let readyImage {
             context.saveGState()
             context.interpolationQuality = .high
-            context.draw(renderImage, in: rect)
+            context.draw(readyImage, in: rect)
             context.restoreGState()
         } else {
             image.draw(
@@ -2176,7 +2178,7 @@ struct ImageAnnotation: Annotation {
             rect: rect.offsetBy(dx: delta.x, dy: delta.y),
             rotation: rotation,
             memoryLease: memoryLease,
-            renderImage: renderImage
+            readyImage: readyImage
         )
     }
 
@@ -2186,7 +2188,7 @@ struct ImageAnnotation: Annotation {
             rect: rect,
             rotation: rotation,
             memoryLease: memoryLease,
-            renderImage: renderImage
+            readyImage: readyImage
         )
     }
 
@@ -2196,7 +2198,7 @@ struct ImageAnnotation: Annotation {
             rect: rect,
             rotation: rotation,
             memoryLease: memoryLease,
-            renderImage: renderImage
+            readyImage: readyImage
         )
     }
 }
