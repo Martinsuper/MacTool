@@ -58,9 +58,11 @@ final class ClipboardLibrary {
                 }
             }
             if !reusable {
-                try Self.quarantineIncompatibleDatabase(at: current, version: version)
+                let backedUp = try Self.quarantineIncompatibleDatabase(at: current, version: version)
                 try Self.prepare(directory: directory, destination: current)
-                notice = String(localized: "剪贴板数据库版本较新且结构不兼容，原库已备份，历史记录在新库中继续。")
+                notice = backedUp
+                    ? String(localized: "剪贴板数据库版本较新且结构不兼容，原库已备份，历史记录在新库中继续。")
+                    : String(localized: "剪贴板数据库版本较新且结构不兼容，原库已隔离保存，历史记录在新库中继续。")
             }
             let database = try SQLiteDatabase(path: current.path, flags: SQLITE_OPEN_READWRITE)
             try database.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")

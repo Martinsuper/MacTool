@@ -139,4 +139,80 @@ final class ClipboardLibraryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: old), original)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appending(path: "ClipboardLibrary.sqlite").path))
     }
+
+    @MainActor
+    func testNewerDatabaseMissingFingerprintIsRebuilt() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let current = root.appending(path: "ClipboardLibrary.sqlite")
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(current.path, &connection), SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        let schema = """
+            CREATE TABLE entry (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, origin TEXT NOT NULL DEFAULT '',
+                created REAL NOT NULL, last_used REAL NOT NULL, pinned INTEGER NOT NULL DEFAULT 0,
+                kind TEXT NOT NULL, search TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE format (
+                entry_id TEXT NOT NULL REFERENCES entry(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL, uti TEXT NOT NULL, payload BLOB NOT NULL
+            );
+            CREATE TABLE collection (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+            CREATE TABLE membership (
+                collection_id TEXT REFERENCES collection(id) ON DELETE CASCADE,
+                entry_id TEXT REFERENCES entry(id) ON DELETE CASCADE,
+                PRIMARY KEY (collection_id, entry_id)
+            );
+            CREATE TABLE phrase (id TEXT PRIMARY KEY, trigger TEXT NOT NULL);
+            CREATE TABLE phrase_value (
+                phrase_id TEXT REFERENCES phrase(id) ON DELETE CASCADE, position INTEGER NOT NULL, value TEXT NOT NULL
+            );
+            PRAGMA user_version=9;
+            """
+        XCTAssertEqual(sqlite3_exec(connection, schema, nil, nil, nil), SQLITE_OK)
+
+        let library = try ClipboardLibrary(persistent: true, directory: root)
+        XCTAssertNotNil(library.recoveryNotice)
+        try library.record(title: "fresh", source: "test", kind: .text,
+                           formats: [["public.utf8-plain-text": Data("fresh".utf8)]],
+                           fingerprint: "fresh", limit: 10, retentionDays: 0)
+        XCTAssertEqual(try library.entries().map(\.title), ["fresh"])
+    }
+
+    @MainActor
+    func testFailedBackupStillPreservesCommittedWalData() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = try ClipboardLibrary(persistent: true, directory: root)
+        try original.database.exec("PRAGMA wal_autocheckpoint=0")
+        try original.record(title: "wal-only", source: "test", kind: .text,
+                            formats: [["public.utf8-plain-text": Data("wal-only".utf8)]],
+                            fingerprint: "wal-only", limit: 10, retentionDays: 0)
+        let current = try XCTUnwrap(original.databaseURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: current.path + "-wal"))
+        try original.database.exec("DROP TABLE phrase; PRAGMA user_version=9;")
+
+        let backups = root.appending(path: "Clipboard Backups")
+        try FileManager.default.createDirectory(at: backups, withIntermediateDirectories: false)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: backups.path)
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: backups.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        try withExtendedLifetime(original) {
+            _ = try ClipboardLibrary(persistent: true, directory: root)
+            XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: backups.path).isEmpty,
+                           "A recoverable snapshot must exist even when the backup path is constrained")
+            let quarantinedName = try FileManager.default.contentsOfDirectory(atPath: root.path)
+                .first { $0.hasPrefix(".ClipboardLibrary-unsupported-") }
+            let quarantined = root.appending(path: try XCTUnwrap(quarantinedName))
+            let database = try SQLiteDatabase(path: quarantined.path, flags: SQLITE_OPEN_READONLY)
+            XCTAssertEqual(try database.scalar("SELECT count(*) FROM entry"), 1,
+                           "The quarantined database must retain the committed WAL row")
+        }
+    }
 }
