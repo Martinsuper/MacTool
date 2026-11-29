@@ -2136,6 +2136,10 @@ struct ImageAnnotation: Annotation {
     /// Keeps the decoded-image budget reserved for as long as this picture
     /// (and any undo snapshot referencing it) exists.
     var memoryLease: ImportMemoryLease?
+    /// Display-sized bitmap produced by the background decoder. Drawing it
+    /// directly avoids both NSImage's lazy representation cache and the
+    /// first-draw color conversion of the full-resolution bitmap (AC1).
+    var renderImage: CGImage?
 
     var boundingRect: NSRect { rect }
     var supportsRotation: Bool { true }
@@ -2143,14 +2147,21 @@ struct ImageAnnotation: Annotation {
     func draw(in context: CGContext, bounds: NSRect) {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current?.imageInterpolation = .high
-        image.draw(
-            in: rect,
-            from: NSRect(origin: .zero, size: image.size),
-            operation: .sourceOver,
-            fraction: 1.0,
-            respectFlipped: false,
-            hints: [.interpolation: NSImageInterpolation.high.rawValue]
-        )
+        if let renderImage {
+            context.saveGState()
+            context.interpolationQuality = .high
+            context.draw(renderImage, in: rect)
+            context.restoreGState()
+        } else {
+            image.draw(
+                in: rect,
+                from: NSRect(origin: .zero, size: image.size),
+                operation: .sourceOver,
+                fraction: 1.0,
+                respectFlipped: false,
+                hints: [.interpolation: NSImageInterpolation.high.rawValue]
+            )
+        }
         NSGraphicsContext.restoreGraphicsState()
     }
 
@@ -2164,16 +2175,29 @@ struct ImageAnnotation: Annotation {
             image: image,
             rect: rect.offsetBy(dx: delta.x, dy: delta.y),
             rotation: rotation,
-            memoryLease: memoryLease
+            memoryLease: memoryLease,
+            renderImage: renderImage
         )
     }
 
     func withRotation(_ rotation: CGFloat) -> Annotation {
-        ImageAnnotation(image: image, rect: rect, rotation: rotation, memoryLease: memoryLease)
+        ImageAnnotation(
+            image: image,
+            rect: rect,
+            rotation: rotation,
+            memoryLease: memoryLease,
+            renderImage: renderImage
+        )
     }
 
     func withRect(_ rect: NSRect) -> ImageAnnotation {
-        ImageAnnotation(image: image, rect: rect, rotation: rotation, memoryLease: memoryLease)
+        ImageAnnotation(
+            image: image,
+            rect: rect,
+            rotation: rotation,
+            memoryLease: memoryLease,
+            renderImage: renderImage
+        )
     }
 }
 

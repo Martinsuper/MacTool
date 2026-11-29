@@ -892,7 +892,14 @@ class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
             currentBounds: bounds
         )
         recordUndo()
-        annotations.append(ImageAnnotation(image: decoded.image, rect: rect, memoryLease: decoded.memoryLease))
+        annotations.append(
+            ImageAnnotation(
+                image: decoded.image,
+                rect: rect,
+                memoryLease: decoded.memoryLease,
+                renderImage: decoded.renderImage
+            )
+        )
         selectedIndex = annotations.indices.last
         needsDisplay = true
         refreshCursorAtCurrentLocation()

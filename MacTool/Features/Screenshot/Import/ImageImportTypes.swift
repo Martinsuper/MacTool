@@ -16,10 +16,27 @@ enum ImageImportSource: Sendable {
     }
 }
 
-struct ImageImportRequest: Sendable {
+/// The trigger-time request. `displayColorSpace` is captured on the calling
+/// (main) thread via the default argument so the background decoder can build
+/// the display bitmap in the window's ICC space; matching that space keeps the
+/// first canvas draw free of ColorSync conversion (PASI-158 / AC1).
+struct ImageImportRequest: @unchecked Sendable {
     let id: UUID
     let source: ImageImportSource
     let displayName: String?
+    let displayColorSpace: CGColorSpace?
+
+    init(
+        id: UUID,
+        source: ImageImportSource,
+        displayName: String?,
+        displayColorSpace: CGColorSpace? = NSScreen.main?.colorSpace?.cgColorSpace
+    ) {
+        self.id = id
+        self.source = source
+        self.displayName = displayName
+        self.displayColorSpace = displayColorSpace
+    }
 }
 
 /// The NSImage is immutable after the decoder returns it: no representation is
@@ -29,6 +46,28 @@ struct DecodedImage: @unchecked Sendable {
     let pixelSize: CGSize
     let decodedByteCount: Int
     let memoryLease: ImportMemoryLease
+
+    /// A background-rendered, display-sized bitmap for canvas drawing.
+    /// `NSBitmapImageRep(data:)` defers PNG decoding until the first draw, and
+    /// even a fully decoded full-resolution bitmap pays a large one-time cost
+    /// when first drawn into the window's ICC color space (PASI-158 / AC1).
+    /// Drawing this bounded copy directly stays within the 16ms budget. The
+    /// full-resolution `image` is preserved for undo and export.
+    let renderImage: CGImage?
+
+    init(
+        image: NSImage,
+        pixelSize: CGSize,
+        decodedByteCount: Int,
+        memoryLease: ImportMemoryLease,
+        renderImage: CGImage? = nil
+    ) {
+        self.image = image
+        self.pixelSize = pixelSize
+        self.decodedByteCount = decodedByteCount
+        self.memoryLease = memoryLease
+        self.renderImage = renderImage
+    }
 }
 
 enum ImageImportError: Error, Equatable {
