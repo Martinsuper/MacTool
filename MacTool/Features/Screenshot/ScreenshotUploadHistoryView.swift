@@ -50,6 +50,7 @@ struct UploadHistoryView: View {
                     if let onClose { onClose() } else { dismiss() }
                 }
                 .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("upload-history-close")
             }
         }
         .padding(16)
@@ -81,6 +82,7 @@ struct UploadHistoryRow: View {
             }
         }
         .padding(.vertical, 2)
+        .accessibilityIdentifier("upload-history-row")
     }
 
     private var metadata: String {

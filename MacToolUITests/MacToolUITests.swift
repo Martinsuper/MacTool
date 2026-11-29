@@ -149,6 +149,86 @@ final class MacToolUITests: XCTestCase {
     XCTAssertTrue(element("screenshot-editor-copy", in: app).exists)
   }
 
+  /// PASI-127 L3: drive the OCR result page's 复制 / 翻译回写 / 恢复原文 / 搜索
+  /// entries through the real UI. Launch hooks provide deterministic text and a
+  /// search recorder so no browser is opened and Vision input is not required.
+  func testOCRResultToolsEndToEnd() throws {
+    let logURL = FileManager.default.temporaryDirectory.appendingPathComponent("mactool-ui-test-search.log")
+    try? FileManager.default.removeItem(at: logURL)
+
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-test-mode", "--ui-test-open-ocr", "--ui-test-search-log", logURL.path]
+    app.launch()
+
+    XCTAssertTrue(element("screenshot-editor-window", in: app).waitForExistence(timeout: 5))
+    let result = element("ocr-result-text", in: app)
+    XCTAssertTrue(result.waitForExistence(timeout: 3), app.debugDescription)
+    let original = "MacTool OCR 测试文本 Hello"
+    XCTAssertTrue(textValue(of: result).contains(original), textValue(of: result))
+
+    let snapshot = snapshotPasteboard()
+    defer { restorePasteboard(snapshot) }
+    element("ocr-copy", in: app).click()
+    XCTAssertEqual(NSPasteboard.general.string(forType: .string), original)
+
+    element("ocr-translate", in: app).click()
+    let writeBack = element("ocr-write-back", in: app)
+    XCTAssertTrue(writeBack.waitForExistence(timeout: 3), app.debugDescription)
+    writeBack.click()
+    XCTAssertTrue(element("ocr-written-back", in: app).waitForExistence(timeout: 2))
+    let translated = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value CONTAINS[c] %@ OR label CONTAINS[c] %@",
+                             "MacTool UI 测试译文", "MacTool UI 测试译文"),
+      object: result
+    )
+    XCTAssertEqual(XCTWaiter().wait(for: [translated], timeout: 3), .completed)
+
+    element("ocr-revert", in: app).click()
+    let reverted = XCTNSPredicateExpectation(
+      predicate: NSPredicate(format: "value CONTAINS[c] %@ OR label CONTAINS[c] %@", original, original),
+      object: result
+    )
+    XCTAssertEqual(XCTWaiter().wait(for: [reverted], timeout: 3), .completed)
+
+    element("ocr-search", in: app).click()
+    var logged = ""
+    let deadline = Date().addingTimeInterval(3)
+    while Date() < deadline, logged.isEmpty {
+      logged = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
+      if logged.isEmpty { Thread.sleep(forTimeInterval: 0.1) }
+    }
+    XCTAssertTrue(logged.contains("bing\t\(original)"), "搜索日志: \(logged)")
+    element("ocr-close", in: app).click()
+  }
+
+  /// PASI-127 L3: observe upload progress, the result sheet and the history
+  /// list in one flow. The uploader is a local test seam and history is stored
+  /// in a throwaway file, so no network or user data is involved.
+  func testUploadProgressAndHistoryEndToEnd() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-test-mode", "--ui-test-open-screenshot"]
+    app.launch()
+
+    XCTAssertTrue(element("screenshot-editor-window", in: app).waitForExistence(timeout: 5))
+    element("screenshot-uitest-upload", in: app).click()
+
+    let progress = element("screenshot-upload-progress", in: app)
+    XCTAssertTrue(progress.waitForExistence(timeout: 5), app.debugDescription)
+    let fraction = progressFraction(of: progress)
+    XCTAssertGreaterThan(fraction, 0, "上传进度值: \(progress.value ?? "")")
+
+    XCTAssertTrue(element("ocr-result-text", in: app).waitForExistence(timeout: 5), app.debugDescription)
+    element("ocr-close", in: app).click()
+
+    element("screenshot-uitest-history", in: app).click()
+    XCTAssertTrue(element("upload-history-row", in: app).waitForExistence(timeout: 3), app.debugDescription)
+    XCTAssertTrue(app.staticTexts["mactool-ui-test.png"].waitForExistence(timeout: 2), app.debugDescription)
+    XCTAssertTrue(app.staticTexts["https://example.invalid/mactool-ui-test.png"].exists)
+    element("upload-history-close", in: app).click()
+    // The app writes to its own temporary store, so the user's history is
+    // untouched; file-mode persistence is covered by core tests.
+  }
+
   /// 关于页「复制诊断信息」：验证按钮可用、复制成功提示生效，并读回剪贴板内容做结构断言。
   /// 复制前备份、结束后恢复剪贴板，避免影响本机内容。
   func testAboutPageCopiesDiagnostics() throws {
@@ -193,8 +273,38 @@ final class MacToolUITests: XCTestCase {
     print("DIAGNOSTICS_SAMPLE_BEGIN\n\(copied)\nDIAGNOSTICS_SAMPLE_END")
   }
 
+  private typealias PasteboardSnapshot = [[(NSPasteboard.PasteboardType, Data)]]
+
+  private func snapshotPasteboard() -> PasteboardSnapshot {
+    NSPasteboard.general.pasteboardItems?.map { item in
+      item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
+    } ?? []
+  }
+
+  private func restorePasteboard(_ snapshot: PasteboardSnapshot) {
+    let pasteboard = NSPasteboard.general
+    pasteboard.clearContents()
+    pasteboard.writeObjects(snapshot.map { entries in
+      let item = NSPasteboardItem()
+      for (type, data) in entries { item.setData(data, forType: type) }
+      return item
+    })
+  }
+
   private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
     app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+  }
+
+  /// SwiftUI puts text in AX value on some macOS versions and in AX label on others.
+  private func textValue(of element: XCUIElement) -> String {
+    element.label.isEmpty ? ((element.value as? String) ?? "") : element.label
+  }
+
+  /// ProgressIndicator exposes its AX value either as a string or as NSNumber.
+  private func progressFraction(of element: XCUIElement) -> Double {
+    if let text = element.value as? String { return Double(text) ?? 0 }
+    if let number = element.value as? NSNumber { return number.doubleValue }
+    return 0
   }
 
   private func navigate(

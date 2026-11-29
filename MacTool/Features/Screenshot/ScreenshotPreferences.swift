@@ -217,11 +217,13 @@ struct ScreenshotResultView: View {
                 if document.isWrittenBack {
                     Label("已回写译文", systemImage: "arrow.down.doc")
                         .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("ocr-written-back")
                 }
                 Spacer()
                 Button("搜索") { document.search(engine: engine) }
                     .help("在 \(engine.label) 中搜索识别内容")
                     .disabled(ScreenshotSearch.query(for: document.displayed).isEmpty)
+                    .accessibilityIdentifier("ocr-search")
                 Menu {
                     ForEach(SearchEngine.allCases) { item in
                         Button("在 \(item.label) 搜索") {
@@ -241,12 +243,20 @@ struct ScreenshotResultView: View {
                 Text(document.displayed)
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("ocr-result-text")
             }
             if document.isWrittenBack {
                 Button("恢复原文") { document.revertToOriginal() }
                     .buttonStyle(.link)
+                    .accessibilityIdentifier("ocr-revert")
             }
-            if ScreenshotTranslation.allCases.contains(where: \.enabled) {
+            if AppRuntime.isRunningUITest {
+                // UI smoke: deterministic translation without a network provider.
+                Divider()
+                Button("开始翻译") { sendTranslation() }
+                    .disabled(busy)
+                    .accessibilityIdentifier("ocr-translate")
+            } else if ScreenshotTranslation.allCases.contains(where: \.enabled) {
                 Divider()
                 HStack {
                     Picker("翻译服务", selection: $provider) {
@@ -268,23 +278,26 @@ struct ScreenshotResultView: View {
                 }
                 if busy { ProgressView().controlSize(.small) }
                 if let error { Text(error).foregroundStyle(.red) }
-                if !translation.isEmpty {
-                    ScrollView {
-                        Text(translation).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .frame(maxHeight: 130)
-                    HStack {
-                        Button("回写译文") { document.writeBackTranslation(translation) }
-                            .help("用译文替换识别结果，可随时恢复原文")
-                        Button("复制译文") { copy(translation) }
-                    }
+            }
+            if !translation.isEmpty {
+                ScrollView {
+                    Text(translation).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 130)
+                HStack {
+                    Button("回写译文") { document.writeBackTranslation(translation) }
+                        .help("用译文替换识别结果，可随时恢复原文")
+                        .accessibilityIdentifier("ocr-write-back")
+                    Button("复制译文") { copy(translation) }
                 }
             }
             HStack {
                 Button(document.isWrittenBack ? "复制当前文字" : "复制原文") { document.copyDisplayed() }
+                    .accessibilityIdentifier("ocr-copy")
                 if document.isWrittenBack { Button("复制原文") { copy(document.original) } }
                 Spacer()
                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("ocr-close")
             }
         }
         .padding(16).frame(width: 620, height: 470)
@@ -298,6 +311,11 @@ struct ScreenshotResultView: View {
     }
 
     private func sendTranslation() {
+        if AppRuntime.isRunningUITest {
+            translation = "MacTool UI 测试译文"
+            document.state = .translated
+            return
+        }
         guard let provider else { return }
         let language = language
         let text = document.original
@@ -386,6 +404,7 @@ struct FinderUploadPanel: View {
                         .progressViewStyle(.linear)
                         .accessibilityLabel("上传进度")
                         .accessibilityValue(Text(progress.formatted(.percent.precision(.fractionLength(0)))))
+                        .accessibilityIdentifier("finder-upload-progress")
                 }
                 HStack {
                     Button("开始上传") { upload() }.disabled(running != nil || provider == nil)

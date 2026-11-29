@@ -8,6 +8,7 @@ import Vision
 final class ScreenshotSession: NSObject, NSWindowDelegate {
     let edits: CaptureEdits
     let source: ScreenSelection?
+    let history: UploadHistory
     private let previousApplication: NSRunningApplication?
     weak var controller: ScreenshotController?
 
@@ -25,9 +26,11 @@ final class ScreenshotSession: NSObject, NSWindowDelegate {
     private weak var editorWindow: NSWindow?
     private var scrollPanel: NSPanel?
 
-    init(image: CGImage, source: ScreenSelection?, previousApplication: NSRunningApplication?, controller: ScreenshotController) {
+    init(image: CGImage, source: ScreenSelection?, previousApplication: NSRunningApplication?,
+         controller: ScreenshotController, history: UploadHistory = .shared) {
         edits = CaptureEdits(image)
         self.source = source
+        self.history = history
         self.previousApplication = previousApplication
         self.controller = controller
     }
@@ -44,6 +47,41 @@ final class ScreenshotSession: NSObject, NSWindowDelegate {
         builder = nil
         scrollPanel?.orderOut(nil)
         scrollPanel = nil
+    }
+
+    // MARK: - UI smoke seams (only reachable under --ui-test-mode)
+
+    /// Opens the real result sheet with a deterministic string so the three
+    /// OCR actions can be driven offline instead of depending on Vision input.
+    func presentUITestResult(_ text: String) {
+        guard AppRuntime.isRunningUITest else { return }
+        result = text
+        showResult = true
+    }
+
+    /// Drives the same progress/history/result path as a real upload, with a
+    /// local callback instead of a network provider.
+    func startUITestUpload() {
+        guard AppRuntime.isRunningUITest else { return }
+        run {
+            self.uploadProgress = 0
+            defer { self.uploadProgress = nil }
+            for value in [0.2, 0.5, 0.8, 1.0] {
+                try Task.checkCancellation()
+                try await Task.sleep(for: .milliseconds(value == 0.5 ? 900 : 180))
+                self.uploadProgress = value
+            }
+            let record = UploadRecord(url: "https://example.invalid/mactool-ui-test.png",
+                                      fileName: "mactool-ui-test.png", provider: "uitest", byteCount: 1024)
+            self.history.append(record)
+            self.result = record.url
+            self.showResult = true
+        }
+    }
+
+    func presentUITestUploadHistory() {
+        guard AppRuntime.isRunningUITest else { return }
+        showUploadHistory = true
     }
 
     func finishCopy() {
@@ -110,8 +148,8 @@ final class ScreenshotSession: NSObject, NSWindowDelegate {
             let url = try await provider.upload(data: data, name: name, type: "image/png") { value in
                 Task { @MainActor in self.uploadProgress = value }
             }
-            UploadHistory.shared.append(UploadRecord(url: url.absoluteString, fileName: name,
-                                                     provider: provider.rawValue, byteCount: data.count))
+            self.history.append(UploadRecord(url: url.absoluteString, fileName: name,
+                                             provider: provider.rawValue, byteCount: data.count))
             self.result = url.absoluteString
             self.showResult = true
         }
@@ -346,6 +384,7 @@ struct ScreenshotEditor: View {
                         .frame(width: 90)
                         .accessibilityLabel("上传进度")
                         .accessibilityValue(Text(uploadProgress.formatted(.percent.precision(.fractionLength(0)))))
+                        .accessibilityIdentifier("screenshot-upload-progress")
                     Text(uploadProgress.formatted(.percent.precision(.fractionLength(0))))
                         .font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                 } else if session.active {
@@ -353,6 +392,12 @@ struct ScreenshotEditor: View {
                 }
                 if let status = session.status { Text(status).lineLimit(1).font(.caption).foregroundStyle(.secondary) }
                 Spacer()
+                if AppRuntime.isRunningUITest {
+                    Button("测试上传") { session.startUITestUpload() }
+                        .accessibilityIdentifier("screenshot-uitest-upload")
+                    Button("测试上传历史") { session.presentUITestUploadHistory() }
+                        .accessibilityIdentifier("screenshot-uitest-history")
+                }
                 Button("钉图") { session.pin() }
                 Menu("存储") {
                     Button("保存 PNG…") { session.exportFormat = .png; session.save() }
@@ -368,7 +413,7 @@ struct ScreenshotEditor: View {
             ScreenshotResultView(text: session.result ?? "")
         }
         .sheet(isPresented: $session.showUploadHistory) {
-            UploadHistoryView()
+            UploadHistoryView(history: session.history)
         }
         .alert("截图", isPresented: Binding(
             get: { session.issue != nil }, set: { if !$0 { session.issue = nil } }

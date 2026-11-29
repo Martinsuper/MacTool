@@ -2,7 +2,8 @@
 # 发布版本校验：确保「被打包的版本」与「仓库状态」一致。
 #
 # 校验项：
-#   1. project.yml 的 MARKETING_VERSION 与 HEAD 上的 git tag 一致（允许 v 前缀）；
+#   1. project.yml 的 MARKETING_VERSION 与 HEAD 上的 git tag 一致（允许 v 前缀，
+#      版本号支持 semver 预发布段，如 1.1.0-beta.1）；
 #   2. 传入 --app 时，App bundle 的 CFBundleShortVersionString 与 MARKETING_VERSION 一致。
 #
 # 用法：
@@ -52,8 +53,14 @@ fail() {
 [ -f "$SPEC" ] || fail "找不到 project.yml：$SPEC"
 
 # 只读取 MARKETING_VERSION 这一行，避免依赖 YAML 解析器。
-VERSION="$(/usr/bin/sed -nE 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"?([0-9]+(\.[0-9]+)*)"?[[:space:]]*$/\1/p' "$SPEC" | /usr/bin/head -n 1)"
+VERSION="$(/usr/bin/sed -nE 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"?([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)"?[[:space:]]*$/\1/p' "$SPEC" | /usr/bin/head -n 1)"
 [ -n "$VERSION" ] || fail "无法从 $SPEC 读取 MARKETING_VERSION"
+
+# 正式版 1.1.0 与预发布版 1.1.0-beta.1 均可；两段版本号仍会被拒绝。
+SEMVER_RE='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+printf '%s\n' "$VERSION" | /usr/bin/grep -Eq "$SEMVER_RE" || fail \
+  "MARKETING_VERSION 不是合法 semver（形如 1.1.0 或 1.1.0-beta.1）" \
+  "当前值: $VERSION"
 
 EXPECTED_TAG="v$VERSION"
 
@@ -82,12 +89,9 @@ VERSION_TAGS=""
 while IFS= read -r tag; do
   [ -n "$tag" ] || continue
   normalized="${tag#v}"
-  case "$normalized" in
-    [0-9]*)
-      VERSION_TAGS="${VERSION_TAGS}${VERSION_TAGS:+, }$tag"
-      if [ "$normalized" = "$VERSION" ]; then MATCHED_TAG="$tag"; fi
-      ;;
-  esac
+  printf '%s\n' "$normalized" | /usr/bin/grep -Eq "$SEMVER_RE" || continue
+  VERSION_TAGS="${VERSION_TAGS}${VERSION_TAGS:+, }$tag"
+  if [ "$normalized" = "$VERSION" ]; then MATCHED_TAG="$tag"; fi
 done <<EOF
 $TAGS
 EOF

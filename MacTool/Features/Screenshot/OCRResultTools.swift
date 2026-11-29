@@ -54,8 +54,16 @@ enum ScreenshotSearch {
         engine.url(for: text)
     }
 
+    /// UI smoke installs this handler so clicking 搜索 never opens a browser.
+    @MainActor
+    static var testOpenHandler: ((String, SearchEngine) -> Void)?
+
     @MainActor
     static func open(_ text: String, using engine: SearchEngine) {
+        if let testOpenHandler {
+            testOpenHandler(text, engine)
+            return
+        }
         guard let url = url(for: text, engine: engine) else { return }
         NSWorkspace.shared.open(url)
     }

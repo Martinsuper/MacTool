@@ -162,11 +162,13 @@ final class ScreenshotController: NSObject, Feature {
         }
     }
 
-    func openEditor(_ image: CGImage, source: ScreenSelection? = nil, previousApplication: NSRunningApplication? = nil) {
+    func openEditor(_ image: CGImage, source: ScreenSelection? = nil, previousApplication: NSRunningApplication? = nil,
+                    history: UploadHistory = .shared) {
         editorSession?.stop()
         editor?.close()
 
-        let session = ScreenshotSession(image: image, source: source, previousApplication: previousApplication, controller: self)
+        let session = ScreenshotSession(image: image, source: source, previousApplication: previousApplication,
+                                        controller: self, history: history)
         editorSession = session
         let host = NSHostingController(rootView: ScreenshotEditor(session: session))
         let window = NSWindow(contentViewController: host)
@@ -181,6 +183,12 @@ final class ScreenshotController: NSObject, Feature {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    /// UI smoke entry point for the OCR result sheet; inert outside test mode.
+    func presentUITestOCRResult(_ text: String) {
+        guard AppRuntime.isRunningUITest else { return }
+        editorSession?.presentUITestResult(text)
     }
 
     func closeEditor(for session: ScreenshotSession) {
