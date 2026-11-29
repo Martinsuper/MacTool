@@ -1,0 +1,96 @@
+import Foundation
+@testable import MacTool
+import SQLite3
+import XCTest
+
+@MainActor
+final class ClipboardSchemaCompatibilityTests: XCTestCase {
+    func testNewerDatabaseWithoutCollectionIDUniquenessIsRebuilt() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let current = root.appending(path: "ClipboardLibrary.sqlite")
+        var connection: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(current.path, &connection), SQLITE_OK)
+        defer { sqlite3_close(connection) }
+        // 高版本库保留所有探测过的对象，唯独 collection.id 缺少唯一约束；
+        // saveCollection 的 ON CONFLICT(id) UPSERT 依赖该约束，必须隔离重建。
+        let schema = """
+            CREATE TABLE entry (
+                id TEXT PRIMARY KEY, title TEXT NOT NULL, origin TEXT NOT NULL DEFAULT '',
+                created REAL NOT NULL, last_used REAL NOT NULL, pinned INTEGER NOT NULL DEFAULT 0,
+                kind TEXT NOT NULL, fingerprint TEXT UNIQUE, search TEXT NOT NULL DEFAULT ''
+            );
+            CREATE TABLE format (
+                entry_id TEXT NOT NULL REFERENCES entry(id) ON DELETE CASCADE,
+                position INTEGER NOT NULL, uti TEXT NOT NULL, payload BLOB NOT NULL
+            );
+            CREATE TABLE collection (id TEXT NOT NULL, name TEXT NOT NULL);
+            CREATE TABLE membership (
+                collection_id TEXT REFERENCES collection(id) ON DELETE CASCADE,
+                entry_id TEXT REFERENCES entry(id) ON DELETE CASCADE,
+                PRIMARY KEY (collection_id, entry_id)
+            );
+            CREATE TABLE phrase (id TEXT PRIMARY KEY, trigger TEXT NOT NULL);
+            CREATE TABLE phrase_value (
+                phrase_id TEXT REFERENCES phrase(id) ON DELETE CASCADE, position INTEGER NOT NULL, value TEXT NOT NULL
+            );
+            CREATE VIRTUAL TABLE entry_fts USING fts5(
+                search, content='entry', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
+            );
+            CREATE TRIGGER entry_ai AFTER INSERT ON entry BEGIN
+                INSERT INTO entry_fts(rowid, search) VALUES (new.rowid, new.search);
+            END;
+            CREATE TRIGGER entry_ad AFTER DELETE ON entry BEGIN
+                INSERT INTO entry_fts(entry_fts, rowid, search) VALUES ('delete', old.rowid, old.search);
+            END;
+            CREATE TRIGGER entry_au AFTER UPDATE OF search ON entry BEGIN
+                INSERT INTO entry_fts(entry_fts, rowid, search) VALUES ('delete', old.rowid, old.search);
+                INSERT INTO entry_fts(rowid, search) VALUES (new.rowid, new.search);
+            END;
+            PRAGMA user_version=9;
+            """
+        XCTAssertEqual(sqlite3_exec(connection, schema, nil, nil, nil), SQLITE_OK)
+
+        let library = try ClipboardLibrary(persistent: true, directory: root)
+        XCTAssertNotNil(library.recoveryNotice, "collection.id without uniqueness must not be accepted")
+        try library.saveCollection(id: "group", name: "分组")
+        XCTAssertEqual(try library.collections().map(\.id), ["group"])
+    }
+
+    func testNewerDatabaseWithWrongFtsContentBindingIsRebuilt() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let original = try ClipboardLibrary(persistent: true, directory: root)
+        // FTS5 虚表结构、列与触发器都保留，但内容绑定到另一张表；搜索无法命中
+        // entry 数据，必须隔离重建。
+        try original.database.exec("""
+            DROP TRIGGER entry_ai;
+            DROP TRIGGER entry_ad;
+            DROP TRIGGER entry_au;
+            DROP TABLE entry_fts;
+            CREATE VIRTUAL TABLE entry_fts USING fts5(
+                search, content='future_content', content_rowid='rowid', tokenize='unicode61 remove_diacritics 2'
+            );
+            CREATE TRIGGER entry_ai AFTER INSERT ON entry BEGIN
+                INSERT INTO entry_fts(rowid, search) VALUES (new.rowid, new.search);
+            END;
+            CREATE TRIGGER entry_ad AFTER DELETE ON entry BEGIN
+                INSERT INTO entry_fts(entry_fts, rowid, search) VALUES ('delete', old.rowid, old.search);
+            END;
+            CREATE TRIGGER entry_au AFTER UPDATE OF search ON entry BEGIN
+                INSERT INTO entry_fts(entry_fts, rowid, search) VALUES ('delete', old.rowid, old.search);
+                INSERT INTO entry_fts(rowid, search) VALUES (new.rowid, new.search);
+            END;
+            PRAGMA user_version=9;
+            """)
+
+        let library = try ClipboardLibrary(persistent: true, directory: root)
+        XCTAssertNotNil(library.recoveryNotice, "FTS5 bound to another content table must be rejected")
+        try library.record(title: "fresh", source: "test", kind: .text,
+                           formats: [["public.utf8-plain-text": Data("fresh".utf8)]],
+                           fingerprint: "fresh", limit: 10, retentionDays: 0)
+        XCTAssertEqual(try library.database.scalar("SELECT count(*) FROM entry_fts WHERE entry_fts MATCH 'fresh'"), 1)
+    }
+}

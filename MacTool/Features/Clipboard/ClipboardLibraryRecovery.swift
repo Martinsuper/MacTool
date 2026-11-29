@@ -9,8 +9,9 @@ extension ClipboardLibrary {
     /// 当前读写路径依赖的最小表结构。未来版本只新增表或列时不影响使用。
     ///
     /// 探测必须覆盖代码真正会读写的每一列（漏掉 `fingerprint` 会让 `record()`
-    /// 在“兼容”库上失败），以及 FTS 表/触发器与去重约束：触发器存在而虚表缺失
-    /// 会让每次写入报错，唯一索引缺失则 `record()` 的去重失效。
+    /// 在“兼容”库上失败）、FTS 表/触发器及其到 entry 的内容绑定、以及 UPSERT
+    /// 与去重依赖的单列唯一约束：结构名称相同但语义不符的库必须隔离重建，
+    /// 不能接受后再让正常写入或搜索失败。
     static func hasUsableSchema(_ database: SQLiteDatabase) throws -> Bool {
         let required: [(String, Set<String>)] = [
             ("entry", ["id", "title", "origin", "created", "last_used", "pinned", "kind", "fingerprint", "search"]),
@@ -30,11 +31,14 @@ extension ClipboardLibrary {
             objects.first { $0.0 == name && $0.1 == type }?.2
         }
 
-        // FTS5 虚表必须真实存在且暴露 search 列：只认名称会把结构不兼容的库
-        // 误判为可用，写入时触发器会报 "table entry_fts has no column named search"。
+        // FTS5 虚表必须真实存在、暴露 search 列，并且外部内容绑定到 entry 的 rowid：
+        // 只认名称会把结构不兼容的库误判为可用（写入时报 "no column named search"），
+        // 绑定到别的内容表则 search() 查不到 entry 的数据。
         guard let fts = definition("entry_fts", type: "table")?.lowercased(),
               fts.contains("virtual table"), fts.contains("fts5"),
-              try database.rows("PRAGMA table_info(entry_fts)") { $0.string(1) }.contains("search") else {
+              try database.rows("PRAGMA table_info(entry_fts)") { $0.string(1) }.contains("search"),
+              Self.ftsOption(fts, is: "content", setTo: "entry"),
+              Self.ftsOption(fts, is: "content_rowid", setTo: "rowid") else {
             return false
         }
 
@@ -61,14 +65,34 @@ extension ClipboardLibrary {
             guard relations.contains(where: { $0.0 == parent && $0.1 == column }) else { return false }
         }
 
-        // record() 按 fingerprint 去重，依赖单列唯一索引。
-        let indexes = try database.rows("PRAGMA index_list(entry)") { ($0.string(1), $0.integer(2) != 0) }
-        var hasFingerprintUniqueness = false
+        // UPSERT 依赖单列唯一约束：saveCollection/savePhrase 的 ON CONFLICT(id)
+        // 遇到没有唯一约束的 id 会抛 "does not match any PRIMARY KEY or UNIQUE
+        // constraint"；record() 则依赖 fingerprint 去重。缺任一约束都必须隔离重建，
+        // 不能接受后再让正常写入失败。
+        guard try hasUniqueColumn(in: "collection", named: "id", database: database),
+              try hasUniqueColumn(in: "phrase", named: "id", database: database),
+              try hasUniqueColumn(in: "entry", named: "fingerprint", database: database) else {
+            return false
+        }
+        return true
+    }
+
+    /// FTS5 选项值在 SQL 中可能带引号、空格或不同大小写，归一化后再核对其绑定值。
+    private static func ftsOption(_ definition: String, is key: String, setTo value: String) -> Bool {
+        let normalized = definition.replacingOccurrences(of: "\"", with: "'")
+                                   .replacingOccurrences(of: "`", with: "'")
+                                   .filter { !$0.isWhitespace }
+        return normalized.contains("\(key)='\(value)'")
+    }
+
+    /// 单列唯一约束存在时，SQLite 会为其生成唯一索引（含主键的自动索引）。
+    private static func hasUniqueColumn(in table: String, named column: String, database: SQLiteDatabase) throws -> Bool {
+        let indexes = try database.rows("PRAGMA index_list(\(table))") { ($0.string(1), $0.integer(2) != 0) }
         for (name, unique) in indexes where unique {
             let columns = try database.rows("PRAGMA index_info(\(name))") { $0.string(2) }
-            if columns == ["fingerprint"] { hasFingerprintUniqueness = true; break }
+            if columns == [column] { return true }
         }
-        return hasFingerprintUniqueness
+        return false
     }
 
     /// 把不兼容的库移出工作路径，并尽量留下可手工恢复的快照。
