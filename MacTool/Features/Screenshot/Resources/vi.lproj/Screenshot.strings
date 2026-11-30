@@ -791,3 +791,13 @@
 "historyFilePreviewRetry" = "Kiểm tra lại";
 
 "historyFilePreviewUnavailable" = "Không thể xem trước tệp này";
+
+"pinBatchImporting" = "Đang nhập %d ảnh…";
+
+"pinBatchImportedAll" = "Đã ghim %d ảnh, nhấn X để đóng";
+
+"pinBatchPartialFailure" = "Đã ghim %d ảnh, %d ảnh không thể nhập";
+
+"pinBatchPartialFailureWithNames" = "Đã ghim %1$d ảnh, %2$d ảnh không thể nhập (%3$@)";
+
+"pinBatchAllFailed" = "%d ảnh không thể nhập; tệp có thể bị hỏng hoặc ở định dạng không được hỗ trợ";

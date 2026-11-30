@@ -791,3 +791,13 @@
 "historyFilePreviewRetry" = "再確認";
 
 "historyFilePreviewUnavailable" = "このファイルはプレビューできません";
+
+"pinBatchImporting" = "%d 枚の画像を読み込んでいます…";
+
+"pinBatchImportedAll" = "%d 枚の画像をピン留めしました。X キーで閉じる";
+
+"pinBatchPartialFailure" = "%d 枚をピン留め、%d 枚の読み込みに失敗";
+
+"pinBatchPartialFailureWithNames" = "%1$d 枚をピン留め、%2$d 枚の読み込みに失敗（%3$@）";
+
+"pinBatchAllFailed" = "%d 枚の画像を読み込めませんでした。ファイルが破損しているか、形式がサポートされていない可能性があります";

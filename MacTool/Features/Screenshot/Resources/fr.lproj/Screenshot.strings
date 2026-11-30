@@ -791,3 +791,13 @@
 "historyFilePreviewRetry" = "Vérifier à nouveau";
 
 "historyFilePreviewUnavailable" = "Aperçu indisponible pour ce fichier";
+
+"pinBatchImporting" = "Import de %d images…";
+
+"pinBatchImportedAll" = "%d images épinglées, appuyez sur X pour fermer";
+
+"pinBatchPartialFailure" = "%d images épinglées, %d importations ont échoué";
+
+"pinBatchPartialFailureWithNames" = "%1$d images épinglées, %2$d importations ont échoué (%3$@)";
+
+"pinBatchAllFailed" = "%d images n'ont pas pu être importées ; les fichiers sont peut-être endommagés ou dans un format non pris en charge";
