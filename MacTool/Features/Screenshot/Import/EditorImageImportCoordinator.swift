@@ -38,7 +38,12 @@ final class EditorImageImportCoordinator {
         generation = id
         lock.unlock()
 
-        let request = ImageImportRequest(id: id, source: source, displayName: nil)
+        let request = ImageImportRequest(
+            id: id,
+            source: source,
+            displayName: nil,
+            canvasBounds: placement.canvasBounds
+        )
         PhotoImportInstrumentation.shared.record(
             "editor_import_triggered",
             fields: ["id": id.uuidString, "source": source.kind, "geometry": placement.geometryVersion.uuidString]

@@ -63,17 +63,32 @@ final class ImageImportPerformanceTests: XCTestCase {
             readyImage: decoded.readyImage
         )
         var samples: [Double] = []
+        var retinaSamples: [Double] = []
         for _ in 0..<10 {
-            let context = try XCTUnwrap(makeDrawContext(side: 360))
+            let context = try XCTUnwrap(makeDrawContext(side: 360, scale: 1))
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
             let start = CFAbsoluteTimeGetCurrent()
             annotation.draw(in: context, bounds: CGRect(x: 0, y: 0, width: 360, height: 360))
             samples.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
             NSGraphicsContext.restoreGraphicsState()
+
+            // The real canvas draws into a backing store at the screen's
+            // backing scale (2x on Retina). Core Graphics caches the downscale
+            // by device-pixel size, so a 360px warm-up alone still produces a
+            // ~90ms first draw at 720px — the PASI-158 AC1 rejection.
+            let retina = try XCTUnwrap(makeDrawContext(side: 360, scale: 2))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: retina, flipped: false)
+            let retinaStart = CFAbsoluteTimeGetCurrent()
+            annotation.draw(in: retina, bounds: CGRect(x: 0, y: 0, width: 360, height: 360))
+            retinaSamples.append((CFAbsoluteTimeGetCurrent() - retinaStart) * 1000)
+            NSGraphicsContext.restoreGraphicsState()
         }
         let maxMs = samples.max() ?? .infinity
         XCTAssertLessThan(maxMs, 16, "Max first-draw hitch \(maxMs)ms exceeds the 16ms AC1 budget")
+        let maxRetinaMs = retinaSamples.max() ?? .infinity
+        XCTAssertLessThan(maxRetinaMs, 16, "Retina first-draw hitch \(maxRetinaMs)ms exceeds the 16ms AC1 budget")
         withExtendedLifetime(decoded) {}
     }
 
@@ -133,29 +148,46 @@ final class ImageImportPerformanceTests: XCTestCase {
             readyImage: decoded.readyImage
         )
         var samples: [Double] = []
+        var retinaSamples: [Double] = []
         for _ in 0..<10 {
-            let context = try XCTUnwrap(makeDrawContext(side: 360, space: sRGB))
+            let context = try XCTUnwrap(makeDrawContext(side: 360, scale: 1, space: sRGB))
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
             let start = CFAbsoluteTimeGetCurrent()
             annotation.draw(in: context, bounds: CGRect(x: 0, y: 0, width: 360, height: 360))
             samples.append((CFAbsoluteTimeGetCurrent() - start) * 1000)
             NSGraphicsContext.restoreGraphicsState()
+
+            let retina = try XCTUnwrap(makeDrawContext(side: 360, scale: 2, space: sRGB))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(cgContext: retina, flipped: false)
+            let retinaStart = CFAbsoluteTimeGetCurrent()
+            annotation.draw(in: retina, bounds: CGRect(x: 0, y: 0, width: 360, height: 360))
+            retinaSamples.append((CFAbsoluteTimeGetCurrent() - retinaStart) * 1000)
+            NSGraphicsContext.restoreGraphicsState()
         }
         let maxMs = samples.max() ?? .infinity
         XCTAssertLessThan(maxMs, 16, "Wide-gamut first draw \(maxMs)ms exceeds the 16ms AC1 budget")
+        let maxRetinaMs = retinaSamples.max() ?? .infinity
+        XCTAssertLessThan(maxRetinaMs, 16, "Wide-gamut Retina first draw \(maxRetinaMs)ms exceeds the 16ms AC1 budget")
         withExtendedLifetime(decoded) {}
     }
 
-    private func makeDrawContext(side: Int, space: CGColorSpace = CGColorSpaceCreateDeviceRGB()) -> CGContext? {
-        CGContext(
+    private func makeDrawContext(
+        side: Int,
+        scale: Int = 1,
+        space: CGColorSpace = CGColorSpaceCreateDeviceRGB()
+    ) -> CGContext? {
+        guard let context = CGContext(
             data: nil,
-            width: side,
-            height: side,
+            width: side * scale,
+            height: side * scale,
             bitsPerComponent: 8,
             bytesPerRow: 0,
             space: space,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        )
+        ) else { return nil }
+        context.scaleBy(x: CGFloat(scale), y: CGFloat(scale))
+        return context
     }
 }

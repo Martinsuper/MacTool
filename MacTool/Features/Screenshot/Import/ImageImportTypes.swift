@@ -16,27 +16,37 @@ enum ImageImportSource: Sendable {
     }
 }
 
-/// The trigger-time request. `canvasColorSpace` is captured on the calling
-/// (main) thread via the default argument. It is the ICC space the canvas will
-/// draw into, so the decoder uses it for the background warm-up draw that
-/// absorbs ColorSync conversion (PASI-158 / AC1). The retained bitmap itself
-/// stays in the source profile so wide-gamut pixels survive undo/export.
+/// The trigger-time request. Geometry and color-space values are captured on
+/// the calling (main) thread via default arguments. The decoder uses them for
+/// its background raster-cache warm-up: Core Graphics caches a downscaled
+/// image by the *device-pixel* destination size, so warming at the wrong size
+/// leaves the real first draw on the main thread (PASI-158 / AC1). The retained
+/// bitmap itself stays full-resolution in the source profile for undo/export.
 struct ImageImportRequest: @unchecked Sendable {
     let id: UUID
     let source: ImageImportSource
     let displayName: String?
     let canvasColorSpace: CGColorSpace?
+    /// Canvas bounds at trigger time, used to derive the fitted insert size.
+    let canvasBounds: CGRect?
+    /// Backing scale of the screen the editor is on. The canvas draws the
+    /// fitted image at `insertSize × backingScaleFactor` device pixels.
+    let backingScaleFactor: CGFloat
 
     init(
         id: UUID,
         source: ImageImportSource,
         displayName: String?,
-        canvasColorSpace: CGColorSpace? = NSScreen.main?.colorSpace?.cgColorSpace
+        canvasColorSpace: CGColorSpace? = NSScreen.main?.colorSpace?.cgColorSpace,
+        canvasBounds: CGRect? = nil,
+        backingScaleFactor: CGFloat = NSScreen.main?.backingScaleFactor ?? 2
     ) {
         self.id = id
         self.source = source
         self.displayName = displayName
         self.canvasColorSpace = canvasColorSpace
+        self.canvasBounds = canvasBounds
+        self.backingScaleFactor = backingScaleFactor
     }
 }
 

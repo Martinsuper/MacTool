@@ -67,14 +67,14 @@ final class SystemImageDecoder: ImageDecoding {
             } catch {
                 throw ImageImportError.unreadableSource
             }
-            return try makeImage(from: data, info: info, lease: lease, canvasColorSpace: request.canvasColorSpace)
+            return try makeImage(from: data, info: info, lease: lease, request: request)
 
         case .clipboardData(let data, _):
             let source = CGImageSourceCreateWithData(data as CFData, nil)
             let info = Self.pixelInfo(of: source)
             try validate(info: info, encodedBytes: data.count)
             let lease = try budget.reserve(info.byteCount)
-            return try makeImage(from: data, info: info, lease: lease, canvasColorSpace: request.canvasColorSpace)
+            return try makeImage(from: data, info: info, lease: lease, request: request)
         }
     }
 
@@ -101,7 +101,7 @@ final class SystemImageDecoder: ImageDecoding {
         from data: Data,
         info: PixelInfo,
         lease: ImportMemoryLease,
-        canvasColorSpace: CGColorSpace?
+        request: ImageImportRequest
     ) throws -> DecodedImage {
         // AC1: materialize the pixels *here*, on the background decoder. A lazy
         // NSBitmapImageRep(data:) defers PNG decoding until the first draw on
@@ -115,7 +115,9 @@ final class SystemImageDecoder: ImageDecoding {
                 width: info.width,
                 height: info.height,
                 bitsPerComponent: info.bitsPerComponent,
-                canvasColorSpace: canvasColorSpace
+                canvasColorSpace: request.canvasColorSpace,
+                canvasBounds: request.canvasBounds,
+                backingScaleFactor: request.backingScaleFactor
             )
         }
         guard let ready else { throw ImageImportError.unsupportedFormat }
@@ -150,7 +152,9 @@ final class SystemImageDecoder: ImageDecoding {
     /// - The first-draw cost (backing-store realization, high-quality downscale
     ///   setup and any ColorSync conversion to the canvas space) is absorbed by
     ///   a transient warm-up draw on this background decoder. No second image
-    ///   is retained.
+    ///   is retained. Core Graphics caches the downscaled pixels keyed by the
+    ///   *device-pixel* destination size, so the warm-up must use the same size
+    ///   the canvas will use (`fittedPt × backingScale`), not the logical 360pt.
     /// - The source bit depth (8 or 16) and full pixel dimensions are kept, so
     ///   high-bit-depth sources retain their export semantics.
     private static func makeReadyCGImage(
@@ -158,7 +162,9 @@ final class SystemImageDecoder: ImageDecoding {
         width: Int,
         height: Int,
         bitsPerComponent: Int,
-        canvasColorSpace: CGColorSpace?
+        canvasColorSpace: CGColorSpace?,
+        canvasBounds: CGRect?,
+        backingScaleFactor: CGFloat
     ) -> CGImage? {
         let options: [CFString: Any] = [kCGImageSourceShouldCacheImmediately: true]
         guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -185,26 +191,39 @@ final class SystemImageDecoder: ImageDecoding {
         guard let ready = context.makeImage() else { return nil }
 
         // A CGImage materialized off-screen pays a one-time cost on its first
-        // real draw (~19ms for a 5000x5000 image: backing-store realization
-        // plus high-quality downscale setup). Drawing a source-space bitmap
-        // into the canvas ICC space also needs a ColorSync conversion (~90ms
-        // on a 144MB bitmap). Absorb both here, on the background decoder, by
-        // drawing into a small off-screen context in the canvas color space.
-        // This warms the *same* full-resolution bitmap — it is not a second,
-        // downsampled display representation. The warm context is discarded.
-        let warmSide = ImportCanvasWarmup.side
+        // real draw: Core Graphics lazily downsamples the full-resolution
+        // pixels to the *device-pixel* destination and converts them into the
+        // destination ICC space. The cache is keyed by that destination size,
+        // so warming at 360 logical pixels while a Retina canvas draws at
+        // 360pt × 2 = 720 device pixels leaves a ~90ms hitch on the main thread
+        // (the PASI-158 AC1 rejection). Warm the exact sizes the canvas can
+        // use — 1x and the captured backing scale — in the canvas color space.
+        // These contexts are transient; the only retained object is the single
+        // full-resolution bitmap, not a second downsampled display copy (P2).
+        let bounds = canvasBounds ?? CGRect(x: 0, y: 0, width: 1000, height: 1000)
+        let fitted = InsertionGeometry.fittedSize(
+            for: CGSize(width: width, height: height),
+            canvasBounds: bounds
+        )
         let warmSpace = canvasColorSpace ?? rasterSpace
-        if let warmContext = CGContext(
-            data: nil,
-            width: Int(warmSide),
-            height: Int(warmSide),
-            bitsPerComponent: 8,
-            bytesPerRow: 0,
-            space: warmSpace,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) {
+        var warmedSizes = Set<CGSize>()
+        for scale in [CGFloat(1), CGFloat(2), backingScaleFactor] {
+            let pixelSize = CGSize(
+                width: max(1, Int((fitted.width * scale).rounded())),
+                height: max(1, Int((fitted.height * scale).rounded()))
+            )
+            guard warmedSizes.insert(pixelSize).inserted else { continue }
+            guard let warmContext = CGContext(
+                data: nil,
+                width: Int(pixelSize.width),
+                height: Int(pixelSize.height),
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: warmSpace,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { continue }
             warmContext.interpolationQuality = .high
-            warmContext.draw(ready, in: CGRect(x: 0, y: 0, width: warmSide, height: warmSide))
+            warmContext.draw(ready, in: CGRect(origin: .zero, size: pixelSize))
         }
         return ready
     }
@@ -233,11 +252,4 @@ final class SystemImageDecoder: ImageDecoding {
         let depth = properties[kCGImagePropertyDepth] as? Int ?? 8
         return PixelInfo(width: width, height: height, bytesPerPixel: depth >= 16 ? 8 : 4)
     }
-}
-
-/// The editor never draws an inserted image larger than this (PASI-157 v2:
-/// 360pt fitted insert size). Pre-warming the decoder's ready bitmap at this
-/// size moves the one-time CG draw setup off the main thread.
-private enum ImportCanvasWarmup {
-    static let side: CGFloat = 360
 }
