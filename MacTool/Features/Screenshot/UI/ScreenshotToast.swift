@@ -78,6 +78,16 @@ class ScreenshotToast: NSPanel {
         _ = dismissForCaptureIfNeeded()
     }
 
+    #if DEBUG
+    /// AC2 probe: `show()` returning is not proof of a visible toast (the panel
+    /// fades in over 0.2s). Test code reads actual window state instead. This
+    /// probe is compiled out of release builds and must run on the main thread.
+    static func debugCurrentVisibility() -> (windowNumber: Int, isVisible: Bool, alphaValue: CGFloat)? {
+        guard let current else { return nil }
+        return (current.windowNumber, current.isVisible, current.alphaValue)
+    }
+    #endif
+
     @discardableResult
     static func dismissForCaptureIfNeeded() -> Bool {
         if Thread.isMainThread {

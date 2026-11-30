@@ -791,3 +791,13 @@
 "historyFilePreviewRetry" = "Проверить снова";
 
 "historyFilePreviewUnavailable" = "Предпросмотр этого файла недоступен";
+
+"pinBatchImporting" = "Импорт изображений: %d…";
+
+"pinBatchImportedAll" = "Закреплено изображений: %d. Нажмите X, чтобы закрыть";
+
+"pinBatchPartialFailure" = "Закреплено: %d, не удалось импортировать: %d";
+
+"pinBatchPartialFailureWithNames" = "Закреплено: %1$d, не удалось импортировать: %2$d (%3$@)";
+
+"pinBatchAllFailed" = "Не удалось импортировать изображений: %d. Возможно, файлы повреждены или имеют неподдерживаемый формат";

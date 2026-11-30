@@ -791,3 +791,13 @@
 "historyFilePreviewRetry" = "重新檢查";
 
 "historyFilePreviewUnavailable" = "無法預覽此檔案";
+
+"pinBatchImporting" = "正在匯入 %d 張圖片…";
+
+"pinBatchImportedAll" = "已釘選 %d 張圖片，按 X 關閉";
+
+"pinBatchPartialFailure" = "已釘選 %d 張，%d 張匯入失敗";
+
+"pinBatchPartialFailureWithNames" = "已釘選 %1$d 張，%2$d 張匯入失敗（%3$@）";
+
+"pinBatchAllFailed" = "%d 張圖片匯入失敗，檔案可能損壞或格式不受支援";
