@@ -7,6 +7,16 @@ import UniformTypeIdentifiers
 import XCTest
 
 final class ImageImportPerformanceTests: XCTestCase {
+    /// The startup warm-up runs off-main and is joined before launch returns.
+    /// It must be idempotent (EditCanvasView calls it again on construction)
+    /// and must not retain a decoded memory lease (PASI-158 / AC1).
+    func testLaunchWarmupIsIdempotentAndLeavesNoLease() {
+        let baseline = ImportMemoryBudget.shared.currentReservedBytes
+        EditorImageImportWarmup.warm()
+        EditorImageImportWarmup.warm()
+        XCTAssertEqual(ImportMemoryBudget.shared.currentReservedBytes, baseline)
+    }
+
     /// AC1 regression on a spec-sized fixture (5000x5000). The background
     /// decoder fully rasterizes the bitmap and absorbs the one-time CG draw
     /// setup, so every main-thread draw of the ready bitmap — including the
