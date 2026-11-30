@@ -26,6 +26,16 @@ enum EditTool {
 class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
     private static let fallbackShapePreviewSeed: UInt64 = 0xC0DEC0DEC0DEC0DE
 
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        EditorImageImportWarmup.warm()
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        EditorImageImportWarmup.warm()
+    }
+
     var captureRect: CGRect?
     var captureScreen: NSScreen?
     var preSnapshot: CGImage?
