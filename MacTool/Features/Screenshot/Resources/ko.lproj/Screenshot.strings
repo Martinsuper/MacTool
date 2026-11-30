@@ -791,3 +791,13 @@
 "historyFilePreviewRetry" = "다시 확인";
 
 "historyFilePreviewUnavailable" = "이 파일을 미리 볼 수 없음";
+
+"pinBatchImporting" = "%d장의 이미지를 가져오는 중…";
+
+"pinBatchImportedAll" = "%d장의 이미지를 고정했습니다. X 키를 눌러 닫기";
+
+"pinBatchPartialFailure" = "%d장을 고정했고, %d장은 가져오지 못했습니다";
+
+"pinBatchPartialFailureWithNames" = "%1$d장을 고정했고, %2$d장은 가져오지 못했습니다 (%3$@)";
+
+"pinBatchAllFailed" = "%d장의 이미지를 가져오지 못했습니다. 파일이 손상되었거나 지원되지 않는 형식일 수 있습니다";

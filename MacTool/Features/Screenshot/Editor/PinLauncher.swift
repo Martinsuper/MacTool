@@ -21,6 +21,10 @@ final class PinWindow: NSWindow {
     /// Set when the pin came from a hotkey press. nil for editor-created pins,
     /// which have no external source to clear.
     var pinSource: PinSource?
+    /// Keeps a Finder batch import's decoded bytes reserved while the pin is
+    /// on screen. Releasing it on dismiss returns the P0 memory budget
+    /// (PASI-157 v2 §9.2).
+    var memoryLease: ImportMemoryLease?
 
     override var canBecomeKey: Bool { true }
 
@@ -44,6 +48,7 @@ final class PinWindow: NSWindow {
     func dismiss() {
         orderOut(nil)
         contentView = nil
+        memoryLease = nil
         PinWindowManager.shared.remove(self)
     }
 
@@ -72,17 +77,35 @@ enum PinLauncher {
 
     /// Pins images currently selected in Finder. This shortcut is intentionally
     /// source-specific: it does not fall back to the clipboard.
+    ///
+    /// The call only opens the batch gate and requests the first toast; Finder
+    /// selection, decoding and window creation continue in the background
+    /// (PASI-156 / PASI-157 v2 §9).
+    @MainActor
     @discardableResult
     static func pinSelectedImagesIfAvailable() -> Bool {
-        let finderImages = FinderSelection.currentImageFileURLs().compactMap(loadImage)
-        guard !finderImages.isEmpty else {
-            ScreenshotToast.show(message: L10n.selectedImagePinNoImage)
-            return false
-        }
+        FinderPinImportCoordinator.shared.start()
+    }
 
-        pin(images: finderImages, source: .finder)
-        ScreenshotToast.show(message: L10n.pinFromFinderHint)
-        return true
+    /// Presents a single decoded image from a Finder batch, preserving the
+    /// selection order via `stackIndex` and the geometry captured at trigger
+    /// time. The lease is owned by the pin window until it is dismissed.
+    static func presentDecodedImage(
+        _ decoded: DecodedImage,
+        stackIndex: Int,
+        baseOrigin: NSPoint,
+        layout: PinLayoutContext
+    ) {
+        let size = layout.fittedSize(for: decoded.image.size)
+        let origin = layout.stackedOrigin(baseOrigin: baseOrigin, index: stackIndex, size: size)
+        makeWindow(
+            image: decoded.image,
+            size: size,
+            origin: origin,
+            source: .finder,
+            saveToHistory: true,
+            memoryLease: decoded.memoryLease
+        )
     }
 
     /// Pins the image currently on the clipboard. This shortcut is
@@ -177,7 +200,8 @@ enum PinLauncher {
         size: NSSize,
         origin: NSPoint,
         source: PinSource?,
-        saveToHistory: Bool
+        saveToHistory: Bool,
+        memoryLease: ImportMemoryLease? = nil
     ) {
         let window = PinWindow(
             contentRect: NSRect(origin: origin, size: size),
@@ -202,6 +226,7 @@ enum PinLauncher {
         window.hasShadow = shouldUseSystemWindowShadow(for: image)
         window.isReleasedWhenClosed = false
         window.pinSource = source
+        window.memoryLease = memoryLease
 
         let contentView = PinContentView(frame: NSRect(origin: .zero, size: size))
         contentView.image = image
@@ -262,14 +287,6 @@ enum PinLauncher {
         return NSScreen.screens.first(where: { $0.frame.contains(cursor) })
             ?? NSScreen.main
             ?? NSScreen.screens[0]
-    }
-
-    private static func loadImage(from url: URL) -> NSImage? {
-        guard let data = try? Data(contentsOf: url),
-              let image = NSImage.imagePreservingPixelDimensions(from: data),
-              image.size.width > 0, image.size.height > 0
-        else { return nil }
-        return image
     }
 
     static func shouldUseSystemWindowShadow(for image: NSImage) -> Bool {

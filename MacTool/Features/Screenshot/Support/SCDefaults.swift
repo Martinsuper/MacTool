@@ -562,6 +562,11 @@ enum L10n { // swiftlint:disable:this type_body_length
     static var insertImageClipboardImportFailed: String { s("insertImageClipboardImportFailed") }
     static var imageImportInProgressWait: String { s("imageImportInProgressWait") }
     static var imageImportInProgressShort: String { s("imageImportInProgressShort") }
+    static var pinBatchImporting: String { s("pinBatchImporting") }
+    static var pinBatchImportedAll: String { s("pinBatchImportedAll") }
+    static var pinBatchPartialFailure: String { s("pinBatchPartialFailure") }
+    static var pinBatchPartialFailureWithNames: String { s("pinBatchPartialFailureWithNames") }
+    static var pinBatchAllFailed: String { s("pinBatchAllFailed") }
     static var scrollCaptureAutoScroll: String { s("scrollCaptureAutoScroll") }
     static var scrollCaptureManualScroll: String { s("scrollCaptureManualScroll") }
 
