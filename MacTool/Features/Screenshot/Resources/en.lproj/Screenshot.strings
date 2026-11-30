@@ -344,6 +344,10 @@
 "insertImageFromFile" = "From File";
 "insertImageChooseFile" = "Choose Image";
 "insertImageNoClipboardImage" = "No image in clipboard";
+"imageImportFailed" = "Unable to import %@: the file is damaged or its format is not supported";
+"insertImageClipboardImportFailed" = "Unable to import clipboard image: unsupported format";
+"imageImportInProgressWait" = "Importing image, please wait…";
+"imageImportInProgressShort" = "Importing image…";
 "scrollCaptureAutoScroll" = "Auto Scroll";
 "scrollCaptureManualScroll" = "Manual Scroll";
 

@@ -61,29 +61,30 @@ extension ClipboardLibrary {
                 for (position, item) in entry.formats.enumerated() {
                     for type in item.keys.sorted() {
                         guard let data = item[type] else { continue }
-                        try database.run("INSERT INTO format VALUES (?,?,?,?)",
+                        try database.run("INSERT INTO format (entry_id, position, uti, payload) VALUES (?,?,?,?)",
                                          [.text(entry.id), .integer(Int64(position)), .text(type), .blob(data)])
                     }
                 }
                 summary.entries += 1
             }
             for collection in archive.collections {
-                try database.run("INSERT INTO collection VALUES (?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name",
+                try database.run("INSERT INTO collection (id, name) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name",
                                  [.text(collection.id), .text(collection.name)])
                 summary.collections += 1
             }
             for link in archive.membership {
                 try database.run("""
-                    INSERT OR IGNORE INTO membership SELECT ?,? WHERE EXISTS(SELECT 1 FROM entry WHERE id=?)
+                    INSERT OR IGNORE INTO membership (collection_id, entry_id)
+                    SELECT ?,? WHERE EXISTS(SELECT 1 FROM entry WHERE id=?)
                     AND EXISTS(SELECT 1 FROM collection WHERE id=?)
                     """, [.text(link.collection), .text(link.entry), .text(link.entry), .text(link.collection)])
             }
             for phrase in archive.phrases {
-                try database.run("INSERT INTO phrase VALUES (?,?) ON CONFLICT(id) DO UPDATE SET trigger=excluded.trigger",
+                try database.run("INSERT INTO phrase (id, trigger) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET trigger=excluded.trigger",
                                  [.text(phrase.id), .text(phrase.trigger)])
                 try database.run("DELETE FROM phrase_value WHERE phrase_id=?", [.text(phrase.id)])
                 for (index, value) in phrase.values.enumerated() {
-                    try database.run("INSERT INTO phrase_value VALUES (?,?,?)",
+                    try database.run("INSERT INTO phrase_value (phrase_id, position, value) VALUES (?,?,?)",
                                      [.text(phrase.id), .integer(Int64(index)), .text(value)])
                 }
                 summary.phrases += 1

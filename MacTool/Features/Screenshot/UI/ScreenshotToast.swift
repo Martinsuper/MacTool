@@ -49,6 +49,14 @@ class ScreenshotToast: NSPanel {
         toast.alphaValue = 0
         toast.orderFrontRegardless()
 
+        // VoiceOver announcement (PASI-159 v2 §5). The panel itself is not an
+        // accessibility element, so announce the message as the toast shows.
+        NSAccessibility.post(
+            element: NSApp as Any,
+            notification: .announcementRequested,
+            userInfo: [NSAccessibility.NotificationUserInfoKey.announcement: message]
+        )
+
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.2
             toast.animator().alphaValue = 1.0

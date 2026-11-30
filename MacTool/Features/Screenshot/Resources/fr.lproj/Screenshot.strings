@@ -344,6 +344,10 @@
 "insertImageFromFile" = "Depuis un fichier";
 "insertImageChooseFile" = "Choisir une image";
 "insertImageNoClipboardImage" = "Aucune image dans le presse-papiers";
+"imageImportFailed" = "Impossible d’importer %@ : le fichier est endommagé ou son format n’est pas pris en charge";
+"insertImageClipboardImportFailed" = "Impossible d’importer l’image du presse-papiers : format non pris en charge";
+"imageImportInProgressWait" = "Import de l’image, veuillez patienter…";
+"imageImportInProgressShort" = "Import de l’image…";
 "scrollCaptureAutoScroll" = "Défilement automatique";
 "scrollCaptureManualScroll" = "Défilement manuel";
 

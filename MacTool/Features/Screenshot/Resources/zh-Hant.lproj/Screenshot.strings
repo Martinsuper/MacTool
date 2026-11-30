@@ -344,6 +344,10 @@
 "insertImageFromFile" = "從本機檔案插入";
 "insertImageChooseFile" = "選擇圖片";
 "insertImageNoClipboardImage" = "剪貼簿中沒有圖片";
+"imageImportFailed" = "無法導入 %@：檔案損毀或格式不受支援";
+"insertImageClipboardImportFailed" = "無法導入剪貼簿圖片：格式不受支援";
+"imageImportInProgressWait" = "正在匯入圖片，請稍候…";
+"imageImportInProgressShort" = "正在匯入圖片…";
 "scrollCaptureAutoScroll" = "自動捲動";
 "scrollCaptureManualScroll" = "手動捲動";
 

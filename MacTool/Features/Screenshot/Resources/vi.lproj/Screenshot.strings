@@ -344,6 +344,10 @@
 "insertImageFromFile" = "Từ tệp";
 "insertImageChooseFile" = "Chọn ảnh";
 "insertImageNoClipboardImage" = "Không có ảnh trong clipboard";
+"imageImportFailed" = "Không thể nhập %@: tệp bị hỏng hoặc định dạng không được hỗ trợ";
+"insertImageClipboardImportFailed" = "Không thể nhập ảnh từ bảng nhớ tạm: định dạng không được hỗ trợ";
+"imageImportInProgressWait" = "Đang nhập ảnh, vui lòng đợi…";
+"imageImportInProgressShort" = "Đang nhập ảnh…";
 "scrollCaptureAutoScroll" = "Cuộn tự động";
 "scrollCaptureManualScroll" = "Cuộn thủ công";
 

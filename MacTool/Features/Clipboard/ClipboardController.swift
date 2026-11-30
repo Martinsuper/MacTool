@@ -69,6 +69,9 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         }
         do {
             library = try ClipboardLibrary(persistent: AppRuntime.shouldRunAppStartupSideEffects)
+            if let notice = library?.recoveryNotice, AppRuntime.shouldRunAppStartupSideEffects {
+                AppNoticeCenter.shared.show(notice)
+            }
             reload()
         } catch {
             recoveryError = error.localizedDescription
