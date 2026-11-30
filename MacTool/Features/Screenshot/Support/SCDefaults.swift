@@ -558,6 +558,10 @@ enum L10n { // swiftlint:disable:this type_body_length
     static var insertImageFromFile: String { s("insertImageFromFile") }
     static var insertImageChooseFile: String { s("insertImageChooseFile") }
     static var insertImageNoClipboardImage: String { s("insertImageNoClipboardImage") }
+    static var imageImportFailed: String { s("imageImportFailed") }
+    static var insertImageClipboardImportFailed: String { s("insertImageClipboardImportFailed") }
+    static var imageImportInProgressWait: String { s("imageImportInProgressWait") }
+    static var imageImportInProgressShort: String { s("imageImportInProgressShort") }
     static var scrollCaptureAutoScroll: String { s("scrollCaptureAutoScroll") }
     static var scrollCaptureManualScroll: String { s("scrollCaptureManualScroll") }
 

@@ -344,6 +344,10 @@
 "insertImageFromFile" = "Из файла";
 "insertImageChooseFile" = "Выбрать изображение";
 "insertImageNoClipboardImage" = "В буфере обмена нет изображения";
+"imageImportFailed" = "Не удалось импортировать %@: файл повреждён или его формат не поддерживается";
+"insertImageClipboardImportFailed" = "Не удалось импортировать изображение из буфера обмена: неподдерживаемый формат";
+"imageImportInProgressWait" = "Импорт изображения, пожалуйста, подождите…";
+"imageImportInProgressShort" = "Импорт изображения…";
 "scrollCaptureAutoScroll" = "Автопрокрутка";
 "scrollCaptureManualScroll" = "Ручная прокрутка";
 

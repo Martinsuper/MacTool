@@ -22,6 +22,11 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     MacToolAppDelegate.shared = self
     NSApp.setActivationPolicy(.accessory)
 
+    // Prime the image-import frameworks once during startup on a background
+    // queue. Their first initialization otherwise lands on the main thread
+    // during the first large-image import (PASI-158 / AC1).
+    EditorImageImportWarmup.warm()
+
     activationObserver = DistributedNotificationCenter.default().addObserver(
       forName: .macToolActivateExistingInstance, object: nil, queue: .main
     ) { _ in

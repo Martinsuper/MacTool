@@ -40,6 +40,13 @@ enum ClipboardImageSource {
         return nil
     }
 
+    /// Captures a trigger-time source without decoding anything on the calling
+    /// thread. The returned value is the only thing the background pipeline is
+    /// allowed to see; it must not re-read the pasteboard later.
+    static func snapshot() -> ClipboardImageSnapshot? {
+        ClipboardImageSnapshot.capture()
+    }
+
     /// Empties the clipboard. Used by pin mode so the same source is not
     /// re-pinned.
     static func clear() {

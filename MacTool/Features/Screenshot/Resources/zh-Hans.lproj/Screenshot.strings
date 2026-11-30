@@ -344,6 +344,10 @@
 "insertImageFromFile" = "从本地文件插入";
 "insertImageChooseFile" = "选择图片";
 "insertImageNoClipboardImage" = "剪贴板中没有图片";
+"imageImportFailed" = "无法导入 %@：文件损坏或格式不受支持";
+"insertImageClipboardImportFailed" = "无法导入剪贴板图片：格式不受支持";
+"imageImportInProgressWait" = "正在导入图片，请稍候…";
+"imageImportInProgressShort" = "正在导入图片…";
 "scrollCaptureAutoScroll" = "自动滚动";
 "scrollCaptureManualScroll" = "手动滚动";
 

@@ -344,6 +344,10 @@
 "insertImageFromFile" = "ファイルから";
 "insertImageChooseFile" = "画像を選択";
 "insertImageNoClipboardImage" = "クリップボードに画像がありません";
+"imageImportFailed" = "%@ を読み込めません：ファイルが破損しているか形式が対応していません";
+"insertImageClipboardImportFailed" = "クリップボードの画像を読み込めません：形式が対応していません";
+"imageImportInProgressWait" = "画像を読み込んでいます。お待ちください…";
+"imageImportInProgressShort" = "画像を読み込んでいます…";
 "scrollCaptureAutoScroll" = "自動スクロール";
 "scrollCaptureManualScroll" = "手動スクロール";
 
