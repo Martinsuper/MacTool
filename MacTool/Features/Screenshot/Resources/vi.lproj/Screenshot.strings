@@ -801,3 +801,9 @@
 "pinBatchPartialFailureWithNames" = "Đã ghim %1$d ảnh, %2$d ảnh không thể nhập (%3$@)";
 
 "pinBatchAllFailed" = "%d ảnh không thể nhập; tệp có thể bị hỏng hoặc ở định dạng không được hỗ trợ";
+
+// Batch import progress and cancellation
+"pinBatchTitle" = "Nhập hình ảnh";
+"pinBatchProgress" = "Đã xử lý %d / %d";
+"pinBatchCancel" = "Hủy";
+"pinBatchCancelled" = "Đã hủy nhập. Đã xử lý %d mục; giữ nguyên các ảnh đã mở.";

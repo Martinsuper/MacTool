@@ -36,6 +36,7 @@ final class ScreenshotController: NSObject, Feature {
 
     func stop() {
         GlobalHotkeys.shared.disable(.screenshotCapture)
+        FinderPinImportCoordinator.shared.cancel(showSummary: false)
         classicOverlay?.cancel()
         classicOverlay = nil
         overlay?.close()
@@ -135,13 +136,7 @@ final class ScreenshotController: NSObject, Feature {
     }
 
     @objc private func pinFinderImages() {
-        do {
-            let images = try Self.finderFiles().compactMap(CaptureFiles.read)
-            guard !images.isEmpty else { throw CaptureError.selection }
-            images.forEach(pin)
-        } catch {
-            present(error)
-        }
+        FinderPinImportCoordinator.shared.start()
     }
 
     @objc private func uploadFinderFiles() {
@@ -192,6 +187,15 @@ final class ScreenshotController: NSObject, Feature {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(hex, forType: .string)
         }
+    }
+
+    func presentUITestClassicEditor(_ image: CGImage) {
+        guard AppRuntime.isRunningUITest else { return }
+        let controller = OverlayWindowController(
+            presetImage: NSImage(cgImage: image, size: NSSize(width: image.width, height: image.height))
+        ) { [weak self] _ in self?.classicOverlay = nil }
+        classicOverlay = controller
+        controller.activate()
     }
 
     func openEditor(_ image: CGImage, source: ScreenSelection? = nil, previousApplication: NSRunningApplication? = nil,

@@ -500,10 +500,15 @@ class OverlayWindowController { // swiftlint:disable:this type_body_length
         )
     }
 
+    /// File/save sheets own their keyboard and mouse events. Overlay-wide
+    /// monitors must not turn a typed filename into editor shortcuts, or treat
+    /// Escape/Return as cancellation/confirmation of the entire screenshot.
+    private var hasAttachedSheet: Bool { windows.contains { $0.attachedSheet != nil } }
+
 // swiftlint:disable:next cyclomatic_complexity
     private func installEventMonitors() {
         escLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self else { return event }
+            guard let self, !self.hasAttachedSheet else { return event }
             if self.editController?.handleWindowCaptureWaitKeyDown(event) == true { return nil }
             if self.editController?.isTextEditing == true {
                 return event
@@ -544,7 +549,7 @@ class OverlayWindowController { // swiftlint:disable:this type_body_length
             return event
         }
         leftMouseLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
-            guard let self else { return event }
+            guard let self, !self.hasAttachedSheet else { return event }
             if self.editController?.isWaitingForWindowCaptureOutput == true { return event }
             guard self.editController?.handleCanvasConfirmDoubleClick(event) == true else {
                 return event
@@ -553,7 +558,7 @@ class OverlayWindowController { // swiftlint:disable:this type_body_length
             return nil
         }
         escGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self else { return }
+            guard let self, !self.hasAttachedSheet else { return }
             if self.editController?.isTextEditing == true {
                 return
             }
@@ -562,14 +567,14 @@ class OverlayWindowController { // swiftlint:disable:this type_body_length
             }
         }
         rightMouseLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .rightMouseDown) { [weak self] event in
-            if self?.editController?.isTextEditing == true {
+            if self?.hasAttachedSheet == true || self?.editController?.isTextEditing == true {
                 return event
             }
             self?.cancel()
             return nil
         }
         rightMouseGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .rightMouseDown) { [weak self] _ in
-            if self?.editController?.isTextEditing == true {
+            if self?.hasAttachedSheet == true || self?.editController?.isTextEditing == true {
                 return
             }
             self?.cancel()

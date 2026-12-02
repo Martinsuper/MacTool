@@ -32,6 +32,7 @@ struct ImageImportRequest: @unchecked Sendable {
     /// Backing scale of the screen the editor is on. The canvas draws the
     /// fitted image at `insertSize × backingScaleFactor` device pixels.
     let backingScaleFactor: CGFloat
+    let displayPixelLimit: Int
 
     init(
         id: UUID,
@@ -39,7 +40,8 @@ struct ImageImportRequest: @unchecked Sendable {
         displayName: String?,
         canvasColorSpace: CGColorSpace? = NSScreen.main?.colorSpace?.cgColorSpace,
         canvasBounds: CGRect? = nil,
-        backingScaleFactor: CGFloat = NSScreen.main?.backingScaleFactor ?? 2
+        backingScaleFactor: CGFloat = NSScreen.main?.backingScaleFactor ?? 2,
+        displayPixelLimit: Int = 1024
     ) {
         self.id = id
         self.source = source
@@ -47,26 +49,21 @@ struct ImageImportRequest: @unchecked Sendable {
         self.canvasColorSpace = canvasColorSpace
         self.canvasBounds = canvasBounds
         self.backingScaleFactor = backingScaleFactor
+        self.displayPixelLimit = min(2048, max(1024, displayPixelLimit))
     }
 }
 
-/// The NSImage is immutable after the decoder returns it: no representation is
-/// added or removed on the background side, and all drawing happens on main.
-/// It wraps a single full-resolution, background-rasterized bitmap in the
-/// source color space — the same bitmap is used for drawing and for export, and
-/// its profile/pixels are preserved for wide-gamut sources. There is no
-/// separate display-sized copy (that dual representation is P2 and excluded
-/// from P0 by PASI-157 v2).
+/// Immutable original pixels plus an optional bounded display preview. Export
+/// always uses the original profile, dimensions and bit depth. Both bitmaps
+/// hold budget leases shared with annotations and undo snapshots.
 struct DecodedImage: @unchecked Sendable {
     let image: NSImage
-    /// The exact full-resolution bitmap `image` wraps. Held so the canvas can
-    /// draw it directly without paying NSImage's one-time first-draw cache
-    /// conversion on the main thread. This is the single P0 representation —
-    /// not a display-sized copy alongside a separate original (P2).
+    /// Full-resolution source-profile bitmap, used for export.
     let readyImage: CGImage
     let pixelSize: CGSize
     let decodedByteCount: Int
     let memoryLease: ImportMemoryLease
+    var displayPreview: ImageDisplayPreview?
 }
 
 enum ImageImportError: Error, Equatable {

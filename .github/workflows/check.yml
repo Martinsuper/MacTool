@@ -38,6 +38,11 @@ jobs:
           set -euo pipefail
           swiftlint lint --strict
           swiftformat --lint .
+      - name: Verify release scripts
+        run: |
+          bash -n make-dmg.sh Scripts/*.sh
+          ./Scripts/test-verify-release-version.sh
+          ./make-dmg.sh --ad-hoc --dry-run
       - name: Run core tests and compile UI tests
         run: |
           set -euo pipefail

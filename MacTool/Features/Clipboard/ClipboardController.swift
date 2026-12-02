@@ -218,8 +218,6 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         change { try $0.toggleMembership(entry: entry.id, collection: collection.id) }
     }
 
-    func savePhrase(_ phrase: ClipPhrase) { change { try $0.savePhrase(phrase) } }
-
     func deletePhrase(_ phrase: ClipPhrase) { change { try $0.deletePhrase(phrase.id) } }
 
     func preview(_ entry: ClipEntry) -> ClipPreview {

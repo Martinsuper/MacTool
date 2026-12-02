@@ -1,6 +1,13 @@
 # L2 · `v1.1.0-beta.1` 预发布流水线方案（PASI-127）
 
-## 状态
+## 当前路径（2026-12-01）
+
+项目负责人明确不配置 Developer ID 证书。后续版本使用 `v1.1.0-beta.2` 和默认的 `ad-hoc` 免证书发布路径，
+无需 GitHub 发布密钥。产物名称标记 `ad-hoc`，Release 为草稿和 prerelease，附未公证说明与首次打开步骤。
+`--production` / `signing_mode=developer-id` 仅保留为可选能力。旧标签不移动，旧失败 run 保留为历史证据。
+本轮验证与交付见 [后续任务完成记录](followup-completion.md)。
+
+## 历史状态（2026-11-29）
 
 **代码准备已完成；经 Martin 确认已打并推送 `v1.1.0-beta.1`，首次发布 run 因
 `production` 环境缺少签名/公证密钥而失败。** 配置密钥并重跑失败步骤后即可完成签名、公证与

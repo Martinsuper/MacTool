@@ -801,3 +801,9 @@
 "pinBatchPartialFailureWithNames" = "Закреплено: %1$d, не удалось импортировать: %2$d (%3$@)";
 
 "pinBatchAllFailed" = "Не удалось импортировать изображений: %d. Возможно, файлы повреждены или имеют неподдерживаемый формат";
+
+// Batch import progress and cancellation
+"pinBatchTitle" = "Импорт изображений";
+"pinBatchProgress" = "Обработано %d из %d";
+"pinBatchCancel" = "Отмена";
+"pinBatchCancelled" = "Импорт отменён. Обработано %d. Открытые изображения сохранены.";

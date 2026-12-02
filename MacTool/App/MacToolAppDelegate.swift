@@ -60,6 +60,12 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
         try? line.write(toFile: arguments[index + 1], atomically: true, encoding: .utf8)
       }
 
+      // Deterministic in-memory fixture for panel interaction tests; no user
+      // clipboard database or persisted phrases are touched.
+      if ProcessInfo.processInfo.arguments.contains("--ui-test-seed-quick-phrase") {
+        clipboard?.savePhrase(ClipPhrase(id: "ui-test-phrase", trigger: "AbC", values: ["alpha", "beta"]))
+      }
+
       if ProcessInfo.processInfo.arguments.contains("--ui-test-open-settings") {
         DispatchQueue.main.async {
           UnifiedSettings.shared.show()
@@ -71,7 +77,8 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
         }
       }
       if ProcessInfo.processInfo.arguments.contains("--ui-test-open-screenshot") ||
-          ProcessInfo.processInfo.arguments.contains("--ui-test-open-ocr") {
+          ProcessInfo.processInfo.arguments.contains("--ui-test-open-ocr") ||
+          ProcessInfo.processInfo.arguments.contains("--ui-test-open-classic-editor") {
         DispatchQueue.main.async { [weak self] in
           guard let context = CGContext(data: nil, width: 320, height: 200, bitsPerComponent: 8,
                                        bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -85,6 +92,10 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
           try? FileManager.default.removeItem(at: store)
           let history = UploadHistory(store: store)
           guard let screenshot = self?.features.compactMap({ $0 as? ScreenshotController }).first else { return }
+          if ProcessInfo.processInfo.arguments.contains("--ui-test-open-classic-editor") {
+            screenshot.presentUITestClassicEditor(image)
+            return
+          }
           screenshot.openEditor(image, history: history)
           if ProcessInfo.processInfo.arguments.contains("--ui-test-open-ocr") {
             screenshot.presentUITestOCRResult("MacTool OCR 测试文本 Hello")
@@ -95,6 +106,10 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    if let panel = clipboard?.panel, panel.isVisible {
+      panel.makeKeyAndOrderFront(nil)
+      return true
+    }
     UnifiedSettings.shared.show()
     return true
   }

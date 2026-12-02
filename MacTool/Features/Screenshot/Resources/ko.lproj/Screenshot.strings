@@ -801,3 +801,9 @@
 "pinBatchPartialFailureWithNames" = "%1$d장을 고정했고, %2$d장은 가져오지 못했습니다 (%3$@)";
 
 "pinBatchAllFailed" = "%d장의 이미지를 가져오지 못했습니다. 파일이 손상되었거나 지원되지 않는 형식일 수 있습니다";
+
+// Batch import progress and cancellation
+"pinBatchTitle" = "이미지 가져오기";
+"pinBatchProgress" = "%d / %d개 처리됨";
+"pinBatchCancel" = "취소";
+"pinBatchCancelled" = "가져오기가 취소되었습니다. %d개 처리됨. 열린 이미지는 유지됩니다.";
