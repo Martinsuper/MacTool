@@ -227,7 +227,7 @@ final class ScrollController: NSObject, Feature {
         let y = tuning.smoothVertical ? boosted(vertical, step: continuous ? 0 : tuning.minimumStep, gain: gain) : 0
         let x = tuning.smoothHorizontal ? boosted(horizontal, step: continuous ? 0 : tuning.minimumStep, gain: gain) : 0
         guard y != 0 || x != 0 else { return false }
-        wheel.enqueue(x: x, y: y, duration: tuning.duration, location: event.location,
+        wheel.enqueue(x: x, y: y, duration: tuning.duration,
                       flags: event.flags, target: application?.processIdentifier)
         if y != 0 { Self.vertical.clear(event) }
         if x != 0 { Self.horizontal.clear(event) }
@@ -366,7 +366,7 @@ final class ScrollController: NSObject, Feature {
 }
 
 @MainActor
-private final class WheelDelivery {
+final class WheelDelivery {
     private struct Impulse {
         let start: TimeInterval
         let duration: TimeInterval
@@ -377,13 +377,23 @@ private final class WheelDelivery {
 
     private var impulses: [Impulse] = []
     private var timer: DispatchSourceTimer?
-    private var location = CGPoint.zero
     private var flags: CGEventFlags = []
     private var target: pid_t?
     private var remainderX = 0.0
     private var remainderY = 0.0
+    private let now: () -> TimeInterval
+    private let currentLocation: () -> CGPoint?
+    private let postEvent: @MainActor (CGEvent) -> Void
 
-    func enqueue(x: Double, y: Double, duration: Double, location: CGPoint, flags: CGEventFlags, target: pid_t?) {
+    init(now: @escaping () -> TimeInterval = CACurrentMediaTime,
+         currentLocation: @escaping () -> CGPoint? = { CGEvent(source: nil)?.location },
+         postEvent: @escaping @MainActor (CGEvent) -> Void = { ScrollController.postSynthetic($0) }) {
+        self.now = now
+        self.currentLocation = currentLocation
+        self.postEvent = postEvent
+    }
+
+    func enqueue(x: Double, y: Double, duration: Double, flags: CGEventFlags, target: pid_t?) {
         if self.target != target || impulses.contains(where: {
             (x != 0 && $0.x * x < 0) || (y != 0 && $0.y * y < 0)
         }) {
@@ -391,8 +401,7 @@ private final class WheelDelivery {
         }
         self.target = target
         self.flags = flags
-        self.location = location
-        impulses.append(Impulse(start: CACurrentMediaTime(), duration: min(0.8, max(0.05, duration)), x: x, y: y))
+        impulses.append(Impulse(start: now(), duration: min(0.8, max(0.05, duration)), x: x, y: y))
         if impulses.count > 48 {
             let oldest = impulses.removeFirst()
             remainderX += oldest.x * (1 - oldest.sent)
@@ -415,8 +424,8 @@ private final class WheelDelivery {
         target = nil
     }
 
-    private func deliverFrame() {
-        let now = CACurrentMediaTime()
+    func deliverFrame() {
+        let now = now()
         for index in impulses.indices {
             let impulse = impulses[index]
             let t = min(1, max(0, (now - impulse.start) / impulse.duration))
@@ -434,9 +443,11 @@ private final class WheelDelivery {
         remainderY -= Double(y)
         if x != 0 || y != 0, let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel,
                                                  wheelCount: 2, wheel1: y, wheel2: x, wheel3: 0) {
-            event.location = location
+            // Reusing the wheel input's old location pulls the pointer back on
+            // every frame, including the smoothing tail after input stops.
+            if let location = currentLocation() { event.location = location }
             event.flags = flags
-            ScrollController.postSynthetic(event)
+            postEvent(event)
         }
         if impulses.isEmpty { cancel() }
     }
