@@ -801,3 +801,9 @@
 "pinBatchPartialFailureWithNames" = "%1$d 枚をピン留め、%2$d 枚の読み込みに失敗（%3$@）";
 
 "pinBatchAllFailed" = "%d 枚の画像を読み込めませんでした。ファイルが破損しているか、形式がサポートされていない可能性があります";
+
+// Batch import progress and cancellation
+"pinBatchTitle" = "画像を読み込み";
+"pinBatchProgress" = "%d / %d 枚を処理済み";
+"pinBatchCancel" = "キャンセル";
+"pinBatchCancelled" = "読み込みをキャンセルしました。%d 枚を処理済み。開いた画像は保持されます。";

@@ -206,7 +206,9 @@ class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
     }
 
     // Annotations stack (supports undo)
-    private var annotations: [Annotation] = []
+    private var annotations: [Annotation] = [] {
+        didSet { setAccessibilityValue("\(annotations.count)") }
+    }
 
     // In-progress drawing state — pen and marker collect raw mouse points
     // and rebuild a smoothed bezier on every change so the live preview
@@ -907,7 +909,8 @@ class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
                 image: decoded.image,
                 rect: rect,
                 memoryLease: decoded.memoryLease,
-                readyImage: decoded.readyImage
+                readyImage: decoded.readyImage,
+                displayPreview: decoded.displayPreview
             )
         )
         selectedIndex = annotations.indices.last
@@ -1751,7 +1754,8 @@ class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
         drawCommittedAnnotations(
             in: context,
             bounds: bounds,
-            additionalSpotlightRect: liveSpotlightRect
+            additionalSpotlightRect: liveSpotlightRect,
+            forDisplay: true
         )
 
         drawActiveTextCalloutBackground(in: context)
@@ -2004,12 +2008,21 @@ class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
     private func drawCommittedAnnotations(
         in context: CGContext,
         bounds: NSRect,
-        additionalSpotlightRect: NSRect? = nil
+        additionalSpotlightRect: NSRect? = nil,
+        forDisplay: Bool = false
     ) {
         var spotlightRects: [NSRect] = []
         for annotation in annotations {
             if let spotlight = annotation as? SpotlightAnnotation {
                 spotlightRects.append(spotlight.rect)
+            } else if forDisplay, var image = annotation as? ImageAnnotation, let preview = image.displayPreview {
+                // Only screen rendering uses the preview. Composite/export
+                // calls retain the full-resolution source-profile pixels.
+                let deviceRect = context.convertToDeviceSpace(image.rect)
+                if deviceRect.width <= CGFloat(preview.image.width), deviceRect.height <= CGFloat(preview.image.height) {
+                    image.readyImage = preview.image
+                }
+                image.drawApplyingTransforms(in: context, bounds: bounds)
             } else {
                 annotation.drawApplyingTransforms(in: context, bounds: bounds)
             }

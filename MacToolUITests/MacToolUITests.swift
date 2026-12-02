@@ -76,10 +76,8 @@ final class MacToolUITests: XCTestCase {
     let candidate = element("quick-phrase-candidate-0", in: app)
     XCTAssertTrue(trigger.waitForExistence(timeout: 2))
     XCTAssertTrue(candidate.exists)
-    trigger.click()
-    trigger.typeText("duanluyao")
-    candidate.click()
-    candidate.typeText("duanluyao1")
+    UITestTextInput.paste("duanluyao", into: trigger)
+    UITestTextInput.paste("duanluyao1", into: candidate)
     element("quick-phrase-save", in: app).click()
     XCTAssertFalse(trigger.exists, "保存后编辑页应关闭")
 

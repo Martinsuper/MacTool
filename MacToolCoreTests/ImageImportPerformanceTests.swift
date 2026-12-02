@@ -7,13 +7,13 @@ import UniformTypeIdentifiers
 import XCTest
 
 final class ImageImportPerformanceTests: XCTestCase {
-    /// The startup warm-up runs off-main and is joined before launch returns.
-    /// It must be idempotent (EditCanvasView calls it again on construction)
-    /// and must not retain a decoded memory lease (PASI-158 / AC1).
-    func testLaunchWarmupIsIdempotentAndLeavesNoLease() {
+    /// Background initialization completes without retaining image leases;
+    /// subsequent calls are idempotent and never join on the main thread.
+    func testLaunchWarmupIsIdempotentAndLeavesNoLease() async {
+        await EditorImageImportWarmup.waitUntilReady()
         let baseline = ImportMemoryBudget.shared.currentReservedBytes
         EditorImageImportWarmup.warm()
-        EditorImageImportWarmup.warm()
+        await EditorImageImportWarmup.waitUntilReady()
         XCTAssertEqual(ImportMemoryBudget.shared.currentReservedBytes, baseline)
     }
 
@@ -64,7 +64,7 @@ final class ImageImportPerformanceTests: XCTestCase {
             )
         )
         XCTAssertEqual(decoded.readyImage.width, width)
-        XCTAssertEqual(decoded.readyImage.height, height, "No P2 downsampling: one full-resolution bitmap")
+        XCTAssertEqual(decoded.readyImage.height, height, "The original bitmap must stay full-resolution")
 
         let annotation = ImageAnnotation(
             image: decoded.image,

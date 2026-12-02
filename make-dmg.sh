@@ -4,16 +4,19 @@ cd "$(dirname "$0")"
 
 usage() {
   /bin/cat <<'EOF'
-用法: ./make-dmg.sh [--production] [--dry-run]
+用法: ./make-dmg.sh [--ad-hoc | --production] [--dry-run]
+  --ad-hoc      免证书临时签名，产物标记 ad-hoc，不经过 Apple 公证
   --production  使用 Developer ID 签名并公证，产出可分发的 DMG/ZIP
   --dry-run     只执行发布前校验（tag/版本/签名环境），不打包
 EOF
 }
 
 PRODUCTION=false
+AD_HOC=false
 DRY_RUN=false
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --ad-hoc) AD_HOC=true ;;
     --production) PRODUCTION=true ;;
     --dry-run) DRY_RUN=true ;;
     -h|--help) usage; exit 0 ;;
@@ -21,6 +24,11 @@ while [ "$#" -gt 0 ]; do
   esac
   shift
 done
+
+if "$PRODUCTION" && "$AD_HOC"; then
+  echo "--production 与 --ad-hoc 不能同时使用。" >&2
+  exit 2
+fi
 
 # 打包前先把 tag 与版本号对齐，避免带着错误版本号构建、签名和发布。
 if "$PRODUCTION"; then
@@ -51,11 +59,19 @@ fi
 APP_PATH="${MACTOOL_APP_PATH:-./DerivedDataRelease/Build/Products/Release/MacTool.app}"
 [ -d "$APP_PATH" ] || { echo "找不到 Release App: $APP_PATH" >&2; exit 1; }
 codesign --verify --deep --strict "$APP_PATH"
-lipo "$APP_PATH/Contents/MacOS/MacTool" -verify_arch arm64 x86_64
+architectures="$(lipo -archs "$APP_PATH/Contents/MacOS/MacTool")"
+for required_arch in arm64 x86_64; do
+  case " $architectures " in
+    *" $required_arch "*) ;;
+    *) echo "Release App 缺少架构：${required_arch}（已有：${architectures}）" >&2; exit 1 ;;
+  esac
+done
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")"
-DMG_NAME="MacTool-${VERSION}.dmg"
-ZIP_NAME="MacTool-${VERSION}.zip"
-SUMS_NAME="MacTool-${VERSION}-SHA256SUMS.txt"
+ARTIFACT_VERSION="$VERSION"
+if "$AD_HOC"; then ARTIFACT_VERSION="${VERSION}-ad-hoc"; fi
+DMG_NAME="MacTool-${ARTIFACT_VERSION}.dmg"
+ZIP_NAME="MacTool-${ARTIFACT_VERSION}.zip"
+SUMS_NAME="MacTool-${ARTIFACT_VERSION}-SHA256SUMS.txt"
 WORK="$(mktemp -d)"
 MOUNT="$WORK/mount"
 APP="$WORK/staging/MacTool.app"
@@ -91,6 +107,8 @@ if "$PRODUCTION"; then
   xcrun stapler staple "$APP"
   xcrun stapler validate "$APP"
   cp docs/INSTALL.txt "$WORK/staging/安装说明.txt"
+elif "$AD_HOC"; then
+  cp docs/INSTALL-AD-HOC.txt "$WORK/staging/安装说明.txt"
 else
   printf 'MacTool 本地测试包\n\n此包使用临时签名，供开发验证。\n' > "$WORK/staging/安装说明.txt"
 fi
@@ -114,7 +132,14 @@ codesign --verify --deep --strict --verbose=2 "$MOUNT/MacTool.app"
 hdiutil detach "$MOUNT"
 MOUNTED=false
 
-ditto -c -k --sequesterRsrc --keepParent "$APP" "$WORK/$ZIP_NAME"
+if "$AD_HOC"; then
+  mkdir -p "$WORK/zip-staging"
+  ditto "$APP" "$WORK/zip-staging/MacTool.app"
+  cp docs/INSTALL-AD-HOC.txt "$WORK/zip-staging/INSTALL-AD-HOC.txt"
+  ditto -c -k --sequesterRsrc "$WORK/zip-staging" "$WORK/$ZIP_NAME"
+else
+  ditto -c -k --sequesterRsrc --keepParent "$APP" "$WORK/$ZIP_NAME"
+fi
 ditto -x -k "$WORK/$ZIP_NAME" "$WORK/unpacked"
 codesign --verify --deep --strict --verbose=2 "$WORK/unpacked/MacTool.app"
 if "$PRODUCTION"; then

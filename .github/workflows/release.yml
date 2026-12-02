@@ -3,6 +3,18 @@ name: Release candidate
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      signing_mode:
+        description: Signing mode (run on a version tag)
+        type: choice
+        options: [ad-hoc, developer-id]
+        default: ad-hoc
+
+# Certificate-free distribution is the project default. Developer ID remains
+# available as an explicit opt-in, without making certificates mandatory.
+env:
+  RELEASE_SIGNING: ${{ inputs.signing_mode || 'ad-hoc' }}
 
 permissions:
   contents: write
@@ -19,6 +31,25 @@ jobs:
       # 支持 semver 预发布段：v1.1.0-beta.1 对应 MARKETING_VERSION 1.1.0-beta.1。
       - name: Verify tag matches version
         run: ./Scripts/verify-release-version.sh --require-tag
+
+      - name: Verify production credentials
+        if: env.RELEASE_SIGNING == 'developer-id'
+        env:
+          MACTOOL_CERTIFICATE_B64: ${{ secrets.MACTOOL_CERTIFICATE_B64 }}
+          MACTOOL_CERTIFICATE_PASSWORD: ${{ secrets.MACTOOL_CERTIFICATE_PASSWORD }}
+          MACTOOL_NOTARY_KEY_B64: ${{ secrets.MACTOOL_NOTARY_KEY_B64 }}
+          MACTOOL_NOTARY_KEY_ID: ${{ secrets.MACTOOL_NOTARY_KEY_ID }}
+          MACTOOL_NOTARY_ISSUER: ${{ secrets.MACTOOL_NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in MACTOOL_CERTIFICATE_B64 MACTOOL_CERTIFICATE_PASSWORD MACTOOL_NOTARY_KEY_B64 MACTOOL_NOTARY_KEY_ID MACTOOL_NOTARY_ISSUER; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Missing production environment secret: $name"
+              missing=1
+            fi
+          done
+          exit "$missing"
 
       - name: Build universal release
         run: |
@@ -45,7 +76,12 @@ jobs:
             exit 1
           fi
 
+      - name: Package certificate-free DMG and ZIP
+        if: env.RELEASE_SIGNING == 'ad-hoc'
+        run: ./make-dmg.sh --ad-hoc
+
       - name: Sign and notarize DMG and ZIP
+        if: env.RELEASE_SIGNING == 'developer-id'
         env:
           MACTOOL_CERTIFICATE_B64: ${{ secrets.MACTOOL_CERTIFICATE_B64 }}
           MACTOOL_CERTIFICATE_PASSWORD: ${{ secrets.MACTOOL_CERTIFICATE_PASSWORD }}
@@ -73,7 +109,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MacTool-notarized
+          name: MacTool-${{ env.RELEASE_SIGNING }}
           if-no-files-found: error
           path: |
             MacTool-*.dmg
@@ -84,5 +120,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes \
-            MacTool-*.dmg MacTool-*.zip MacTool-*-SHA256SUMS.txt docs/INSTALL.txt
+          set -euo pipefail
+          options=(--verify-tag --draft --generate-notes)
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then options+=(--prerelease); fi
+          if [ "$RELEASE_SIGNING" = ad-hoc ]; then
+            options+=(--title "MacTool $GITHUB_REF_NAME — 免证书版（未公证）" --notes-file docs/INSTALL-AD-HOC.txt)
+          fi
+          gh release create "$GITHUB_REF_NAME" "${options[@]}" \
+            MacTool-*.dmg MacTool-*.zip MacTool-*-SHA256SUMS.txt docs/INSTALL.txt docs/INSTALL-AD-HOC.txt

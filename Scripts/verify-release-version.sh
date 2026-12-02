@@ -71,14 +71,14 @@ if [ -n "$APP_PATH" ]; then
   [ "$APP_VERSION" = "$VERSION" ] || fail "App bundle 版本与 project.yml 不一致" \
     "project.yml MARKETING_VERSION: $VERSION" \
     "App bundle 版本: $APP_VERSION" \
-    "请重新执行 xcodegen generate 并构建，或把 MARKETING_VERSION 更新为 $APP_VERSION。"
+    "请重新执行 xcodegen generate 并构建，或把 MARKETING_VERSION 更新为 ${APP_VERSION}。"
 fi
 
 if ! GIT_DIR="$(git -C "$ROOT" rev-parse --git-dir 2>/dev/null)"; then
   if "$REQUIRE_TAG"; then
     fail "当前目录不是 git 仓库，无法校验发布 tag：$ROOT"
   fi
-  echo "提示：当前目录不是 git 仓库，跳过 tag 校验（MARKETING_VERSION $VERSION）。"
+  echo "提示：当前目录不是 git 仓库，跳过 tag 校验（MARKETING_VERSION ${VERSION}）。"
   echo "版本校验通过：$VERSION"
   exit 0
 fi
@@ -103,7 +103,7 @@ fi
 
 if [ -n "$VERSION_TAGS" ]; then
   fail "git tag 与 project.yml 版本不一致" \
-    "project.yml MARKETING_VERSION: $VERSION（期望 tag: $EXPECTED_TAG）" \
+    "project.yml MARKETING_VERSION: ${VERSION}（期望 tag: ${EXPECTED_TAG}）" \
     "HEAD 上的版本 tag: $VERSION_TAGS" \
     "请更新 project.yml 的 MARKETING_VERSION，或在 $EXPECTED_TAG 对应的提交上重新打包。"
 fi
@@ -114,5 +114,5 @@ if "$REQUIRE_TAG"; then
     "请先打 tag：git tag -a $EXPECTED_TAG -m \"MacTool $VERSION\"。"
 fi
 
-echo "提示：HEAD 没有版本 tag，跳过 tag 校验（本地测试包，MARKETING_VERSION $VERSION）。"
+echo "提示：HEAD 没有版本 tag，跳过 tag 校验（本地测试包，MARKETING_VERSION ${VERSION}）。"
 echo "版本校验通过：$VERSION"

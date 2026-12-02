@@ -2136,12 +2136,9 @@ struct ImageAnnotation: Annotation {
     /// Keeps the decoded-image budget reserved for as long as this picture
     /// (and any undo snapshot referencing it) exists.
     var memoryLease: ImportMemoryLease?
-    /// The single full-resolution bitmap produced by the background decoder.
-    /// `image` is only an NSImage wrapper over these same pixels. Drawing the
-    /// CGImage directly avoids NSImage's one-time first-draw cache conversion
-    /// (~19ms for a 5000x5000 import, over the 16ms AC1 budget). It is not a
-    /// downsampled display copy (that P2 dual representation is excluded).
+    /// Full-resolution bitmap for export; the bounded preview is screen-only.
     var readyImage: CGImage?
+    var displayPreview: ImageDisplayPreview?
 
     var boundingRect: NSRect { rect }
     var supportsRotation: Bool { true }
@@ -2178,7 +2175,8 @@ struct ImageAnnotation: Annotation {
             rect: rect.offsetBy(dx: delta.x, dy: delta.y),
             rotation: rotation,
             memoryLease: memoryLease,
-            readyImage: readyImage
+            readyImage: readyImage,
+            displayPreview: displayPreview
         )
     }
 
@@ -2188,7 +2186,8 @@ struct ImageAnnotation: Annotation {
             rect: rect,
             rotation: rotation,
             memoryLease: memoryLease,
-            readyImage: readyImage
+            readyImage: readyImage,
+            displayPreview: displayPreview
         )
     }
 
@@ -2198,7 +2197,8 @@ struct ImageAnnotation: Annotation {
             rect: rect,
             rotation: rotation,
             memoryLease: memoryLease,
-            readyImage: readyImage
+            readyImage: readyImage,
+            displayPreview: displayPreview
         )
     }
 }

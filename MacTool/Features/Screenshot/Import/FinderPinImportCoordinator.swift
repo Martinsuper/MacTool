@@ -117,6 +117,9 @@ final class FinderPinImportCoordinator {
     static let shared = FinderPinImportCoordinator()
 
     private var activeBatchID: UUID?
+    private var batchTask: Task<Void, Never>?
+    private var completedCount = 0
+    private let progress: FinderImportProgressPresenting
     private let selectionReader: FinderSelectionReading
     private let imageLoader: FinderImageLoading
     private let presenter: FinderPinPresenting
@@ -128,13 +131,15 @@ final class FinderPinImportCoordinator {
         imageLoader: FinderImageLoading = BackgroundImageLoader.shared,
         presenter: FinderPinPresenting? = nil,
         toastPresenter: FinderPinToastPresenting? = nil,
-        instrumentation: PhotoImportInstrumentation = .shared
+        instrumentation: PhotoImportInstrumentation = .shared,
+        progress: FinderImportProgressPresenting? = nil
     ) {
         self.selectionReader = selectionReader
         self.imageLoader = imageLoader
         self.presenter = presenter ?? SystemFinderPinPresenter()
         self.toastPresenter = toastPresenter ?? SystemFinderPinToastPresenter()
         self.instrumentation = instrumentation
+        self.progress = progress ?? FinderImportProgressPanel()
     }
 
     var isBatchActive: Bool { activeBatchID != nil }
@@ -150,6 +155,8 @@ final class FinderPinImportCoordinator {
 
         let id = UUID()
         activeBatchID = id
+        completedCount = 0
+        updateProgress(total: nil)
         let layout = PinLayoutContext.capture()
         instrumentation.record("finder_triggered", fields: ["id": id.uuidString])
         toastPresenter.show(message: L10n.imageImportInProgressShort, duration: 1.5)
@@ -157,10 +164,26 @@ final class FinderPinImportCoordinator {
 
         // Task inherits MainActor isolation; the first await below yields the
         // run loop so the toast can actually fade in before Finder is queried.
-        Task(priority: .userInitiated) { [weak self] in
+        batchTask = Task(priority: .userInitiated) { [weak self] in
             await self?.beginBatch(id: id, layout: layout)
         }
         return true
+    }
+
+    func cancel(showSummary: Bool = true) {
+        guard activeBatchID != nil else { return }
+        activeBatchID = nil
+        batchTask?.cancel()
+        batchTask = nil
+        progress.dismiss()
+        if showSummary {
+            toastPresenter.show(message: String(format: L10n.pinBatchCancelled, completedCount), duration: 2)
+        }
+        instrumentation.record("finder_cancelled", fields: ["completed": "\(completedCount)"])
+    }
+
+    private func updateProgress(total: Int?) {
+        progress.update(completed: completedCount, total: total) { [weak self] in self?.cancel() }
     }
 
     private func beginBatch(id: UUID, layout: PinLayoutContext) async {
@@ -179,6 +202,7 @@ final class FinderPinImportCoordinator {
             duration: 1.5
         )
         instrumentation.record("finder_toast_requested", fields: ["count": "\(urls.count)"])
+        updateProgress(total: urls.count)
         await runBatch(urls, layout: layout, id: id)
     }
 
@@ -192,7 +216,9 @@ final class FinderPinImportCoordinator {
             let request = ImageImportRequest(
                 id: UUID(),
                 source: .fileURL(url),
-                displayName: url.lastPathComponent
+                displayName: url.lastPathComponent,
+                backingScaleFactor: layout.backingScaleFactor,
+                displayPixelLimit: 2048
             )
             instrumentation.record("image_decode_began", fields: ["index": "\(index)"])
             do {
@@ -218,8 +244,12 @@ final class FinderPinImportCoordinator {
                 return
             } catch {
                 instrumentation.record("image_import_failed", fields: ["index": "\(index)"])
+                guard activeBatchID == id else { return }
                 failures.append(FinderImportFailure(index: index, name: url.lastPathComponent))
             }
+            guard activeBatchID == id else { return }
+            completedCount = index + 1
+            updateProgress(total: urls.count)
         }
 
         guard activeBatchID == id else { return }
@@ -254,5 +284,7 @@ final class FinderPinImportCoordinator {
     private func finish(_ id: UUID) {
         guard activeBatchID == id else { return }
         activeBatchID = nil
+        batchTask = nil
+        progress.dismiss()
     }
 }

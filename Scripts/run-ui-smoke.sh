@@ -65,7 +65,7 @@ echo "==> xcodegen generate"
 xcodegen generate --spec "$SPEC" 2>&1 | tee -a "$LOG_FILE"
 GEN_STATUS=${PIPESTATUS[0]}
 if [[ $GEN_STATUS -ne 0 ]]; then
-  echo "结果: 失败（xcodegen generate 退出码 $GEN_STATUS）" >&2
+  echo "结果: 失败（xcodegen generate 退出码 ${GEN_STATUS}）" >&2
   exit "$GEN_STATUS"
 fi
 
@@ -90,12 +90,12 @@ echo "结果包: $RESULT_BUNDLE"
 grep -E "Executed [0-9]+ test" "$LOG_FILE" | tail -n 2 || true
 EXECUTED="$(grep -Eo "Executed [0-9]+ test" "$LOG_FILE" | head -n 1 | grep -Eo "[0-9]+" || true)"
 if [[ -z "$EXECUTED" || "$EXECUTED" -eq 0 ]]; then
-  echo "结果: 失败（0 条用例执行，xcodebuild 退出码 $TEST_STATUS；未选中任何用例，不计为通过）"
+  echo "结果: 失败（0 条用例执行，xcodebuild 退出码 ${TEST_STATUS}；未选中任何用例，不计为通过）"
   exit 1
 fi
 if [[ $TEST_STATUS -eq 0 ]]; then
   echo "结果: 通过（执行 $EXECUTED 条）"
 else
-  echo "结果: 失败（xcodebuild 退出码 $TEST_STATUS）"
+  echo "结果: 失败（xcodebuild 退出码 ${TEST_STATUS}）"
 fi
 exit "$TEST_STATUS"

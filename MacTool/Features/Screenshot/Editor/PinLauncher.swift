@@ -104,7 +104,8 @@ enum PinLauncher {
             origin: origin,
             source: .finder,
             saveToHistory: true,
-            memoryLease: decoded.memoryLease
+            memoryLease: decoded.memoryLease,
+            displayPreview: decoded.displayPreview
         )
     }
 
@@ -201,7 +202,8 @@ enum PinLauncher {
         origin: NSPoint,
         source: PinSource?,
         saveToHistory: Bool,
-        memoryLease: ImportMemoryLease? = nil
+        memoryLease: ImportMemoryLease? = nil,
+        displayPreview: ImageDisplayPreview? = nil
     ) {
         let window = PinWindow(
             contentRect: NSRect(origin: origin, size: size),
@@ -230,6 +232,7 @@ enum PinLauncher {
 
         let contentView = PinContentView(frame: NSRect(origin: .zero, size: size))
         contentView.image = image
+        contentView.importDisplayPreview = displayPreview
         contentView.pinWindow = window
         window.contentView = contentView
 
@@ -1256,6 +1259,7 @@ final class PinContentView: NSView, NSDraggingSource { // swiftlint:disable:this
     }
 
     weak var pinWindow: PinWindow?
+    var importDisplayPreview: ImageDisplayPreview?
 
     private let baseImageSize: NSSize
     private let toolbar = PinToolbarView()
@@ -1787,8 +1791,18 @@ final class PinContentView: NSView, NSDraggingSource { // swiftlint:disable:this
         let context = NSGraphicsContext.current
         let oldInterpolation = context?.imageInterpolation
         context?.imageInterpolation = usesLowResolutionPreview ? .low : .high
-        let displayImage = usesLowResolutionPreview ? (interactivePreviewImage ?? image) : image
-        displayImage.draw(in: imageRect())
+        let rect = imageRect()
+        if let preview = importDisplayPreview, let cgContext = context?.cgContext,
+           cgContext.convertToDeviceSpace(rect).width <= CGFloat(preview.image.width),
+           cgContext.convertToDeviceSpace(rect).height <= CGFloat(preview.image.height) {
+            cgContext.saveGState()
+            cgContext.interpolationQuality = .high
+            cgContext.draw(preview.image, in: rect)
+            cgContext.restoreGState()
+        } else {
+            let displayImage = usesLowResolutionPreview ? (interactivePreviewImage ?? image) : image
+            displayImage.draw(in: rect)
+        }
         if let oldInterpolation {
             context?.imageInterpolation = oldInterpolation
         }

@@ -360,33 +360,6 @@ final class ClipboardLibrary {
             }
         }
     }
-
-    func phrases() throws -> [ClipPhrase] {
-        var records = try database.rows("SELECT id,trigger FROM phrase ORDER BY trigger COLLATE NOCASE") {
-            ClipPhrase(id: $0.string(0), trigger: $0.string(1), values: [])
-        }
-        let values = try database.rows("SELECT phrase_id,value FROM phrase_value ORDER BY position") { ($0.string(0), $0.string(1)) }
-        var byID: [String: [String]] = [:]
-        for (id, value) in values { byID[id, default: []].append(value) }
-        for i in records.indices { records[i].values = byID[records[i].id] ?? [] }
-        return records
-    }
-
-    func savePhrase(_ phrase: ClipPhrase) throws {
-        try database.transaction {
-            try database.run("INSERT INTO phrase (id, trigger) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET trigger=excluded.trigger",
-                             [.text(phrase.id), .text(phrase.trigger)])
-            try database.run("DELETE FROM phrase_value WHERE phrase_id=?", [.text(phrase.id)])
-            for (index, value) in phrase.values.enumerated() {
-                try database.run("INSERT INTO phrase_value (phrase_id, position, value) VALUES (?,?,?)",
-                                 [.text(phrase.id), .integer(Int64(index)), .text(value)])
-            }
-        }
-    }
-
-    func deletePhrase(_ id: String) throws {
-        try database.run("DELETE FROM phrase WHERE id=?", [.text(id)])
-    }
 }
 
 @MainActor

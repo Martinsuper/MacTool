@@ -801,3 +801,9 @@
 "pinBatchPartialFailureWithNames" = "已钉起 %1$d 张，%2$d 张导入失败（%3$@）";
 
 "pinBatchAllFailed" = "%d 张图片导入失败，文件可能损坏或格式不受支持";
+
+// Batch import progress and cancellation
+"pinBatchTitle" = "导入图片";
+"pinBatchProgress" = "已处理 %d / %d 张";
+"pinBatchCancel" = "取消";
+"pinBatchCancelled" = "已取消导入，已处理 %d 张，已打开的钉图已保留。";

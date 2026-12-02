@@ -801,3 +801,9 @@
 "pinBatchPartialFailureWithNames" = "已釘選 %1$d 張，%2$d 張匯入失敗（%3$@）";
 
 "pinBatchAllFailed" = "%d 張圖片匯入失敗，檔案可能損壞或格式不受支援";
+
+// Batch import progress and cancellation
+"pinBatchTitle" = "匯入圖片";
+"pinBatchProgress" = "已處理 %d / %d 張";
+"pinBatchCancel" = "取消";
+"pinBatchCancelled" = "已取消匯入，已處理 %d 張，已開啟的釘圖已保留。";

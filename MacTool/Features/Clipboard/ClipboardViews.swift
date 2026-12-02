@@ -23,6 +23,10 @@ struct ClipboardPanelView: View {
         return controller.fullHistory ? rows : Array(rows.prefix(max(1, compactCount)))
     }
 
+    private var candidates: [ClipPhraseCandidate] { ClipPhraseCandidate.matching(controller.phrases, query: query) }
+
+    private var selectedHistoryCount: Int { matched.filter { selection.contains($0.id) }.count }
+
     private var current: ClipEntry? { matched.first(where: { selection.contains($0.id) }) }
 
     var body: some View {
@@ -43,11 +47,11 @@ struct ClipboardPanelView: View {
                             }
                             controller.copyText(values.joined(separator: "\n"), shouldPaste: false)
                         }
-                        .disabled(selection.count < 2)
+                        .disabled(selectedHistoryCount < 2)
                         Button("批量粘贴所选（合并为一条）") { controller.pasteBatch(selection) }
-                            .disabled(selection.count < 2)
+                            .disabled(selectedHistoryCount < 2)
                         Button("按顺序依次粘贴所选") { controller.pasteSequence(selection) }
-                            .disabled(selection.count < 2)
+                            .disabled(selectedHistoryCount < 2)
                         Divider()
                         Button("创建集合…") { addingCollection = true }
                         Button("导出历史…") { controller.exportHistory() }
@@ -62,6 +66,8 @@ struct ClipboardPanelView: View {
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier(controller.fullHistory ? "clipboard-full-history-search" : "clipboard-search")
                     .onSubmit(copyFirstMatch)
+                    .onKeyPress(.downArrow) { moveSelection(by: 1); return .handled }
+                    .onKeyPress(.upArrow) { moveSelection(by: -1); return .handled }
                 Picker("类型", selection: $kind) {
                     Text("全部").tag(nil as ClipEntry.Kind?)
                     ForEach(ClipEntry.Kind.allCases, id: \.self) { kind in
@@ -69,15 +75,6 @@ struct ClipboardPanelView: View {
                     }
                 }
                 .labelsHidden().frame(width: 82)
-            }
-            if !query.isEmpty {
-                ForEach(controller.phrases.filter { $0.trigger.localizedStandardContains(query) }) { phrase in
-                    Menu(phrase.trigger) {
-                        ForEach(Array(phrase.values.enumerated()), id: \.offset) { _, value in
-                            Button(value) { controller.copyText(value) }
-                        }
-                    }
-                }
             }
             if controller.fullHistory {
                 HStack(alignment: .top, spacing: 8) {
@@ -142,49 +139,68 @@ struct ClipboardPanelView: View {
     }
 
     private var historyList: some View {
-        List(matched, selection: $selection) { entry in
-            HStack {
-                Image(systemName: entry.kind.symbol).frame(width: 18)
-                Text(entry.title).lineLimit(1)
-                Spacer()
-                if entry.pinned { Image(systemName: "pin.fill").foregroundStyle(.secondary) }
+        List(selection: $selection) {
+            ForEach(candidates) { candidate in
+                HStack {
+                    Image(systemName: "text.bubble").frame(width: 18)
+                    Text(candidate.value).lineLimit(2)
+                    Spacer()
+                    Text(candidate.trigger).foregroundStyle(.secondary)
+                }
+                .tag(candidate.id)
+                .accessibilityIdentifier("quick-phrase-result-\(candidate.index)")
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { controller.copyText(candidate.value) }
+                .contextMenu {
+                    Button("复制") { controller.copyText(candidate.value, shouldPaste: false) }
+                    Button("粘贴到前一个应用") { controller.copyText(candidate.value, shouldPaste: true) }
+                }
             }
-            .tag(entry.id)
-            .contentShape(Rectangle())
-            .onTapGesture(count: 2) { controller.copy(entry) }
-            .contextMenu {
-                Button("复制") { controller.copy(entry, shouldPaste: false) }
-                Button("粘贴到前一个应用") { controller.copy(entry, shouldPaste: true) }
-                if entry.kind == .text {
-                    Button("以纯文本复制") { controller.copy(entry, plainText: true, shouldPaste: false) }
-                    Button("编辑后复制…") {
-                        if case let .text(value) = controller.preview(entry) {
-                            editedText = value
-                            showingEdit = true
+            ForEach(matched) { entry in
+                HStack {
+                    Image(systemName: entry.kind.symbol).frame(width: 18)
+                    Text(entry.title).lineLimit(1)
+                    Spacer()
+                    if entry.pinned { Image(systemName: "pin.fill").foregroundStyle(.secondary) }
+                }
+                .tag(entry.id)
+                .contentShape(Rectangle())
+                .onTapGesture(count: 2) { controller.copy(entry) }
+                .contextMenu {
+                    Button("复制") { controller.copy(entry, shouldPaste: false) }
+                    Button("粘贴到前一个应用") { controller.copy(entry, shouldPaste: true) }
+                    if entry.kind == .text {
+                        Button("以纯文本复制") { controller.copy(entry, plainText: true, shouldPaste: false) }
+                        Button("编辑后复制…") {
+                            if case let .text(value) = controller.preview(entry) {
+                                editedText = value
+                                showingEdit = true
+                            }
+                        }
+                        Menu("文本转换") {
+                            transform("大写", entry: entry) { $0.uppercased() }
+                            transform("小写", entry: entry) { $0.lowercased() }
+                            transform("移除首尾空白", entry: entry) { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                         }
                     }
-                    Menu("文本转换") {
-                        transform("大写", entry: entry) { $0.uppercased() }
-                        transform("小写", entry: entry) { $0.lowercased() }
-                        transform("移除首尾空白", entry: entry) { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-                    }
-                }
-                Button(entry.pinned ? "取消固定" : "固定") { controller.pin(entry) }
-                if !controller.collections.isEmpty {
-                    Menu("加入或移出集合") {
-                        ForEach(controller.collections) { collection in
-                            let belongs = controller.relations[collection.id]?.contains(entry.id) == true
-                            Button { controller.toggleMembership(entry, collection) } label: {
-                                Label(collection.name, systemImage: belongs ? "checkmark" : "folder")
+                    Button(entry.pinned ? "取消固定" : "固定") { controller.pin(entry) }
+                    if !controller.collections.isEmpty {
+                        Menu("加入或移出集合") {
+                            ForEach(controller.collections) { collection in
+                                let belongs = controller.relations[collection.id]?.contains(entry.id) == true
+                                Button { controller.toggleMembership(entry, collection) } label: {
+                                    Label(collection.name, systemImage: belongs ? "checkmark" : "folder")
+                                }
                             }
                         }
                     }
+                    Button("删除记录", role: .destructive) { controller.delete(entry) }
                 }
-                Button("删除记录", role: .destructive) { controller.delete(entry) }
             }
         }
+        .onKeyPress(.return) { copyFirstMatch(); return .handled }
         .overlay {
-            if matched.isEmpty { Text("没有匹配的剪贴板记录").foregroundStyle(.secondary).allowsHitTesting(false) }
+            if matched.isEmpty && candidates.isEmpty { Text("没有匹配的剪贴板记录").foregroundStyle(.secondary).allowsHitTesting(false) }
         }
     }
 
@@ -209,10 +225,18 @@ struct ClipboardPanelView: View {
         .frame(width: 200)
     }
 
+    private func moveSelection(by offset: Int) {
+        let ids = candidates.map(\.id) + matched.map(\.id)
+        guard !ids.isEmpty else { return }
+        let currentIndex = ids.firstIndex(where: { selection.contains($0) }) ?? (offset > 0 ? -1 : ids.count)
+        selection = [ids[min(max(0, currentIndex + offset), ids.count - 1)]]
+    }
+
     private func copyFirstMatch() {
-        if let current { controller.copy(current) }
-        else if let phrase = controller.phrases.first(where: { $0.trigger.caseInsensitiveCompare(query) == .orderedSame }),
-                let value = phrase.values.first { controller.copyText(value) }
+        if let candidate = candidates.first(where: { selection.contains($0.id) }) {
+            controller.copyText(candidate.value)
+        } else if let current { controller.copy(current) }
+        else if let candidate = candidates.first { controller.copyText(candidate.value) }
         else if let first = matched.first { controller.copy(first) }
     }
 }
@@ -391,14 +415,21 @@ struct ClipboardSettingsView: View {
                     Text(phrase.trigger)
                     Spacer()
                     Button("编辑…") { phraseDraft = phrase }
+                        .accessibilityIdentifier("quick-phrase-edit-\(phrase.trigger)")
                     Button("删除", role: .destructive) { controller.deletePhrase(phrase) }
+                        .accessibilityIdentifier("quick-phrase-delete-\(phrase.trigger)")
                 }
             }
             Button("添加快捷短语…") { phraseDraft = ClipPhrase(id: UUID().uuidString, trigger: "", values: [""]) }
                 .accessibilityIdentifier("quick-phrase-add")
         }
         .sheet(item: $phraseDraft) { draft in
-            PhraseEditor(phrase: draft) { value in controller.savePhrase(value); phraseDraft = nil }
+            PhraseEditor(phrase: draft) { value in
+                if controller.savePhrase(value) { phraseDraft = nil; return nil }
+                let error = controller.operationError ?? "快捷短语保存失败"
+                controller.operationError = nil
+                return error
+            }
         }
     }
 
@@ -416,7 +447,8 @@ struct ClipboardSettingsView: View {
 private struct PhraseEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var phrase: ClipPhrase
-    let save: (ClipPhrase) -> Void
+    let save: (ClipPhrase) -> String?
+    @State private var saveError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -427,13 +459,17 @@ private struct PhraseEditor: View {
                     .accessibilityIdentifier("quick-phrase-candidate-\(index)")
             }
             Button("增加候选项") { phrase.values.append("") }
+                .accessibilityIdentifier("quick-phrase-add-candidate")
+            if let saveError {
+                Text(saveError).foregroundStyle(.red)
+                    .accessibilityIdentifier("quick-phrase-error")
+            }
             HStack {
                 Button("取消") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("保存") {
-                    phrase.trigger = phrase.trigger.trimmingCharacters(in: .whitespacesAndNewlines)
-                    phrase.values.removeAll { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                    save(phrase)
+                    saveError = save(phrase)
                 }
                 .disabled(phrase.trigger.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                           || phrase.values.allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })

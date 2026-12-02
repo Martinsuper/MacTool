@@ -801,3 +801,9 @@
 "pinBatchPartialFailureWithNames" = "Pinned %1$d images, %2$d failed to import (%3$@)";
 
 "pinBatchAllFailed" = "%d images failed to import; the files may be damaged or in an unsupported format";
+
+// Batch import progress and cancellation
+"pinBatchTitle" = "Import images";
+"pinBatchProgress" = "Processed %d of %d";
+"pinBatchCancel" = "Cancel";
+"pinBatchCancelled" = "Import cancelled. %d items processed; opened pins were kept.";

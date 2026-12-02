@@ -429,6 +429,7 @@ class EditWindowController { // swiftlint:disable:this type_body_length
         canvas.setAccessibilityElement(true)
         canvas.setAccessibilityRole(.image)
         canvas.setAccessibilityLabel("截图标注画布")
+        canvas.setAccessibilityValue("0")
         canvas.hostSelectionView = hostSelectionView
         canvas.captureRect = captureRect
         canvas.captureScreen = screen
@@ -2564,9 +2565,11 @@ class EditWindowController { // swiftlint:disable:this type_body_length
         menu.addItem(ClosureMenuItem(title: L10n.insertImageFromClipboard) { [weak self] in
             self?.insertImageFromClipboard()
         })
-        menu.addItem(ClosureMenuItem(title: L10n.insertImageFromFile) { [weak self] in
+        let fileItem = ClosureMenuItem(title: L10n.insertImageFromFile) { [weak self] in
             self?.insertImageFromFile()
-        })
+        }
+        fileItem.setAccessibilityIdentifier("screenshot-insert-image-from-file")
+        menu.addItem(fileItem)
         popUpToolbarMenu(menu, anchoredTo: .insertImage)
     }
 
@@ -2979,6 +2982,13 @@ class EditWindowController { // swiftlint:disable:this type_body_length
 
     private func bringEditorToFront() {
         guard let hostWindow = hostSelectionView?.window else { return }
+        // A toolbar menu action may have just opened a file sheet. Restoring
+        // canvas focus here would steal its keyboard shortcuts and text input.
+        if let sheet = hostWindow.attachedSheet {
+            NSApp.activate(ignoringOtherApps: true)
+            sheet.makeKeyAndOrderFront(nil)
+            return
+        }
         if keepsHostWindowAcrossSpaces {
             hostWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         } else {

@@ -239,7 +239,8 @@ final class FinderPinImportTests: XCTestCase {
             selectionReader: StubReader(urls: urls, delayNanoseconds: queryDelayNanoseconds),
             imageLoader: StubLoader(outcomes: outcomes, recorder: recorder),
             presenter: StubPresenter(recorder: recorder),
-            toastPresenter: StubToastPresenter(recorder: recorder)
+            toastPresenter: StubToastPresenter(recorder: recorder),
+            progress: StubProgressPresenter()
         )
     }
 
@@ -375,4 +376,10 @@ private enum TestImage {
         }
         return data
     }
+}
+
+@MainActor
+private final class StubProgressPresenter: FinderImportProgressPresenting {
+    func update(completed: Int, total: Int?, cancel: @escaping () -> Void) {}
+    func dismiss() {}
 }
