@@ -23,6 +23,7 @@ MacTool-*-SHA256SUMS.txt
 *.xcuserstate
 xcuserdata/
 .zcode/
+.codegraph/
 
 # Local coverage output
 *.profraw

@@ -41,6 +41,14 @@ final class ClipboardPopupTests: XCTestCase {
         }
     }
 
+    func testResignKeyClosesVisiblePanel() throws {
+        try withController { controller, panel in
+            panel.key = true
+            controller.windowDidResignKey(Notification(name: NSWindow.didResignKeyNotification, object: panel))
+            XCTAssertEqual(panel.closes, 1)
+        }
+    }
+
     func testPanelOnAnotherSpaceIsPresentedInsteadOfClosed() throws {
         try withController { controller, panel in
             panel.key = true

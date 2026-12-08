@@ -151,6 +151,13 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) { fullHistory = false }
 
+    /// 失焦即收起：面板外点击会让它被取消 key 状态，借此关闭弹层，
+    /// 避免列表在用户切走后一直悬浮在屏幕上。
+    func windowDidResignKey(_ notification: Notification) {
+        guard let panel, panel.isVisible else { return }
+        panel.close()
+    }
+
     func revealFiles() { NSWorkspace.shared.open(ClipboardLibrary.directory) }
 
     /// Reloads entries, collections and phrases. Called on panel open and after
