@@ -7,7 +7,7 @@ extension GlobalHotkeys.Name {
 }
 
 @MainActor
-final class ScreenshotController: NSObject, Feature {
+final class ScreenshotController: NSObject, Feature, NSMenuItemValidation {
     static private(set) var shared: ScreenshotController?
     private var classicOverlay: OverlayWindowController?
     private let snapshotProvider = ScreenSnapshotProvider()
@@ -53,15 +53,43 @@ final class ScreenshotController: NSObject, Feature {
     func openSettings() { UnifiedSettings.shared.showPane(.screenshotGeneral) }
 
     func menuActions() -> [NSMenuItem] {
-        [
-            menu("开始截图…", #selector(beginClassicCapture)),
-            menu("M1 截图编辑器…", #selector(beginCapture)),
-            menu("编辑剪贴板图片…", #selector(editClipboardImage)),
-            menu("钉住 Finder 图片…", #selector(pinFinderImages)),
-            menu("上传 Finder 文件…", #selector(uploadFinderFiles)),
-            menu("上传历史…", #selector(showUploadHistory)),
-            menu("屏幕取色…", #selector(pickColor))
-        ]
+        let capture = menu("开始截图…", #selector(beginClassicCapture))
+        capture.showShortcut(for: .screenshotCapture)
+        return [capture]
+    }
+
+    func imageToolsMenuItem() -> NSMenuItem {
+        let submenu = NSMenu()
+        let editor = menu("截图到独立编辑器…", #selector(beginCapture))
+        editor.toolTip = "截取屏幕区域后，在独立窗口中编辑"
+        submenu.addItem(editor)
+        submenu.addItem(menu("编辑剪贴板图片…", #selector(editClipboardImage)))
+        submenu.addItem(menu("屏幕取色…", #selector(pickColor)))
+        submenu.addItem(.separator())
+        let hint = NSMenuItem(title: "先在 Finder 中选中图片或文件", action: nil, keyEquivalent: "")
+        hint.isEnabled = false
+        submenu.addItem(hint)
+        submenu.addItem(menu("钉住所选图片…", #selector(pinFinderImages)))
+        submenu.addItem(menu("上传所选文件…", #selector(uploadFinderFiles)))
+        submenu.addItem(.separator())
+        submenu.addItem(menu("上传历史…", #selector(showUploadHistory)))
+        let root = NSMenuItem(title: "图片与文件工具", action: nil, keyEquivalent: "")
+        root.submenu = submenu
+        return root
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard isEnabled else { return false }
+        if menuItem.action == #selector(editClipboardImage) {
+            let available = Self.hasClipboardImage(in: .general)
+            menuItem.toolTip = available ? "编辑当前剪贴板中的图片" : "剪贴板中暂无可编辑的图片"
+            return available
+        }
+        return true
+    }
+
+    static func hasClipboardImage(in pasteboard: NSPasteboard) -> Bool {
+        pasteboard.canReadObject(forClasses: [NSImage.self], options: nil)
     }
 
     private func menu(_ title: String, _ action: Selector) -> NSMenuItem {
@@ -74,7 +102,7 @@ final class ScreenshotController: NSObject, Feature {
         guard isEnabled else { return }
         AppPermissions.shared.refresh()
         guard AppPermissions.shared.screenRecording else {
-            UnifiedSettings.shared.showPermissions()
+            UnifiedSettings.shared.showPermissions(for: .screenRecording)
             return
         }
         overlay?.close()
@@ -99,7 +127,7 @@ final class ScreenshotController: NSObject, Feature {
         classicOverlay = nil
         AppPermissions.shared.refresh()
         guard AppPermissions.shared.screenRecording else {
-            UnifiedSettings.shared.showPermissions()
+            UnifiedSettings.shared.showPermissions(for: .screenRecording)
             return
         }
         if let overlay {
@@ -140,12 +168,14 @@ final class ScreenshotController: NSObject, Feature {
     }
 
     @objc private func uploadFinderFiles() {
-        do {
-            let files = try Self.finderFiles()
-            guard !files.isEmpty else { throw CaptureError.selection }
-            showPanel("上传 Finder 文件", content: FinderUploadPanel(files: files))
-        } catch {
-            present(error)
+        Task {
+            do {
+                let files = try await SystemFinderSelectionReader().currentFileURLs()
+                guard !files.isEmpty else { throw CaptureError.selection }
+                showPanel("上传 Finder 文件", content: FinderUploadPanel(files: files))
+            } catch {
+                present(error)
+            }
         }
     }
 
@@ -256,25 +286,6 @@ final class ScreenshotController: NSObject, Feature {
 
     private func present(_ problem: Error) {
         AppNoticeCenter.shared.show(problem.localizedDescription, kind: .error)
-    }
-
-    private static func finderFiles() throws -> [URL] {
-        let code = """
-        tell application id "com.apple.finder"
-            set selectedFiles to selection as alias list
-        end tell
-        set filePaths to {}
-        repeat with aFile in selectedFiles
-            set end of filePaths to POSIX path of aFile
-        end repeat
-        return filePaths
-        """
-        var error: NSDictionary?
-        let response = NSAppleScript(source: code)?.executeAndReturnError(&error)
-        guard error == nil, let response, response.numberOfItems > 0 else { throw CaptureError.selection }
-        return (1...response.numberOfItems).compactMap { response.atIndex($0)?.stringValue }
-            .map { URL(filePath: $0) }
-            .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
     }
 }
 

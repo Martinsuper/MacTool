@@ -32,13 +32,13 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     var operationError: String?
     var noticeMessage: String?
     var fullHistory = false
+    private(set) var presentationID = UUID()
     var fileSize: String { library?.fileSize ?? "" }
 
     var library: ClipboardLibrary?
     var panel: NSPanel?
     private var priorApplication: NSRunningApplication?
     var timer: Timer?
-    var backupTimer: Timer?
     private var sequenceTask: Task<Void, Never>?
     var monitoring = false
     var entriesStale = false
@@ -51,7 +51,6 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     func boot() {
         preferences.register(defaults: [
             "historySize": 200, "clipboardCheckInterval": 0.15, "pasteByDefault": false,
-            "mactool.clipboard.backupIntervalHours": 24, "mactool.clipboard.backupRetention": 7,
             "mactool.clipboard.pasteSequenceInterval": 0.6
         ])
         if AppRuntime.shouldRunAppStartupSideEffects,
@@ -69,6 +68,9 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         }
         do {
             library = try ClipboardLibrary(persistent: AppRuntime.shouldRunAppStartupSideEffects)
+            if AppRuntime.isRunningUITest, CommandLine.arguments.contains("--ui-test-seed-clipboard") {
+                try seedPanelUITestHistory()
+            }
             if let notice = library?.recoveryNotice, AppRuntime.shouldRunAppStartupSideEffects {
                 AppNoticeCenter.shared.show(notice)
             }
@@ -91,16 +93,12 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         schedule = makeSchedule()
         monitoring = true
         scheduleNextPoll(in: schedule.delay(at: now))
-        startBackupTimer()
-        runScheduledBackupIfDue()
     }
 
     func stop() {
         monitoring = false
         timer?.invalidate()
         timer = nil
-        backupTimer?.invalidate()
-        backupTimer = nil
         sequenceTask?.cancel()
         sequenceTask = nil
         GlobalHotkeys.shared.disable(.clipboardHistory)
@@ -115,8 +113,9 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     @objc func openSettings() { UnifiedSettings.shared.showPane(.clipboardGeneral) }
 
     func menuActions() -> [NSMenuItem] {
-        let item = NSMenuItem(title: String(localized: "显示剪贴板历史"), action: #selector(togglePopup), keyEquivalent: "")
+        let item = NSMenuItem(title: String(localized: "最近剪贴板"), action: #selector(togglePopup), keyEquivalent: "")
         item.target = self
+        item.showShortcut(for: .clipboardHistory)
         return [item]
     }
 
@@ -126,18 +125,23 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
             UnifiedSettings.shared.showPane(.clipboardStorage)
             return
         }
-        if panel?.isVisible == true {
+        if panel?.isVisible == true, panel?.isKeyWindow == true, panel?.isOnActiveSpace == true {
             panel?.close()
             return
         }
         fullHistory = false
+        presentationID = UUID()
+        updateSearch("")
+        if monitoring { capturePendingChange() }
         if entriesStale { reload() }
-        priorApplication = NSWorkspace.shared.frontmostApplication
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        if frontmost?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            priorApplication = frontmost
+        }
         let panel = panel ?? makePanel()
         self.panel = panel
         resizePanel()
         panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
     }
 
     func setFullHistory(_ full: Bool) {
@@ -346,24 +350,26 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     }
 
     private func makePanel() -> NSPanel {
-        let window = NSPanel(contentRect: .zero, styleMask: [.titled, .closable, .utilityWindow, .resizable],
+        let window = ClipboardHistoryPanel(contentRect: .zero, styleMask: [.titled, .closable, .utilityWindow, .resizable, .nonactivatingPanel],
                              backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.level = .floating
+        window.hidesOnDeactivate = false
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.title = title
         window.identifier = NSUserInterfaceItemIdentifier("clipboard-panel")
-        window.contentViewController = NSHostingController(rootView: ClipboardPanelView(controller: self))
+        window.contentViewController = NSHostingController(rootView: ClipboardPanelRoot(controller: self))
         window.delegate = self
         return window
     }
 
     private func resizePanel() {
         guard let panel else { return }
-        let width: CGFloat = fullHistory ? 720 : 380
-        let height: CGFloat = fullHistory ? 500 : 420
         let mouse = NSEvent.mouseLocation
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(mouse) }) ?? NSScreen.main else { return }
         let bounds = screen.visibleFrame
+        let width: CGFloat = min(fullHistory ? 800 : 660, bounds.width)
+        let height: CGFloat = min(fullHistory ? 500 : 420, bounds.height)
         let origin: CGPoint
         if preferences.string(forKey: "popupPosition") == "center" || fullHistory {
             origin = CGPoint(x: bounds.midX - width / 2, y: bounds.midY - height / 2)
@@ -374,14 +380,7 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         panel.setFrame(CGRect(origin: origin, size: CGSize(width: width, height: height)), display: true)
     }
 
-    // MARK: - Import, export and scheduled backup
-
-    static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateStyle = .medium
-        formatter.timeStyle = .short
-        return formatter
-    }()
+    // MARK: - Import and export
 
     static func timestamp() -> String {
         let formatter = DateFormatter()

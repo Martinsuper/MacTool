@@ -68,7 +68,7 @@ enum CaptureError: LocalizedError {
         case .encoding: "无法生成图片文件。"
         case .noText: "图片中未识别到文字。"
         case .noQRCode: "图片中未检测到二维码。"
-        case .selection: "Finder 中没有可用的选中文件，或自动化权限未开启。"
+        case .selection: "Finder 中没有可用的选中文件，请先选中要上传的文件。"
         case .offline: "无法连接到所选服务，请检查网络与配置。"
         case .response(let status): "服务请求失败（HTTP \(status)）。"
         case .configuration: "请先检查服务地址和凭据。"

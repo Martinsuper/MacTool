@@ -32,7 +32,7 @@ final class UnifiedSettings {
     window.contentViewController = NSHostingController(rootView: root)
     window.title = NSLocalizedString(
       "settings_window_title",
-      value: "MacTool Settings",
+      value: "MacTool 设置",
       comment: "Settings window title"
     )
     window.titlebarAppearsTransparent = false
@@ -53,9 +53,14 @@ final class UnifiedSettings {
     return window
   }
 
-  func showPermissions() { showPane(.permissions) }
+  func showPermissions(for target: PermissionTarget? = nil) {
+    AppPermissions.shared.focus(target)
+    selection.pane = .permissions
+    show()
+  }
 
   func showPane(_ pane: SettingsPaneID) {
+    if pane == .permissions { AppPermissions.shared.focus(nil) }
     selection.pane = pane
     show()
   }

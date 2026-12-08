@@ -2586,13 +2586,12 @@ struct SCDefaults { // swiftlint:disable:this type_body_length
 
     static var language: AppLanguage {
         get {
-            // Explicit user choice wins; otherwise follow the system locale on
-            // first launch so a fresh install opens in a familiar language.
+            // 显式指定语言时优先生效（例如测试传入 -appLanguage en）；默认使用简体中文，保持全应用菜单一致。
             if let raw = defaults.string(forKey: "appLanguage"),
                let lang = AppLanguage(rawValue: raw) {
                 return lang
             }
-            return AppLanguage.systemDefault
+            return .zh
         }
         set {
             let old = language

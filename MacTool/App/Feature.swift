@@ -1,6 +1,6 @@
 import AppKit
 
-/// A single MacTool feature (Clipboard, Scroll, Launcher, Menu Bar).
+/// A single MacTool feature (Clipboard, Scroll, Launcher, Screenshot).
 /// Each wraps one of the four merged apps and is booted by MacToolAppDelegate.
 /// `@MainActor`: all feature lifecycle runs on the main thread, matching the
 /// implicit isolation the wrapped apps had as NSApplicationDelegates.
@@ -43,7 +43,6 @@ enum FeatureID: String, CaseIterable {
   case clipboard
   case scroll
   case launcher
-  case menuBar
   case screenshot
 
   var enabledDefaultsKey: String { "feature.\(rawValue).enabled" }

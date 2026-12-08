@@ -76,27 +76,6 @@ final class ClipboardArchiveTests: XCTestCase {
         XCTAssertThrowsError(try library.importArchive(archive))
     }
 
-    func testBackupScheduleTriggersOnlyWhenDue() {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
-        XCTAssertTrue(ClipboardBackupSchedule.isDue(lastBackup: nil, now: now, intervalHours: 24))
-        XCTAssertFalse(ClipboardBackupSchedule.isDue(lastBackup: now.addingTimeInterval(-3600), now: now, intervalHours: 24))
-        XCTAssertTrue(ClipboardBackupSchedule.isDue(lastBackup: now.addingTimeInterval(-86_400), now: now, intervalHours: 24))
-        XCTAssertFalse(ClipboardBackupSchedule.isDue(lastBackup: nil, now: now, intervalHours: 0))
-    }
-
-    func testBackupNamesSortAndExpireOldest() {
-        let date = Date(timeIntervalSince1970: 1_800_000_000)
-        let name = ClipboardBackupSchedule.fileName(for: date)
-        XCTAssertTrue(name.hasPrefix("Auto-"))
-        XCTAssertTrue(name.hasSuffix(".sqlite"))
-
-        let names = ["Auto-20260101-000000.sqlite", "Auto-20260102-000000.sqlite",
-                     "Auto-20260103-000000.sqlite", "Manual.sqlite", "Auto-20260102-000000.sqlite-wal"]
-        XCTAssertEqual(ClipboardBackupSchedule.expiredBackups(names: names, keep: 2),
-                       ["Auto-20260101-000000.sqlite"])
-        XCTAssertEqual(ClipboardBackupSchedule.expiredBackups(names: names, keep: 5), [])
-    }
-
     func testPastePlannerPreservesPanelOrderAndJoinsText() {
         let entries = [
             ClipEntry(id: "a", title: "A", source: "", date: .now, pinned: true, kind: .text),

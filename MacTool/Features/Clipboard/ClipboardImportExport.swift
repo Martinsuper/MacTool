@@ -1,0 +1,43 @@
+import AppKit
+
+/// 剪贴板手动导入导出。
+///
+/// 从 `ClipboardController` 拆出，保持文件与类体长度在 SwiftLint 门禁之内；
+/// 行为与拆分前一致。
+
+extension ClipboardController {
+    /// Exports history, pins, collections and quick phrases as one JSON archive
+    /// that `importHistory()` restores completely.
+    func exportHistory() {
+        guard let library else { return }
+        let panel = NSSavePanel()
+        panel.title = "导出剪贴板历史"
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = "MacTool-Clipboard-\(Self.timestamp()).json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try library.writeArchive(to: url)
+            noticeMessage = "已导出到 \(url.lastPathComponent)"
+        } catch {
+            operationError = error.localizedDescription
+        }
+    }
+
+    func importHistory() {
+        guard let library else { return }
+        let panel = NSOpenPanel()
+        panel.title = "导入剪贴板历史"
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let archive = try ClipboardArchive.decode(try Data(contentsOf: url))
+            let summary = try library.importArchive(archive)
+            reload()
+            noticeMessage = summary.description
+        } catch {
+            operationError = error.localizedDescription
+        }
+    }
+}

@@ -227,6 +227,24 @@ final class FinderPinImportTests: XCTestCase {
     }
     #endif
 
+    func testPermissionDeniedFinishesBatchWithoutEmptySelectionMessage() async {
+        let recorder = BatchRecorder()
+        recorder.toastExpectation = expectation(description: "selection error reported")
+        recorder.toastExpectation?.expectedFulfillmentCount = 2
+        let coordinator = FinderPinImportCoordinator(
+            selectionReader: DeniedSelectionReader(),
+            imageLoader: StubLoader(outcomes: [], recorder: recorder),
+            presenter: StubPresenter(recorder: recorder),
+            toastPresenter: StubToastPresenter(recorder: recorder),
+            progress: StubProgressPresenter()
+        )
+        XCTAssertTrue(coordinator.start())
+        await fulfillment(of: [recorder.toastExpectation!], timeout: 2)
+        XCTAssertFalse(coordinator.isBatchActive)
+        XCTAssertEqual(recorder.toasts.last?.message, FinderSelectionError.permissionDenied.localizedDescription)
+        XCTAssertTrue(recorder.decodeNames.isEmpty)
+    }
+
     // MARK: - Fixtures
 
     private func makeCoordinator(
@@ -382,4 +400,10 @@ private enum TestImage {
 private final class StubProgressPresenter: FinderImportProgressPresenting {
     func update(completed: Int, total: Int?, cancel: @escaping () -> Void) {}
     func dismiss() {}
+}
+
+private struct DeniedSelectionReader: FinderSelectionReading {
+    func currentImageFileURLs() async throws -> [URL] {
+        throw FinderSelectionError.permissionDenied
+    }
 }

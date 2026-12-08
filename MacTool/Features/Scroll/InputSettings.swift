@@ -4,41 +4,11 @@ import Observation
 struct WheelTuning: Codable, Equatable {
     var smooth = true
     var reverse = false
-    var reverseVertical = true
-    var reverseHorizontal = false
-    var smoothVertical = true
-    var smoothHorizontal = true
-    var smoothContinuous = false
-    var minimumStep = 34.0
     var gain = 2.7
-    var duration = 0.25
-    var accelerate: InputKey? = .keyboard(58)
-    var horizontal: InputKey? = .keyboard(56)
-    var bypass: InputKey? = .keyboard(55)
 
-    init() {}
-
-    init(previous: [String: Any]) {
-        smooth = previous["smooth"] as? Bool ?? smooth
-        reverse = previous["reverse"] as? Bool ?? reverse
-        reverseVertical = previous["reverseVertical"] as? Bool ?? reverseVertical
-        reverseHorizontal = previous["reverseHorizontal"] as? Bool ?? reverseHorizontal
-        smoothVertical = previous["smoothVertical"] as? Bool ?? smoothVertical
-        smoothHorizontal = previous["smoothHorizontal"] as? Bool ?? smoothHorizontal
-        smoothContinuous = previous["smoothSimTrackpad"] as? Bool ?? smoothContinuous
-        minimumStep = min(100, max(0, previous["step"] as? Double ?? minimumStep))
-        gain = min(10, max(1, previous["speed"] as? Double ?? gain))
-        duration = min(0.8, max(0.05, (previous["duration"] as? Double ?? 4.35) / 17.4))
-        if previous["optionsExist"] as? Bool == true {
-            accelerate = InputKey.previous(previous["dash"])
-            horizontal = InputKey.previous(previous["toggle"])
-            bypass = InputKey.previous(previous["block"])
-        } else {
-            if previous["dash"] != nil { accelerate = InputKey.previous(previous["dash"]) }
-            if previous["toggle"] != nil { horizontal = InputKey.previous(previous["toggle"]) }
-            if previous["block"] != nil { bypass = InputKey.previous(previous["block"]) }
-        }
-    }
+    // 两个方向共用固定平滑参数；旧配置里的独立调节项解码时自动忽略。
+    static let minimumStep = 34.0
+    static let duration = 0.25
 }
 
 struct InputKey: Codable, Hashable {
@@ -47,14 +17,6 @@ struct InputKey: Codable, Hashable {
     var code: UInt16
 
     static func keyboard(_ code: UInt16) -> Self { Self(kind: .keyboard, code: code) }
-
-    static func previous(_ value: Any?) -> Self? {
-        if let data = value as? Data { return try? JSONDecoder().decode(Self.self, from: data) }
-        if let raw = value as? [String: Any], let data = try? JSONSerialization.data(withJSONObject: raw) {
-            return try? JSONDecoder().decode(Self.self, from: data)
-        }
-        return nil
-    }
 
     private enum CodingKeys: String, CodingKey { case kind = "type", code }
 
@@ -96,7 +58,6 @@ enum InputAction: String, Codable, CaseIterable, Identifiable {
     case copy, paste, cut, undo, redo, selectAll, close, newTab, nextTab, previousTab
     case appSwitcher, spotlight, lockScreen, screenshot, screenshotSelection
     case back, forward, leftClick, rightClick, middleClick, shortcut, open, script
-    case speed, horizontal, disableSmoothing
 
     var id: Self { self }
 
@@ -125,9 +86,6 @@ enum InputAction: String, Codable, CaseIterable, Identifiable {
         case .shortcut: "自定义快捷键"
         case .open: "打开应用或文件"
         case .script: "运行可执行脚本"
-        case .speed: "按住时加速滚动"
-        case .horizontal: "按住时横向滚动"
-        case .disableSmoothing: "按住时暂停平滑"
         }
     }
 
@@ -155,8 +113,6 @@ enum InputAction: String, Codable, CaseIterable, Identifiable {
         }
         return InputChord(key: .keyboard(pair.0), modifiers: pair.1.rawValue)
     }
-
-    var heldScrollControl: Bool { self == .speed || self == .horizontal || self == .disableSmoothing }
 }
 
 struct InputRule: Identifiable, Codable, Equatable {
@@ -169,20 +125,6 @@ struct InputRule: Identifiable, Codable, Equatable {
     var enabled = true
 }
 
-struct InputProfile: Identifiable, Codable, Equatable {
-    var id: String { path }
-    var path: String
-    var name: String
-    var inherits = true
-    var wheel = WheelTuning()
-    var rules: [InputRule]?
-
-    func matches(_ app: NSRunningApplication?) -> Bool {
-        guard let app else { return false }
-        return app.bundleURL?.path == path || app.executableURL?.path == path
-    }
-}
-
 @MainActor
 @Observable
 final class InputSettings {
@@ -191,10 +133,7 @@ final class InputSettings {
 
     struct Configuration: Codable, Equatable {
         var wheel = WheelTuning()
-        var allowlist = false
-        var profiles: [InputProfile] = []
         var rules: [InputRule] = []
-        var unsupportedRules = 0
     }
 
     var configuration: Configuration {
@@ -210,88 +149,12 @@ final class InputSettings {
     init(defaults: UserDefaults = .standard, persistent: Bool = true) {
         self.defaults = defaults
         self.persistent = persistent
-        if !persistent {
-            configuration = Configuration()
-        } else if let data = defaults.data(forKey: Self.storageKey),
-                  let existing = try? JSONDecoder().decode(Configuration.self, from: data) {
+        if persistent,
+           let data = defaults.data(forKey: Self.storageKey),
+           let existing = try? JSONDecoder().decode(Configuration.self, from: data) {
             configuration = existing
         } else {
-            configuration = Self.importSavedSettings(defaults)
-            if let data = try? JSONEncoder().encode(configuration) {
-                defaults.set(data, forKey: Self.storageKey)
-            }
+            configuration = Configuration()
         }
-    }
-
-    func addProfile(_ url: URL) {
-        let path = url.standardizedFileURL.path
-        guard !configuration.profiles.contains(where: { $0.path == path }) else { return }
-        configuration.profiles.append(InputProfile(path: path, name: url.deletingPathExtension().lastPathComponent, wheel: configuration.wheel))
-    }
-
-    private static func importSavedSettings(_ defaults: UserDefaults) -> Configuration {
-        let raw = defaults.dictionaryRepresentation()
-        var result = Configuration(wheel: WheelTuning(previous: raw), allowlist: raw["allowlist"] as? Bool ?? false)
-        result.rules = decodeRules(json(from: raw["buttonBindings"]), unsupported: &result.unsupportedRules)
-        let appEntries = json(from: raw["applications"]) as? [[String: Any]] ?? []
-        for app in appEntries {
-            guard let path = app["path"] as? String, !path.isEmpty else { continue }
-            let fallback = URL(filePath: path).deletingPathExtension().lastPathComponent
-            let importedName = app["displayName"] as? String ?? ""
-            var profile = InputProfile(path: path, name: importedName.isEmpty ? fallback : importedName)
-            profile.inherits = app["inherit"] as? Bool ?? true
-            profile.wheel = WheelTuning(previous: app["scroll"] as? [String: Any] ?? [:])
-            if let buttons = app["buttons"] as? [String: Any] {
-                profile.rules = decodeRules(json(from: buttons["bindings"]), unsupported: &result.unsupportedRules)
-            }
-            result.profiles.append(profile)
-        }
-        return result
-    }
-
-    private static func json(from value: Any?) -> Any? {
-        if let bytes = value as? Data { return try? JSONSerialization.jsonObject(with: bytes) }
-        return value
-    }
-
-    private static func decodeRules(_ value: Any?, unsupported: inout Int) -> [InputRule] {
-        guard let entries = value as? [[String: Any]] else { return [] }
-        var output: [InputRule] = []
-        for entry in entries {
-            guard let rule = importRule(entry) else { unsupported += 1; continue }
-            output.append(rule)
-        }
-        return output
-    }
-
-    private static func importRule(_ entry: [String: Any]) -> InputRule? {
-        guard let trigger = entry["triggerEvent"] as? [String: Any], trigger["deviceFilter"] == nil || trigger["deviceFilter"] is NSNull,
-              let key = InputKey.previous(trigger), let action = entry["systemShortcutName"] as? String else { return nil }
-        let modifiers = (trigger["modifiers"] as? NSNumber)?.uint64Value ?? 0
-        var rule = InputRule(trigger: InputChord(key: key, modifiers: modifiers & InputChord.usedModifiers.rawValue))
-        rule.enabled = entry["isEnabled"] as? Bool ?? true
-
-        if action.hasPrefix("custom::") {
-            let fields = action.dropFirst("custom::".count).split(separator: ":")
-            guard let codeString = fields.dropLast().last, let code = UInt16(codeString),
-                  let flagsString = fields.last, let flags = UInt64(flagsString) else { return nil }
-            rule.action = .shortcut
-            rule.output = InputChord(key: .init(kind: fields.first == "mouse" ? .mouse : .keyboard, code: code), modifiers: flags)
-        } else if action == "openTarget", let target = entry["openTarget"] as? [String: Any], let path = target["path"] as? String {
-            rule.action = target["kind"] as? String == "script" ? .script : .open
-            rule.path = path
-            if let arguments = target["arguments"] as? [String] { rule.arguments = arguments }
-            // String-form arguments are retained in the original preferences for manual review.
-            if let arguments = target["arguments"] as? String, !arguments.isEmpty { return nil }
-        } else {
-            let aliases: [String: InputAction] = [
-                "mouseBackClick": .back, "mouseForwardClick": .forward, "mouseLeftClick": .leftClick,
-                "mouseRightClick": .rightClick, "mouseMiddleClick": .middleClick, "scrollDash": .speed,
-                "scrollToggle": .horizontal, "scrollBlock": .disableSmoothing
-            ]
-            guard let mapped = InputAction(rawValue: action) ?? aliases[action] else { return nil }
-            rule.action = mapped
-        }
-        return rule
     }
 }

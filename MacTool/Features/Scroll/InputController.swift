@@ -53,11 +53,14 @@ final class ScrollController: NSObject, Feature {
     @objc func reconnect() {
         guard AppRuntime.shouldRunAppStartupSideEffects, isEnabled, AXIsProcessTrusted() else {
             removeTap()
+            AppPermissions.shared.markInputListenerRecovered()
             return
         }
         if let eventTap, CFMachPortIsValid(eventTap) {
             CGEvent.tapEnable(tap: eventTap, enable: true)
             tapActive = CGEvent.tapIsEnabled(tap: eventTap)
+            if tapActive { AppPermissions.shared.markInputListenerRecovered() }
+            else { AppPermissions.shared.reportInputListenerFailure() }
             return
         }
         removeTap()
@@ -78,7 +81,7 @@ final class ScrollController: NSObject, Feature {
                                           options: .defaultTap, eventsOfInterest: mask, callback: callback,
                                           userInfo: pointer),
               let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
-            AppPermissions.shared.reportDeviceAccessDenied()
+            AppPermissions.shared.reportInputListenerFailure()
             return
         }
         eventTap = tap
@@ -86,7 +89,8 @@ final class ScrollController: NSObject, Feature {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
         tapActive = CGEvent.tapIsEnabled(tap: tap)
-        if tapActive { AppPermissions.shared.markDeviceAccessRecovered() }
+        if tapActive { AppPermissions.shared.markInputListenerRecovered() }
+        else { AppPermissions.shared.reportInputListenerFailure() }
     }
 
     private func removeTap() {
@@ -168,67 +172,40 @@ final class ScrollController: NSObject, Feature {
         }
 
         guard type != .flagsChanged else { return original }
-        let configuration = settings.configuration
-        guard !configuration.rules.isEmpty || configuration.profiles.contains(where: { $0.rules?.isEmpty == false }) else {
-            return original
-        }
-        let target = targetApplication(for: event)
-        let profile = configuration.profiles.first { $0.matches(target) }
-        if configuration.allowlist && profile == nil { return original }
+        let rules = settings.configuration.rules
+        guard !rules.isEmpty else { return original }
         let chord = InputChord(key: key, modifiers: flags.rawValue)
-        let rules = profile?.rules ?? configuration.rules
         guard let rule = rules.first(where: { $0.enabled && $0.trigger == chord }),
               perform(rule, location: event.location) else { return original }
         intercepted[key] = rule.action
         return nil
     }
 
-    private func scroll(_ event: CGEvent) -> Bool {
-        let configuration = settings.configuration
-        let application = targetApplication(for: event)
-        let profile = configuration.profiles.first { $0.matches(application) }
-        guard !configuration.allowlist || profile != nil else {
-            wheel.cancel()
-            return false
-        }
-        let tuning = profile.flatMap { $0.inherits ? nil : $0.wheel } ?? configuration.wheel
+    func scroll(_ event: CGEvent) -> Bool {
+        let tuning = settings.configuration.wheel
         let continuous = event.getIntegerValueField(.scrollWheelEventIsContinuous) != 0
         if continuous {
             wheel.cancel()
-            guard tuning.smoothContinuous && event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0 else { return false }
+            return false
         }
 
         var vertical = Self.vertical.value(in: event)
-        var horizontal = Self.horizontal.value(in: event)
-        let shifted = held(tuning.horizontal, flags: event.flags) || intercepted.values.contains(.horizontal)
-        if shifted, horizontal == 0, vertical != 0 {
-            Self.horizontal.copy(from: Self.vertical, event: event)
-            Self.vertical.clear(event)
-            swap(&vertical, &horizontal)
-        }
+        let horizontal = Self.horizontal.value(in: event)
 
-        if tuning.reverse && !continuous {
-            if tuning.reverseVertical && vertical != 0 {
-                Self.vertical.reverse(event)
-                vertical = -vertical
-            }
-            if tuning.reverseHorizontal && horizontal != 0 {
-                Self.horizontal.reverse(event)
-                horizontal = -horizontal
-            }
+        if tuning.reverse && !continuous && vertical != 0 {
+            Self.vertical.reverse(event)
+            vertical = -vertical
         }
-        guard tuning.smooth, !held(tuning.bypass, flags: event.flags),
-              !intercepted.values.contains(.disableSmoothing) else {
+        guard tuning.smooth else {
             wheel.cancel()
             return false
         }
 
-        let gain = held(tuning.accelerate, flags: event.flags) || intercepted.values.contains(.speed) ? tuning.gain * 1.8 : tuning.gain
-        let y = tuning.smoothVertical ? boosted(vertical, step: continuous ? 0 : tuning.minimumStep, gain: gain) : 0
-        let x = tuning.smoothHorizontal ? boosted(horizontal, step: continuous ? 0 : tuning.minimumStep, gain: gain) : 0
+        let y = boosted(vertical, step: WheelTuning.minimumStep, gain: tuning.gain)
+        let x = boosted(horizontal, step: WheelTuning.minimumStep, gain: tuning.gain)
         guard y != 0 || x != 0 else { return false }
-        wheel.enqueue(x: x, y: y, duration: tuning.duration,
-                      flags: event.flags, target: application?.processIdentifier)
+        wheel.enqueue(x: x, y: y, duration: WheelTuning.duration,
+                      flags: event.flags, target: targetApplication(for: event)?.processIdentifier)
         if y != 0 { Self.vertical.clear(event) }
         if x != 0 { Self.horizontal.clear(event) }
         return (vertical == 0 || y != 0) && (horizontal == 0 || x != 0)
@@ -243,14 +220,6 @@ final class ScrollController: NSObject, Feature {
         let pid = event.getIntegerValueField(.eventTargetUnixProcessID)
         if pid > 0, let target = NSRunningApplication(processIdentifier: pid_t(pid)) { return target }
         return NSWorkspace.shared.frontmostApplication
-    }
-
-    private func held(_ key: InputKey?, flags: CGEventFlags) -> Bool {
-        guard let key else { return false }
-        if key.kind == .keyboard, let modifier = InputKey.modifiers[key.code] {
-            return pressed.contains(key) && flags.contains(modifier)
-        }
-        return pressed.contains(key)
     }
 
     private func key(for type: CGEventType, event: CGEvent) -> InputKey? {
@@ -276,7 +245,6 @@ final class ScrollController: NSObject, Feature {
     }
 
     private func perform(_ rule: InputRule, location: CGPoint) -> Bool {
-        if rule.action.heldScrollControl { return true }
         if let chord = rule.action.keyboardShortcut { return post(chord, location: location) }
         switch rule.action {
         case .shortcut:
@@ -348,15 +316,11 @@ final class ScrollController: NSObject, Feature {
         }
 
         func reverse(_ event: CGEvent) {
-            for field in [line, fixed, point] {
-                let value = event.getIntegerValueField(field)
+            // Writing the line delta also recalculates the fixed/point deltas.
+            // Snapshot all three before writing, then restore their negated values.
+            let deltas = [line, fixed, point].map { ($0, event.getIntegerValueField($0)) }
+            for (field, value) in deltas {
                 event.setIntegerValueField(field, value: value == .min ? .max : -value)
-            }
-        }
-
-        func copy(from source: Axis, event: CGEvent) {
-            for (target, original) in [(line, source.line), (fixed, source.fixed), (point, source.point)] {
-                event.setIntegerValueField(target, value: event.getIntegerValueField(original))
             }
         }
     }

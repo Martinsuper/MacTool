@@ -15,7 +15,6 @@ final class MacToolUITests: XCTestCase {
     case buttons
     case launcher
     case launcherShortcuts
-    case menuBarGeneral
     case screenshotGeneral
     case about
   }

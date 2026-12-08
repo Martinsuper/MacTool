@@ -1,22 +1,38 @@
 @testable import MacTool
 import XCTest
 
-/// 输入监听状态文案必须与 `ScrollController.tapActive` 一一对应，
-/// 否则设置页会显示与实际 tap 状态不符的说明。
 final class InputMonitorStatusTests: XCTestCase {
-    func testDisabledStateExplainsSystemDisabledMonitoring() {
+    func testInactiveListenerDoesNotInventAPermissionFailure() {
         let status = InputMonitorStatus(tapActive: false)
-
-        XCTAssertEqual(status.title, "输入监听已被系统禁用")
-        XCTAssertNotNil(status.footer, "禁用状态需要说明原因与恢复方式")
-        XCTAssertEqual(status.symbol, "exclamationmark.triangle.fill")
+        XCTAssertEqual(status.title, "输入监听未启用")
+        XCTAssertNotNil(status.footer)
+        XCTAssertFalse(status.footer?.contains("即可恢复") ?? true)
+        XCTAssertFalse(status.isReady)
     }
 
     func testActiveStateHasNoWarningFooter() {
         let status = InputMonitorStatus(tapActive: true)
-
         XCTAssertEqual(status.title, "输入监听已启用")
-        XCTAssertNil(status.footer, "启用状态不应显示故障说明")
-        XCTAssertEqual(status.symbol, "checkmark.circle.fill")
+        XCTAssertNil(status.footer)
+        XCTAssertTrue(status.isReady)
+    }
+
+    func testFeatureDisabledTakesPrecedenceOverPermissionAndStaleTap() {
+        let status = InputMonitorStatus(tapActive: true, enabled: false, accessibility: false, creationFailed: true)
+        XCTAssertEqual(status.title, "鼠标增强已关闭")
+        XCTAssertEqual(status.symbol, "pause.circle")
+        XCTAssertFalse(status.isReady)
+    }
+
+    func testRevokedAccessibilityTakesPrecedenceOverStaleTap() {
+        let status = InputMonitorStatus(tapActive: true, accessibility: false)
+        XCTAssertEqual(status.title, "输入监听等待辅助功能授权")
+        XCTAssertFalse(status.isReady)
+    }
+
+    func testCreationFailureIsSeparateFromPermissionState() {
+        let status = InputMonitorStatus(tapActive: false, creationFailed: true)
+        XCTAssertEqual(status.title, "输入监听启用失败")
+        XCTAssertFalse(status.isReady)
     }
 }

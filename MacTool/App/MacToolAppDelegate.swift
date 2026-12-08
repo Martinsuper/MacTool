@@ -66,9 +66,16 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
         clipboard?.savePhrase(ClipPhrase(id: "ui-test-phrase", trigger: "AbC", values: ["alpha", "beta"]))
       }
 
+      if ProcessInfo.processInfo.arguments.contains("--ui-test-open-menu") {
+        DispatchQueue.main.async { [weak self] in self?.showMenu() }
+      }
       if ProcessInfo.processInfo.arguments.contains("--ui-test-open-settings") {
         DispatchQueue.main.async {
-          UnifiedSettings.shared.show()
+          if ProcessInfo.processInfo.arguments.contains("--ui-test-screen-permission") {
+            UnifiedSettings.shared.showPermissions(for: .screenRecording)
+          } else {
+            UnifiedSettings.shared.show()
+          }
         }
       }
       if ProcessInfo.processInfo.arguments.contains("--ui-test-open-clipboard") {
@@ -124,7 +131,7 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     button?.setAccessibilityIdentifier("mactool-status-button")
     button?.toolTip = NSLocalizedString(
       "status_item_tooltip",
-      value: "Left-click: Clipboard History · Right-click: MacTool Menu",
+      value: "左键点击：剪贴板历史 · 右键点击：MacTool 菜单",
       comment: "Status item interaction hint"
     )
     button?.target = self
@@ -148,42 +155,37 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   private func showMenu() {
-    let menu = NSMenu()
+    let menu = buildMenu()
+    statusItem.menu = menu
+    statusItem.button?.performClick(nil)
+    statusItem.menu = nil
+  }
 
-    // 各已启用功能自报的动作条目(剪贴板/截图/菜单栏图标/启动器/滚动)。
-    for feature in features where feature.isEnabled {
-      for item in feature.menuActions() {
+  func buildMenu(features suppliedFeatures: [Feature]? = nil) -> NSMenu {
+    let menu = NSMenu()
+    let active = (suppliedFeatures ?? features).filter(\.isEnabled)
+
+    // Frequent actions stay at the top; secondary tools and launchers form a separate group.
+    for id in [FeatureID.clipboard, .screenshot] {
+      for item in active.first(where: { $0.id == id })?.menuActions() ?? [] {
         menu.addItem(item)
       }
     }
-
-    // 功能设置子菜单:聚合全部功能(含已停用的),直达各自设置页。
-    if !menu.items.isEmpty {
-      menu.addItem(.separator())
+    var tools: [NSMenuItem] = []
+    if let screenshot = active.compactMap({ $0 as? ScreenshotController }).first {
+      tools.append(screenshot.imageToolsMenuItem())
     }
-    let settingsSubmenu = NSMenu()
-    for feature in features {
-      let item = NSMenuItem(
-        title: feature.title,
-        action: #selector(openFeatureSettings(_:)),
-        keyEquivalent: ""
-      )
-      item.target = self
-      item.representedObject = feature.id.rawValue
-      settingsSubmenu.addItem(item)
+    for id in [FeatureID.launcher, .scroll] {
+      tools += active.first(where: { $0.id == id })?.menuActions() ?? []
     }
-    let featureSettingsItem = NSMenuItem(
-      title: NSLocalizedString("menu_feature_settings", value: "Feature Settings", comment: ""),
-      action: nil,
-      keyEquivalent: ""
-    )
-    featureSettingsItem.submenu = settingsSubmenu
-    menu.addItem(featureSettingsItem)
+    if !tools.isEmpty {
+      if !menu.items.isEmpty { menu.addItem(.separator()) }
+      for item in tools { menu.addItem(item) }
+    }
 
-    // 统一设置入口
-    menu.addItem(.separator())
+    if !menu.items.isEmpty { menu.addItem(.separator()) }
     let settingsItem = NSMenuItem(
-      title: NSLocalizedString("menu_settings", value: "Settings…", comment: ""),
+      title: NSLocalizedString("menu_settings", value: "设置…", comment: ""),
       action: #selector(openSettings),
       keyEquivalent: ","
     )
@@ -191,23 +193,13 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     menu.addItem(settingsItem)
 
     let quitItem = NSMenuItem(
-      title: NSLocalizedString("menu_quit", value: "Quit MacTool", comment: ""),
+      title: NSLocalizedString("menu_quit", value: "退出 MacTool", comment: ""),
       action: #selector(quit),
       keyEquivalent: "q"
     )
     quitItem.target = self
     menu.addItem(quitItem)
-
-    statusItem.menu = menu
-    statusItem.button?.performClick(nil)
-    statusItem.menu = nil
-  }
-
-  @objc private func openFeatureSettings(_ sender: NSMenuItem) {
-    guard let rawID = sender.representedObject as? String,
-          let id = FeatureID(rawValue: rawID),
-          let feature = features.first(where: { $0.id == id }) else { return }
-    feature.openSettings()
+    return menu
   }
 
   func setFeatureEnabled(_ id: FeatureID, enabled: Bool) {
@@ -232,7 +224,6 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     clipboard.statusBarButton = statusItem.button
     features.append(clipboard)
 
-    features.append(MenuBarController())
     features.append(LauncherController())
     features.append(ScrollController())
     features.append(ScreenshotController())

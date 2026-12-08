@@ -15,9 +15,6 @@ struct AppOverviewView: View {
       FeatureToggleRow(id: .launcher, title: "启动器", symbol: "square.grid.2x2",
                        detail: "通过快捷键打开、切换或隐藏应用")
       Divider()
-      FeatureToggleRow(id: .menuBar, title: "菜单栏整理", symbol: "menubar.rectangle",
-                       detail: "收起不常用的菜单栏图标")
-      Divider()
       FeatureToggleRow(id: .screenshot, title: "截图", symbol: "camera.viewfinder",
                        detail: "快捷键截取屏幕区域或窗口，标注后可复制、保存或钉在桌面")
     }

@@ -69,6 +69,7 @@ struct LauncherGeneralView: View {
         }
         MTSettingsSection("临时停用", footer: "短时间内连续按两次所选修饰键，快捷键会在设定的延时后恢复。") {
             Toggle("双击修饰键时暂停快捷键", isOn: $pauseEnabled)
+                .onChange(of: pauseEnabled) { controller.updateDeactivateMonitor() }
             Picker("修饰键", selection: $modifier) {
                 ForEach(LauncherController.modifiers.indices, id: \.self) { index in
                     Text(LauncherController.modifiers[index].label).tag(index)

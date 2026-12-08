@@ -60,12 +60,17 @@ extension ClipboardController {
 
     /// Timer callback: detects a pasteboard change and re-arms the next poll.
     @objc private func pollPasteboard() {
+        capturePendingChange()
+        scheduleNextPoll(in: schedule.delay(at: now))
+    }
+
+    /// Opening history should include the latest copy even before the next idle poll.
+    func capturePendingChange() {
         let generation = pasteboard.changeCount
         if generation != lastPasteboardChange {
             lastPasteboardChange = generation
             schedule.noteChange(at: now)
             captureIfEligible()
         }
-        scheduleNextPoll(in: schedule.delay(at: now))
     }
 }

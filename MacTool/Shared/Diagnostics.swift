@@ -11,7 +11,6 @@ enum DiagnosticsReport {
                    build: String,
                    macOSVersion: String,
                    accessibility: Bool,
-                   inputMonitoring: Bool,
                    screenRecording: Bool,
                    clipboardDatabaseBytes: Int64,
                    generatedAt: Date = Date(),
@@ -23,7 +22,6 @@ enum DiagnosticsReport {
       "App 版本：\(version)",
       "macOS 版本：\(macOSVersion)",
       "辅助功能：\(permissionLabel(accessibility))",
-      "输入监控：\(permissionLabel(inputMonitoring))",
       "屏幕录制：\(permissionLabel(screenRecording))",
       "剪贴板数据库：\(sizeDescription(bytes: clipboardDatabaseBytes))"
     ].joined(separator: "\n")

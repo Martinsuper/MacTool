@@ -9,7 +9,6 @@ final class DiagnosticsReportTests: XCTestCase {
             build: "7",
             macOSVersion: "14.5 (23F79)",
             accessibility: true,
-            inputMonitoring: false,
             screenRecording: true,
             clipboardDatabaseBytes: 1_572_864,
             generatedAt: Date(timeIntervalSince1970: 1_764_000_000),
@@ -22,7 +21,6 @@ final class DiagnosticsReportTests: XCTestCase {
         App 版本：1.0.6 (7)
         macOS 版本：14.5 (23F79)
         辅助功能：已授权
-        输入监控：未授权
         屏幕录制：已授权
         剪贴板数据库：1.5 MB
         """)
@@ -34,14 +32,13 @@ final class DiagnosticsReportTests: XCTestCase {
             build: "",
             macOSVersion: "14.5",
             accessibility: false,
-            inputMonitoring: false,
             screenRecording: false,
             clipboardDatabaseBytes: 0
         )
 
         XCTAssertTrue(text.contains("App 版本：1.0.6\n"), text)
         XCTAssertTrue(text.contains("剪贴板数据库：0 B"), text)
-        XCTAssertEqual(text.components(separatedBy: "\n").count, 8)
+        XCTAssertEqual(text.components(separatedBy: "\n").count, 7)
     }
 
     func testSizeDescriptionUsesBinaryUnits() {

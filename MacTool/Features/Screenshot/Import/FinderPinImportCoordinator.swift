@@ -5,12 +5,16 @@ import Foundation
 /// runs on a dedicated serial actor, so a slow Automation prompt cannot delay
 /// the first visible toast (PASI-157 v2 §9.1).
 protocol FinderSelectionReading: Sendable {
-    func currentImageFileURLs() async -> [URL]
+    func currentImageFileURLs() async throws -> [URL]
 }
 
 actor SystemFinderSelectionReader: FinderSelectionReading {
-    func currentImageFileURLs() async -> [URL] {
-        FinderSelection.currentImageFileURLs()
+    func currentImageFileURLs() async throws -> [URL] {
+        try FinderSelection.currentImageFileURLs()
+    }
+
+    func currentFileURLs() throws -> [URL] {
+        try FinderSelection.currentFileURLs()
     }
 }
 
@@ -187,7 +191,15 @@ final class FinderPinImportCoordinator {
     }
 
     private func beginBatch(id: UUID, layout: PinLayoutContext) async {
-        let urls = await selectionReader.currentImageFileURLs()
+        let urls: [URL]
+        do {
+            urls = try await selectionReader.currentImageFileURLs()
+        } catch {
+            guard activeBatchID == id else { return }
+            toastPresenter.show(message: error.localizedDescription, duration: 4)
+            finish(id)
+            return
+        }
         guard activeBatchID == id else { return }
 
         instrumentation.record("finder_selection_resolved", fields: ["count": "\(urls.count)"])

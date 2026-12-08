@@ -28,6 +28,10 @@ struct Hotkey: Codable, Equatable {
     var label: String {
         let flags: [(Int, String)] = [(controlKey, "⌃"), (optionKey, "⌥"), (shiftKey, "⇧"), (cmdKey, "⌘")]
         let symbols = flags.compactMap { modifiers & UInt32($0.0) != 0 ? $0.1 : nil }.joined()
+        return symbols + keyLabel
+    }
+
+    var keyLabel: String {
         let labels: [UInt32: String] = [
             0: "A", 1: "S", 2: "D", 3: "F", 4: "H", 5: "G", 6: "Z", 7: "X", 8: "C", 9: "V", 11: "B",
             12: "Q", 13: "W", 14: "E", 15: "R", 16: "Y", 17: "T", 18: "1", 19: "2", 20: "3", 21: "4",
@@ -38,7 +42,7 @@ struct Hotkey: Codable, Equatable {
             111: "F12", 115: "↖", 116: "⇞", 117: "⌦", 118: "F4", 119: "↘", 120: "F2", 121: "⇟",
             122: "F1", 123: "←", 124: "→", 125: "↓", 126: "↑"
         ]
-        return symbols + (labels[key] ?? "键码 \(key)")
+        return labels[key] ?? "键码 \(key)"
     }
 
     var isSuitable: Bool {

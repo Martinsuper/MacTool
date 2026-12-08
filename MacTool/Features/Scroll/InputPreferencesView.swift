@@ -1,162 +1,118 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
-/// 输入监听状态对应的设置页文案。单独抽出，保证显示的状态与 `ScrollController.tapActive` 一一对应。
+/// 区分功能开关、系统权限和监听运行状态，避免把权限状态当作实际可用状态。
 struct InputMonitorStatus: Equatable {
     let tapActive: Bool
+    var enabled = true
+    var accessibility = true
+    var creationFailed = false
+
+    var isReady: Bool { enabled && accessibility && tapActive }
 
     var title: String {
-        tapActive ? "输入监听已启用" : "输入监听已被系统禁用"
+        if !enabled { return "鼠标增强已关闭" }
+        if !accessibility { return "输入监听等待辅助功能授权" }
+        if tapActive { return "输入监听已启用" }
+        return creationFailed ? "输入监听启用失败" : "输入监听未启用"
     }
 
     var footer: String? {
-        tapActive
-            ? nil
-            : "系统会在长时间运行后停用输入监听，或应用尚未获得「输入监控」权限。滚动增强与按键绑定此时不生效；点击“重新连接输入设备”即可恢复，无需重启。"
+        if !enabled { return "请先在概览中启用“鼠标与滚动”。" }
+        if !accessibility { return "请先授予辅助功能权限，再重新启用输入监听。" }
+        if tapActive { return nil }
+        return "滚动增强与按键绑定当前不可用。请重新启用输入监听；若仍失败，请检查系统权限或重新打开 MacTool。"
     }
 
     var symbol: String {
-        tapActive ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
+        if !enabled { return "pause.circle" }
+        return isReady ? "checkmark.circle.fill" : "exclamationmark.triangle.fill"
     }
 }
 
 struct ScrollingSettingsView: View {
     let controller: ScrollController
-    @State private var addingApplication = false
 
     var body: some View {
         @Bindable var settings = controller.settings
-        let status = InputMonitorStatus(tapActive: controller.tapActive)
-        MTSettingsSection("输入监听", footer: status.footer) {
-            HStack(spacing: 6) {
-                Image(systemName: status.symbol)
-                    .imageScale(.small)
-                    .foregroundStyle(status.tapActive ? Color.secondary : Color.orange)
-                Text(status.title)
+        let status = InputMonitorStatus(tapActive: controller.tapActive, enabled: controller.isEnabled,
+                                        accessibility: AppPermissions.shared.accessibility,
+                                        creationFailed: AppPermissions.shared.inputListenerFailed)
+        if !status.isReady {
+            MTSettingsSection(footer: status.footer) {
+                Label(status.title, systemImage: status.symbol)
                     .font(.system(size: 12))
-                    .foregroundStyle(status.tapActive ? Color.secondary : Color.primary)
-                Spacer(minLength: 0)
-            }
-            .accessibilityIdentifier("scroll-input-status")
-            if !controller.tapActive {
-                Button("重新连接输入设备") {
-                    AppPermissions.shared.refresh()
-                    controller.reconnect()
-                }
-            }
-        }
-        WheelOptionsView(tuning: $settings.configuration.wheel, controller: controller)
-        MTSettingsSection("按应用设置", footer: "白名单开启时，鼠标增强仅对列表中的应用生效。") {
-            Toggle("仅对列表中的应用生效", isOn: $settings.configuration.allowlist)
-            ForEach($settings.configuration.profiles) { $profile in
-                let id = profile.id
-                DisclosureGroup(profile.name) {
-                    Toggle("使用全局滚动设置", isOn: $profile.inherits)
-                    if !profile.inherits { WheelOptionsView(tuning: $profile.wheel, controller: controller) }
-                    Button("移除应用", role: .destructive) {
-                        settings.configuration.profiles.removeAll { $0.id == id }
+                    .foregroundStyle(.orange)
+                    .accessibilityIdentifier("scroll-input-status")
+                if controller.isEnabled {
+                    Button("重新启用输入监听") {
+                        AppPermissions.shared.refresh()
+                        controller.reconnect()
                     }
                 }
             }
-            Button("添加应用…") { addingApplication = true }
         }
-        .fileImporter(isPresented: $addingApplication, allowedContentTypes: [.applicationBundle]) { result in
-            if case let .success(url) = result { controller.settings.addProfile(url) }
-        }
+        WheelOptionsView(tuning: $settings.configuration.wheel)
     }
 }
 
 private struct WheelOptionsView: View {
     @Binding var tuning: WheelTuning
-    let controller: ScrollController
 
     var body: some View {
-        MTSettingsSection("滚动", footer: "滚轮方向设置适用于普通鼠标。连续滚动设备默认沿用系统手势。") {
-            Toggle("平滑滚动", isOn: $tuning.smooth)
+        MTSettingsSection(footer: "适用于普通鼠标，触控板沿用系统设置。") {
+            HStack {
+                Text("平滑滚动")
+                Spacer()
+                Toggle("平滑滚动", isOn: $tuning.smooth)
+                    .labelsHidden()
+                    .accessibilityIdentifier("scroll-smoothing-toggle")
+            }
+            .padding(.vertical, 5)
             if tuning.smooth {
-                Toggle("垂直平滑", isOn: $tuning.smoothVertical)
-                Toggle("水平平滑", isOn: $tuning.smoothHorizontal)
-                Toggle("处理连续滚动设备", isOn: $tuning.smoothContinuous)
-                parameter("最短步长", $tuning.minimumStep, in: 0...100, step: 1)
-                parameter("速度增益", $tuning.gain, in: 1...10, step: 0.1)
-                parameter("平滑时间（秒）", $tuning.duration, in: 0.05...0.8, step: 0.01)
+                Divider()
+                HStack(spacing: 16) {
+                    Text("滚动速度")
+                    Spacer(minLength: 0)
+                    HStack(spacing: 8) {
+                        Text("慢").foregroundStyle(.secondary)
+                        Slider(value: $tuning.gain, in: 1...10) {
+                            Text("滚动速度")
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("scroll-speed-slider")
+                        Text("快").foregroundStyle(.secondary)
+                    }
+                    .frame(width: 260)
+                }
+                .padding(.vertical, 5)
             }
-            Toggle("反转滚动方向", isOn: $tuning.reverse)
-            if tuning.reverse {
-                Toggle("反转垂直滚动", isOn: $tuning.reverseVertical)
-                Toggle("反转水平滚动", isOn: $tuning.reverseHorizontal)
+            Divider()
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("反转滚轮方向")
+                    Text("仅影响鼠标的上下滚动")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Toggle("反转滚轮方向", isOn: $tuning.reverse)
+                    .labelsHidden()
+                    .accessibilityHint("仅影响鼠标的上下滚动")
+                    .accessibilityIdentifier("scroll-reverse-toggle")
             }
+            .padding(.vertical, 5)
         }
-        MTSettingsSection("按住时切换滚动方式") {
-            option("加速键", selection: $tuning.accelerate)
-            option("横向滚动", selection: $tuning.horizontal)
-            option("暂停平滑", selection: $tuning.bypass)
-        }
-    }
-
-    private func parameter(_ title: String, _ value: Binding<Double>, in range: ClosedRange<Double>, step: Double) -> some View {
-        MTSettingsRow(title) {
-            Slider(value: value, in: range, step: step) { Text(title) }.labelsHidden().frame(width: 150)
-            Text(value.wrappedValue.formatted(.number.precision(.fractionLength(0...2))))
-                .monospacedDigit().frame(width: 46, alignment: .trailing)
-        }
-    }
-
-    private func option(_ title: String, selection: Binding<InputKey?>) -> some View {
-        MTSettingsRow(title) {
-            InputRecorder(label: selection.wrappedValue?.label ?? "录制", controller: controller) {
-                selection.wrappedValue = $0.key
-            }
-            if selection.wrappedValue != nil {
-                Button { selection.wrappedValue = nil } label: { Image(systemName: "xmark.circle") }
-                    .help("清除按键")
-            }
-        }
+        .toggleStyle(.switch)
+        .controlSize(.small)
     }
 }
 
 struct ButtonsSettingsView: View {
     let controller: ScrollController
-    @State private var selectedProfile = ""
 
     var body: some View {
         @Bindable var settings = controller.settings
-        MTSettingsSection("适用范围") {
-            Picker("应用", selection: $selectedProfile) {
-                Text("全局").tag("")
-                ForEach(settings.configuration.profiles) { profile in
-                    Text(profile.name).tag(profile.id)
-                }
-            }
-            if settings.configuration.unsupportedRules > 0 {
-                Text("有 \(settings.configuration.unsupportedRules) 项旧绑定需要在这里重新设置。旧配置仍保留在偏好设置中。")
-                    .foregroundStyle(.secondary)
-            }
-        }
-        if let profile = settings.configuration.profiles.first(where: { $0.id == selectedProfile }) {
-            let custom = Binding(
-                get: { settings.configuration.profiles.first(where: { $0.id == profile.id })?.rules != nil },
-                set: { value in
-                    if let index = settings.configuration.profiles.firstIndex(where: { $0.id == profile.id }) {
-                        settings.configuration.profiles[index].rules = value ? settings.configuration.rules : nil
-                    }
-                }
-            )
-            MTSettingsSection(profile.name) { Toggle("独立按键绑定", isOn: custom) }
-            if custom.wrappedValue {
-                RulesSection(controller: controller, rules: Binding(
-                    get: { settings.configuration.profiles.first(where: { $0.id == profile.id })?.rules ?? [] },
-                    set: { rules in
-                        if let index = settings.configuration.profiles.firstIndex(where: { $0.id == profile.id }) {
-                            settings.configuration.profiles[index].rules = rules
-                        }
-                    }
-                ))
-                .id(profile.id)
-            }
-        } else {
-            RulesSection(controller: controller, rules: $settings.configuration.rules)
-        }
+        RulesSection(controller: controller, rules: $settings.configuration.rules)
     }
 }
 

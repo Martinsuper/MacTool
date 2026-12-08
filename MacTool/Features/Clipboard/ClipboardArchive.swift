@@ -87,31 +87,3 @@ struct ClipboardImportSummary: Equatable {
         "导入 \(entries) 条记录、\(collections) 个集合、\(phrases) 条短语"
     }
 }
-
-/// Scheduled backup policy, kept free of timers so it can be tested and reused
-/// by the controller's periodic check.
-enum ClipboardBackupSchedule {
-    static let fileNamePrefix = "Auto-"
-    static let fileNameSuffix = ".sqlite"
-
-    static func isDue(lastBackup: Date?, now: Date, intervalHours: Int) -> Bool {
-        guard intervalHours > 0 else { return false }
-        guard let lastBackup else { return true }
-        return now.timeIntervalSince(lastBackup) >= Double(intervalHours) * 3600
-    }
-
-    static func fileName(for date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        return "\(fileNamePrefix)\(formatter.string(from: date))\(fileNameSuffix)"
-    }
-
-    /// Newest first by the sortable file name, everything older than `keep` is
-    /// returned for deletion.
-    static func expiredBackups(names: [String], keep: Int) -> [String] {
-        let backups = names.filter { $0.hasPrefix(fileNamePrefix) && $0.hasSuffix(fileNameSuffix) }.sorted(by: >)
-        return Array(backups.dropFirst(max(0, keep)))
-    }
-}

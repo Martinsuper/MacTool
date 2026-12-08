@@ -79,6 +79,9 @@ struct SettingsRootView: View {
       minHeight: MTSettingsMetrics.windowContentHeight
     )
     .accessibilityIdentifier("settings-root")
+    .onChange(of: selection) { oldValue, newValue in
+      if oldValue == .permissions && newValue != .permissions { AppPermissions.shared.focus(nil) }
+    }
     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
       AppPermissions.shared.refresh()
     }
@@ -96,9 +99,9 @@ struct SettingsRootView: View {
         AppOverviewView(onOpenPermissions: { selection = .permissions })
       }
     case .permissions:
-      SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        PermissionsSettingsView()
-      }
+      PermissionsSettingsView()
+        .navigationTitle(selection.title)
+        .accessibilityIdentifier("settings-page-permissions")
     case .clipboardGeneral, .clipboardStorage, .clipboardRules, .clipboardPins, .clipboardQuickPhrases, .clipboardAppearance:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
         if let controller = feature(ClipboardController.self) {
@@ -120,10 +123,6 @@ struct SettingsRootView: View {
     case .launcher:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
         if let controller = feature(LauncherController.self) { LauncherAppListView(controller: controller) }
-      }
-    case .menuBarGeneral:
-      SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        if let controller = feature(MenuBarController.self) { MenuBarSettingsView(controller: controller) }
       }
     case .screenshotGeneral:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
@@ -152,11 +151,10 @@ private struct SettingsPage<Content: View>: View {
     case .clipboardPins: return "把常用内容固定下来，随时取用。"
     case .clipboardQuickPhrases: return "收好常用文字，减少重复输入。"
     case .clipboardAppearance: return "调整剪贴板面板的外观与展示方式。"
-    case .input: return "找到适合你的滚动方向、速度与流畅度。"
+    case .input: return ""
     case .buttons: return "为鼠标按键分配更高效的操作。"
     case .launcher: return "整理常用应用，让下一次启动更直接。"
     case .launcherShortcuts: return "配置应用快捷键及临时停用方式。"
-    case .menuBarGeneral: return "收起不常用的图标，保持菜单栏清爽。"
     case .screenshotGeneral: return "用快捷键截取屏幕区域或窗口，标注后可复制、保存或钉在桌面。"
     default: return "为更轻松的 Mac 日常而打造。"
     }
@@ -166,7 +164,9 @@ private struct SettingsPage<Content: View>: View {
     MTSettingsScaffold {
       VStack(alignment: .leading, spacing: 4) {
         Text(title).font(.system(size: 20, weight: .semibold))
-        Text(pageDescription).font(.system(size: 12)).foregroundStyle(.secondary)
+        if !pageDescription.isEmpty {
+          Text(pageDescription).font(.system(size: 12)).foregroundStyle(.secondary)
+        }
       }
       .padding(.bottom, 2)
       content
@@ -220,7 +220,6 @@ private struct AboutPage: View {
       build: DiagnosticsReport.currentBuild,
       macOSVersion: DiagnosticsReport.currentMacOSVersion,
       accessibility: permissions.accessibility,
-      inputMonitoring: permissions.inputMonitoring,
       screenRecording: permissions.screenRecording,
       clipboardDatabaseBytes: ClipboardLibrary.persistentByteCount()
     )

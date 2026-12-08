@@ -13,7 +13,6 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
   case buttons
   case launcher
   case launcherShortcuts
-  case menuBarGeneral
   case screenshotGeneral
   case about
 
@@ -29,10 +28,10 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
 
     var title: String {
       switch self {
-      case .clipboard: return appLocalized("settings_group_clipboard", "Clipboard")
-      case .input: return appLocalized("settings_group_input", "Mouse & Trackpad")
-      case .quickAccess: return appLocalized("settings_group_quick_access", "Quick Launch")
-      case .general: return appLocalized("settings_group_general", "General")
+      case .clipboard: return "剪贴板"
+      case .input: return "鼠标与滚动"
+      case .quickAccess: return "快速启动"
+      case .general: return "通用"
       }
     }
   }
@@ -45,7 +44,7 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
       return .input
     case .launcher, .launcherShortcuts:
       return .quickAccess
-    case .appGeneral, .permissions, .menuBarGeneral, .screenshotGeneral, .about:
+    case .appGeneral, .permissions, .screenshotGeneral, .about:
       return .general
     }
   }
@@ -55,18 +54,17 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .appGeneral: return "概览"
     case .permissions: return "权限与系统"
     case .clipboardGeneral: return "使用与快捷键"
-    case .clipboardStorage: return appLocalized("settings_storage", "Storage")
-    case .clipboardRules: return appLocalized("settings_rules", "Rules")
-    case .clipboardPins: return appLocalized("settings_pins", "Pinned Items")
-    case .clipboardQuickPhrases: return appLocalized("settings_quick_phrases", "Quick Phrases")
-    case .clipboardAppearance: return appLocalized("settings_appearance", "Appearance")
-    case .input: return appLocalized("settings_scrolling", "Scrolling")
-    case .buttons: return appLocalized("settings_buttons", "Mouse Buttons")
-    case .launcher: return appLocalized("settings_launcher_apps", "Applications")
-    case .launcherShortcuts: return appLocalized("settings_launcher_shortcuts", "Launch & Shortcuts")
-    case .menuBarGeneral: return appLocalized("settings_menu_bar", "Menu Bar")
-    case .screenshotGeneral: return appLocalized("settings_screenshot", "Screenshot")
-    case .about: return appLocalized("settings_about", "About")
+    case .clipboardStorage: return "存储"
+    case .clipboardRules: return "规则"
+    case .clipboardPins: return "固定项"
+    case .clipboardQuickPhrases: return "快捷短语"
+    case .clipboardAppearance: return "外观"
+    case .input: return "滚动"
+    case .buttons: return "鼠标按键"
+    case .launcher: return "应用列表"
+    case .launcherShortcuts: return "启动与快捷键"
+    case .screenshotGeneral: return "截图"
+    case .about: return "关于"
     }
   }
 
@@ -84,7 +82,6 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .buttons: return "cursorarrow.click.2"
     case .launcher: return "square.grid.2x2"
     case .launcherShortcuts: return "command"
-    case .menuBarGeneral: return "menubar.rectangle"
     case .screenshotGeneral: return "camera.viewfinder"
     case .about: return "info.circle"
     }
@@ -92,7 +89,7 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
 
   /// 侧栏仅保留功能入口，详细选项放在功能内的分页中。
   static let sidebarPanes: [SettingsPaneID] = [
-    .appGeneral, .permissions, .clipboardGeneral, .input, .launcher, .menuBarGeneral, .screenshotGeneral, .about
+    .appGeneral, .permissions, .clipboardGeneral, .input, .launcher, .screenshotGeneral, .about
   ]
 
   var sidebarPane: SettingsPaneID {
@@ -110,7 +107,6 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .clipboardGeneral: return "剪贴板"
     case .input: return "鼠标与滚动"
     case .launcher: return "启动器"
-    case .screenshotGeneral: return "截图"
     default: return title
     }
   }
@@ -131,13 +127,8 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
     case .clipboardGeneral: return .clipboard
     case .input: return .scroll
     case .launcher: return .launcher
-    case .menuBarGeneral: return .menuBar
     case .screenshotGeneral: return .screenshot
     default: return nil
     }
   }
-}
-
-private func appLocalized(_ key: String, _ fallback: String) -> String {
-  NSLocalizedString(key, value: fallback, comment: "")
 }

@@ -66,28 +66,39 @@ final class LauncherController: NSObject, Feature {
         guard !active else { return }
         active = true
         refreshShortcuts()
-        let events: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown]
-        globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] event in
-            self?.handleModifier(event)
-        }
-        localMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
-            self?.handleModifier(event)
-            return event
-        }
     }
 
     func stop() {
         active = false
         resumeTask?.cancel()
         resumeTask = nil
-        for token in [globalMonitor, localMonitor].compactMap({ $0 }) {
-            NSEvent.removeMonitor(token)
-        }
-        globalMonitor = nil
-        localMonitor = nil
-        modifierPressedAt = nil
-        previousTap = nil
+        updateDeactivateMonitor()
         refreshShortcuts()
+    }
+
+    func updateDeactivateMonitor() {
+        let shouldMonitor = active &&
+            preferences.bool(forKey: "EnableShortcut") &&
+            preferences.bool(forKey: "EnableDeactivateKey")
+        if shouldMonitor {
+            guard globalMonitor == nil && localMonitor == nil else { return }
+            let events: NSEvent.EventTypeMask = [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown]
+            globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: events) { [weak self] event in
+                self?.handleModifier(event)
+            }
+            localMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
+                self?.handleModifier(event)
+                return event
+            }
+        } else {
+            for token in [globalMonitor, localMonitor].compactMap({ $0 }) {
+                NSEvent.removeMonitor(token)
+            }
+            globalMonitor = nil
+            localMonitor = nil
+            modifierPressedAt = nil
+            previousTap = nil
+        }
     }
 
     func applicationWillTerminate() { stop() }
@@ -95,19 +106,25 @@ final class LauncherController: NSObject, Feature {
     @objc func openSettings() { UnifiedSettings.shared.showPane(.launcher) }
 
     func menuActions() -> [NSMenuItem] {
-        guard !targets.isEmpty else {
-            let item = NSMenuItem(title: String(localized: "应用启动器设置…"), action: #selector(openSettings), keyEquivalent: "")
-            item.target = self
-            return [item]
-        }
         let submenu = NSMenu()
+        if targets.isEmpty {
+            let placeholder = NSMenuItem(title: String(localized: "尚未添加应用"), action: nil, keyEquivalent: "")
+            placeholder.isEnabled = false
+            submenu.addItem(placeholder)
+        }
         for target in targets {
             let item = NSMenuItem(title: target.name, action: #selector(openMenuTarget(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = target.location
             item.image = NSWorkspace.shared.icon(forFile: target.location.path)
+            item.image?.size = NSSize(width: 16, height: 16)
+            item.showShortcut(for: target.hotkey)
             submenu.addItem(item)
         }
+        submenu.addItem(.separator())
+        let manage = NSMenuItem(title: String(localized: "管理应用…"), action: #selector(openSettings), keyEquivalent: "")
+        manage.target = self
+        submenu.addItem(manage)
         let entry = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         entry.submenu = submenu
         return [entry]
@@ -141,6 +158,7 @@ final class LauncherController: NSObject, Feature {
     }
 
     func refreshShortcuts() {
+        updateDeactivateMonitor()
         for entry in targets {
             if active, registered.insert(entry.location).inserted {
                 GlobalHotkeys.shared.onKeyDown(for: entry.hotkey) { [weak self] in
