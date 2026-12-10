@@ -6,9 +6,11 @@
 // - `TextToolsExternalProcessBuilder`：在临时 SPM 工程中以纯
 //   Foundation + PluginSDK + ExtensionTransport + T15 同源
 //   `TextToolsDomain.swift` 源码构建真实独立外部子进程可执行文件
-//   （`swift build` 直接启动、不经 shell；子进程入口 `main.swift`
-//   以嵌入源码字符串写入临时工程，绝不在本测试目标出现顶层
-//   `@main`）；构建产物全程复用一次，复制进每个测试的
+//   （`swift build` 直接启动、不经 shell；子进程入口文件
+//   `TextToolsExternalPluginMain.swift` 以嵌入源码字符串写入
+//   临时工程（故意不用 `main.swift` 命名以避免脚本模式顶层代码
+//   与 `@main` 冲突），绝不在本测试目标出现顶层 `@main`）；
+//   构建产物全程复用一次，复制进每个测试的
 //   `TemporaryPluginStorage` 后直接启动；
 // - `TextToolsExternalSessionAdapter`：把 `FoundationProcessLauncher`
 //   启动的真实进程句柄 + `BidirectionalRPCChannel` 适配为 T20
@@ -620,10 +622,14 @@ public enum TextToolsExternalProcessBuilder {
                 dependencies: ["PluginSDK"],
                 path: "Sources/ExtensionTransport"
             ),
+            // @main 入口需 -parse-as-library：旧 SwiftPM 对名为
+            // main.swift 的入口文件不传该标志（CI 实测报错），
+            // 入口文件改名之外此处再显式声明，双重保险。
             .executableTarget(
                 name: "TextToolsExternalPlugin",
                 dependencies: ["ExtensionTransport", "PluginSDK", "CoreTypes"],
-                path: "Sources/TextToolsExternalPlugin"
+                path: "Sources/TextToolsExternalPlugin",
+                swiftSettings: [.unsafeFlags(["-parse-as-library"])]
             ),
         ]
     )
@@ -821,7 +827,9 @@ public enum TextToolsExternalProcessBuilder {
             )
         }
         try childMainSource.write(
-            to: executableDirectory.appendingPathComponent("main.swift"),
+            to: executableDirectory.appendingPathComponent(
+                "TextToolsExternalPluginMain.swift"
+            ),
             atomically: true,
             encoding: .utf8
         )
