@@ -602,6 +602,7 @@ public enum TextToolsExternalProcessBuilder {
 
     let package = Package(
         name: "TextToolsExternalPluginPackage",
+        platforms: [.macOS(.v14)],
         targets: [
             .target(name: "CoreTypes", path: "Sources/CoreTypes"),
             .target(
