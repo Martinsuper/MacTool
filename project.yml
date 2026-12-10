@@ -58,6 +58,14 @@ targets:
       - path: MacTool/Features/Launcher
       - path: MacTool/Features/Scroll
       - path: MacTool/Features/Screenshot
+    dependencies:
+      - target: PluginKernel
+      - target: PluginSDK
+      - target: PlatformServices
+      - target: ExtensionTransport
+      - target: CoreTypes
+      - target: ServiceContracts
+      - target: PluginUI
   MacToolUITests:
     type: bundle.ui-testing
     platform: macOS
@@ -80,9 +88,89 @@ targets:
         BUNDLE_LOADER: "$(TEST_HOST)"
     sources:
       - path: MacToolCoreTests
+        excludes:
+          - Platform/**
     dependencies:
       - target: MacTool
 
+  # ---- 插件平台模块（T01）----
+  # 依赖图（docs/plugin-architecture.md 第 11 节，单向）：
+  #   CoreTypes ← ServiceContracts ← PluginSDK ← {PluginKernel, PluginUI,
+  #   PlatformServices, ExtensionTransport}
+  # 全部为静态库；SDK 链不使用 AppKit/SwiftUI；PluginUI 允许 AppKit/SwiftUI，
+  # PlatformServices 允许 AppKit 用于系统适配（不承载 SwiftUI 业务界面）。
+  CoreTypes:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: MacTool/CoreTypes
+  ServiceContracts:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: MacTool/ServiceContracts
+    dependencies:
+      - target: CoreTypes
+  PluginSDK:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: MacTool/PluginSDK
+    dependencies:
+      - target: ServiceContracts
+      - target: CoreTypes
+  PluginKernel:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: MacTool/PluginKernel
+    dependencies:
+      - target: PluginSDK
+  PluginUI:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: MacTool/PluginUI
+    dependencies:
+      - target: PluginSDK
+  PlatformServices:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: MacTool/PlatformServices
+    dependencies:
+      - target: PluginSDK
+  ExtensionTransport:
+    type: library.static
+    platform: macOS
+    sources:
+      - path: MacTool/ExtensionTransport
+    dependencies:
+      - target: PluginSDK
+
+  # 独立测试入口：不依赖 MacTool 应用宿主（无 TEST_HOST/BUNDLE_LOADER），
+  # 源码位于 MacToolCoreTests/Platform，并已从 MacToolCoreTests 排除避免重复编译。
+  MacToolPlatformTests:
+    type: bundle.unit-test
+    platform: macOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolPlatformTests
+        GENERATE_INFOPLIST_FILE: YES
+    sources:
+      - path: MacToolCoreTests/Platform
+        excludes:
+          - PackageToolCommandTests.swift
+          - PackageToolDevSessionTests.swift
+          - ComplianceRunnerTests.swift
+    dependencies:
+      - target: CoreTypes
+      - target: ServiceContracts
+      - target: PluginSDK
+      - target: PluginKernel
+      - target: PluginUI
+      - target: PlatformServices
+      - target: ExtensionTransport
 schemes:
   MacTool:
     build:
@@ -92,3 +180,17 @@ schemes:
       targets:
         - MacToolCoreTests
         - MacToolUITests
+  # 插件平台独立构建与测试入口：不依赖 MacTool 应用。
+  PluginPlatform:
+    build:
+      targets:
+        CoreTypes: all
+        ServiceContracts: all
+        PluginSDK: all
+        PluginKernel: all
+        PluginUI: all
+        PlatformServices: all
+        ExtensionTransport: all
+    test:
+      targets:
+        - MacToolPlatformTests
