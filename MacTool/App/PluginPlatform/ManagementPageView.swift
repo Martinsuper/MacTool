@@ -60,7 +60,13 @@ struct PluginManagementPageView: View {
         }
         .padding(12)
         .frame(minWidth: 560, minHeight: 380)
-        .task { await presenter.load() }
+        .task {
+            await presenter.load()
+            // Presenter 非 Observable，状态变化不会自动触发重绘：
+            // 与 runAction 同口径补刷新标记，否则首次加载完成后
+            // 界面会一直停在加载中（与动作按钮路径实测一致）。
+            refreshTick += 1
+        }
         .onChange(of: searchText) { _, newValue in
             presenter.searchText = newValue
         }
