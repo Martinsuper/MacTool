@@ -24,7 +24,7 @@ struct CaptureResult {
 /// snapshots, runs window hover detection, and hosts the annotation editor
 /// over the completed selection. One instance drives one capture session;
 /// create a new instance for the next capture.
-class OverlayWindowController { // swiftlint:disable:this type_body_length
+class OverlayWindowController {
     typealias WindowSnapshotLoader = @Sendable (CGFloat) -> Result<[DetectedWindow], WindowDetectionError>
 
     private var windows: [NSWindow] = []

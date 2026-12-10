@@ -68,3 +68,11 @@ jobs:
             -destination 'platform=macOS' -derivedDataPath ./DerivedData \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" \
             -parallel-testing-enabled NO -only-testing:MacToolPlatformTests test
+      # T36/T38：打包工具独立测试目标（核心源直编入测试束）与合规运行器回归。
+      - name: Run plugin tool tests
+        run: |
+          set -euo pipefail
+          xcodebuild -project MacTool.xcodeproj -scheme MacToolPluginTool \
+            -destination 'platform=macOS' -derivedDataPath ./DerivedData \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" \
+            -parallel-testing-enabled NO -only-testing:MacToolPluginToolTests test

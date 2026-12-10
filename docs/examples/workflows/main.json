@@ -1,0 +1,50 @@
+{
+  "id": "com.example.declarative-template.pipeline",
+  "inputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "text": {
+        "maxLength": 100000,
+        "type": "string"
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "type": "object"
+  },
+  "nodes": [
+    {
+      "command": "com.example.declarative-template.prepare",
+      "errorPolicy": "continue",
+      "id": "fetch",
+      "timeoutMs": 10000,
+      "type": "command"
+    },
+    {
+      "command": "com.example.declarative-template.render",
+      "dependsOn": [
+        "fetch"
+      ],
+      "id": "render",
+      "params": {
+        "source": "${node.fetch.output}"
+      },
+      "type": "command"
+    }
+  ],
+  "outputSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "text": {
+        "maxLength": 100000,
+        "type": "string"
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "type": "object"
+  },
+  "workflowVersion": 1
+}

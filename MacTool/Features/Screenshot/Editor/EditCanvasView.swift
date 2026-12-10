@@ -1167,7 +1167,7 @@ class EditCanvasView: NSView { // swiftlint:disable:this type_body_length
 
     // MARK: - Mouse Events
 
-// swiftlint:disable:next cyclomatic_complexity function_body_length
+// swiftlint:disable:next cyclomatic_complexity
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         defer { updateMarkerPreview(at: point) }

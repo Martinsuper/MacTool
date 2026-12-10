@@ -910,7 +910,6 @@ class EditWindowController { // swiftlint:disable:this type_body_length
         currentShapeStrokeStyle = .standard
     }
 
-// swiftlint:disable:next function_body_length
     private func showSubToolbar(for tool: EditTool) {
         dismissEmojiPopover()
         dismissBeautifyPresetPopover()
@@ -4638,7 +4637,6 @@ private class ColorSizeSubToolbar: NSView {
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-// swiftlint:disable:next function_body_length
     private func setup() {
         var x = Self.leadingPad
         let midY = bounds.midY

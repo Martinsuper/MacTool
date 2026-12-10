@@ -185,7 +185,7 @@ private func distanceFrom(_ point: NSPoint, toSegmentFrom start: NSPoint, to end
     return hypot(point.x - closest.x, point.y - closest.y)
 }
 
-private enum ShapeDrawing { // swiftlint:disable:this type_body_length
+private enum ShapeDrawing {
     static func fillRect(_ rect: NSRect, color: NSColor, lineWidth: CGFloat, fillMode: ShapeFillMode, strokeStyle: ShapeStrokeStyle, roughStyle: RoughShapeStyle, in context: CGContext) {
         guard fillMode.isFilled else { return }
         context.saveGState()
@@ -1394,7 +1394,7 @@ struct EllipseAnnotation: Annotation {
 
 // MARK: - Arrow Annotation
 
-struct ArrowAnnotation: Annotation { // swiftlint:disable:this type_body_length
+struct ArrowAnnotation: Annotation {
     let startPoint: NSPoint
     let endPoint: NSPoint
     let color: NSColor

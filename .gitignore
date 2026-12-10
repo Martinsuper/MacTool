@@ -27,3 +27,6 @@ xcuserdata/
 
 # Local coverage output
 *.profraw
+
+# 本地多-agent 任务记录（含本机路径），不随仓库公开
+.helpers/
