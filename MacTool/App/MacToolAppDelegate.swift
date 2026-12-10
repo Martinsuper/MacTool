@@ -7,6 +7,10 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   private var statusItem: NSStatusItem!
   private(set) var features: [Feature] = []
   private var activationObserver: NSObjectProtocol?
+  // 插件平台宿主组装（T39）：仅在启动副作用守卫内创建并持有至终止关闭。
+  private var pluginPlatform: ProductionPluginPlatform?
+  // 插件菜单构建器（T40）：随平台装配创建并持有至终止关闭；平台为 nil 时为 nil（菜单零影响）。
+  private var pluginMenuBuilder: PluginMenuBuilder?
   private var clipboard: ClipboardController? {
     features.compactMap { $0 as? ClipboardController }.first
   }
@@ -38,6 +42,23 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
 
     for feature in features {
       feature.boot()
+    }
+
+    // 插件平台宿主组装（T39）：既有启动路径之后、以与启动副作用守卫
+    // 同等条件异步 bootstrap；无插件时宿主完全可用，不阻塞界面建立。
+    if AppRuntime.shouldRunAppStartupSideEffects {
+      let platform = ProductionPluginPlatform.makeIfAvailable()
+      pluginPlatform = platform
+      if let platform {
+        let host = platform.host
+        // 菜单构建器（T40）：只读消费宿主/目录公开面；bootstrap 完成后刷新激活集合缓存。
+        let menuBuilder = PluginMenuBuilder(host: platform.host, catalog: platform.catalog)
+        pluginMenuBuilder = menuBuilder
+        Task {
+          _ = await host.bootstrap()
+          _ = await menuBuilder.refreshActivatedPluginIDs()
+        }
+      }
     }
 
     if AppRuntime.shouldRunAppStartupSideEffects,
@@ -183,6 +204,15 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
       for item in tools { menu.addItem(item) }
     }
 
+    // 插件区段（T40）：工具区段之后、设置项之前插入；构建器为 nil 或快照为空时零行插入，现有菜单逐项不变。
+    if let pluginMenuBuilder {
+      let pluginItems = pluginMenuBuilder.makeItems()
+      if !pluginItems.isEmpty {
+        if !menu.items.isEmpty { menu.addItem(.separator()) }
+        for item in pluginItems { menu.addItem(item) }
+      }
+    }
+
     if !menu.items.isEmpty { menu.addItem(.separator()) }
     let settingsItem = NSMenuItem(
       title: NSLocalizedString("menu_settings", value: "设置…", comment: ""),
@@ -236,6 +266,24 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     activationObserver = nil
     for feature in features {
       feature.applicationWillTerminate()
+    }
+
+    // 插件平台关闭屏障（T39）：有界同步等待，等待上限与宿主 shutdown
+    // 总期限常量一致；期限内未停完的插件由宿主核心记录诊断后放弃。
+    if let pluginPlatform {
+      let host = pluginPlatform.host
+      let semaphore = DispatchSemaphore(value: 0)
+      Task {
+        _ = await host.shutdown(
+          deadlineMilliseconds: ProductionPluginPlatform.shutdownDeadlineMilliseconds
+        )
+        semaphore.signal()
+      }
+      _ = semaphore.wait(
+        timeout: .now()
+          + .milliseconds(Int(ProductionPluginPlatform.shutdownDeadlineMilliseconds))
+      )
+      self.pluginPlatform = nil
     }
   }
 }

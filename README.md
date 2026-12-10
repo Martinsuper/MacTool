@@ -2,6 +2,8 @@
 
 MacTool 是一款 macOS 菜单栏效率工具，提供剪贴板历史、鼠标与滚动增强、应用启动器和截图。应用使用 macOS 系统框架，构建时无需下载 SwiftPM 运行时依赖。
 
+项目的模块关系、运行流程、存储与并发设计见 [架构设计文档](docs/architecture.md)。
+
 支持 macOS 14 及更新版本。分发包同时包含 Apple Silicon 和 Intel 架构。Apple 翻译需要 macOS 15 或更新版本。
 
 ## 功能
@@ -68,6 +70,10 @@ xcodebuild -project MacTool.xcodeproj -scheme MacTool -destination 'platform=mac
 
 完整 UI 测试需要可交互的 macOS 桌面和 Xcode 自动化权限。运行上面的命令时移除 `-only-testing:MacToolCoreTests` 即可包含 UI 测试。测试使用独立的临时数据或内存数据库。
 
+## 插件开发
+
+插件开发者入口见 [插件开发者指南](docs/plugin-developer-guide.md)，版本、契约与退出码对照见 [兼容矩阵](docs/compatibility-matrix.md)。声明式示例包位于 `docs/examples/`，可直接用工具的 `validate` 命令校验。
+
 ## 打包与发布
 
 `./make-dmg.sh --ad-hoc` 生成免证书版 DMG、ZIP 和 SHA-256 清单，文件名明确带 `ad-hoc`，包内附首次打开说明。无需 Developer ID 或公证密钥。标签发布默认使用此路径，测试核心功能、构建 Apple Silicon / Intel 通用二进制并验证临时签名后创建 GitHub Release 草稿；预发布标签自动标记为 prerelease。
@@ -76,7 +82,7 @@ xcodebuild -project MacTool.xcodeproj -scheme MacTool -destination 'platform=mac
 
 打包前会校验 `project.yml` 的 `MARKETING_VERSION` 与当前 `git tag` 一致（支持 semver 预发布段，如 `v1.1.0-beta.1` 对应 `1.1.0-beta.1`）；`--production` 还要求 HEAD 位于对应 tag 上。只想跑预检、不实际打包时使用 `./make-dmg.sh --dry-run`（正式发布为 `--production --dry-run`）。Release 配置启用 Hardened Runtime（Debug 保持关闭），`Scripts/sign-release.sh` 会复核签名带 `runtime` 标记，缺失时直接失败。
 
-只有可选的 Developer ID 发布路径需要在 GitHub 的 `production` 环境配置以下 secrets。可用 `./Scripts/release-readiness.sh` 只读检查密钥名称。免证书版不需要这些配置。
+只有可选的 Developer ID 发布路径需要在 GitHub 的 `production` 环境配置以下 secrets。可用 `./Scripts/release-readiness.sh` 只读检查密钥名称。免证书版不需要这些配置。发布检查清单、已知限制与最终任务索引见 [发布就绪报告](docs/release-readiness.md)。
 
 - `MACTOOL_CERTIFICATE_B64` 和 `MACTOOL_CERTIFICATE_PASSWORD` 对应 Developer ID Application 的 PKCS#12 文件及密码。
 - `MACTOOL_NOTARY_KEY_B64`、`MACTOOL_NOTARY_KEY_ID` 和 `MACTOOL_NOTARY_ISSUER` 对应 App Store Connect 公证 API 密钥。

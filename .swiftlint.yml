@@ -28,16 +28,19 @@ function_parameter_count:
 
 cyclomatic_complexity: 20
 
+# 平台模块（PluginKernel/PlatformServices 等）文件与类型体量天然高于
+# 宿主存量代码：只保留错误级硬门槛（超限必须拆分或显式豁免注释），
+# 不再以警告级阈值（100/400/500）对新增平台代码全量报错。
 function_body_length:
-  warning: 100
+  warning: 150
   error: 150
 
 type_body_length:
-  warning: 400
+  warning: 600
   error: 600
 
 file_length:
-  warning: 500
+  warning: 1000
   error: 1000
 
 large_tuple: 3

@@ -19,7 +19,7 @@
 
 ## 二、测试对象与方法
 
-- 不使用本机 `/Users/duanluyao/claude-workspace/MacTool`（停在 v1.0.5 旧提交且有未提交改动）；从 `origin/main` 检出独立临时工作区，确保与合入后 `main` 字节一致。
+- 不使用本机 `<本机 MacTool 工作区>`（停在 v1.0.5 旧提交且有未提交改动）；从 `origin/main` 检出独立临时工作区，确保与合入后 `main` 字节一致。
 - 合并内容核验：PR #7 `db60835`（截图进阶）、PR #8 `f507c53`（架构文档）、PR #9 `296b57b`（剪贴板效率闭环，含 `0a7806d` 的 SwiftLint 拆分）。
 - 门禁命令与 CI `check.yml` 同命令（linters 为 CI 固定版本，本地按同版本获取后执行）。
 

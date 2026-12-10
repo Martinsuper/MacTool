@@ -1,0 +1,565 @@
+//
+// PackageToolCommandTests.swift
+// MacTool 插件平台 · MacToolPlatformTests
+//
+// T36 创建校验与打包工具单元测试（docs/plugin-implementation-tasks.md T36）：
+// - new 两模板：文件清单精确、manifest 被 ManifestValidator 接受、版本
+//   锁定值与 SDK 常量相等、非空目录拒绝、Swift 入口源含声明符号；
+// - validate：合法包通过、清单非法（schema 不符）、入口缺失、包外引用，
+//   及命令成功/失败两态；
+// - package→verify 往返：篡改/新增/删除均失败；integrity.json 不含源
+//   绝对路径与假签名以外的凭据样例；签名闭包注入确定性；
+// - 参数错误：未知子命令、缺参、--arch 空值均结构化失败；--help 成功。
+// 全部用临时目录与确定性假签名，严禁真实 Task.sleep；每用例以
+// ResourceCounter 断言结尾资源计数归零。
+//
+
+import CoreTypes
+import Foundation
+import PluginKernel
+import PluginSDK
+import XCTest
+
+// 接线说明：本文件由独立的 MacToolPluginToolTests 目标承载（工具核心
+// 源文件直编入该测试束），并已从 MacToolPlatformTests 源码中排除，
+// 故此处不再需要 canImport 守卫（见 oc-t36-pkgtool-report.md 第 5 节）。
+
+// MARK: - 测试替身（确定性假签名，与 T30 假签名同口径）
+
+/// 假签名生成器：签名 = `valid-signature:<SHA-256(被签名字节)>`，确定性。
+private enum T36FakeSigner {
+    static let algorithm = "fake-ed25519"
+
+    static func sign(_ signedBytes: Data) -> PackagePublisherSignature? {
+        PackagePublisherSignature(
+            algorithm: algorithm,
+            signature: Data("valid-signature:\(ResourceObjectStore.sha256Hex(signedBytes))".utf8)
+        )
+    }
+}
+
+/// 假验签器：仅当算法匹配且签名为确定性期望值时通过。
+private struct T36FakeSignatureVerifier: PackageSignatureVerifier {
+    func verifyPackageSignature(
+        _ signature: PackagePublisherSignature,
+        signedBytes: Data
+    ) -> PackageSignatureVerificationResult {
+        let expected = T36FakeSigner.sign(signedBytes)
+        if signature.algorithm == T36FakeSigner.algorithm, let expected,
+            signature.signature == expected.signature {
+            return .valid(algorithm: signature.algorithm)
+        }
+        return .invalid(algorithm: signature.algorithm, reason: "fake signature mismatch")
+    }
+}
+
+// MARK: - 测试
+
+final class PackageToolCommandTests: XCTestCase {
+    private let hostArchitecture = "macos-arm64"
+
+    private func makeTool() -> PackageTool {
+        PackageTool(
+            hostArchitecture: hostArchitecture,
+            signer: T36FakeSigner.sign,
+            signatureVerifier: T36FakeSignatureVerifier()
+        )
+    }
+
+    // MARK: 辅助
+
+    private func rootURL(_ storage: TemporaryPluginStorage, _ relativePath: String) -> URL {
+        var url = storage.rootDirectoryURL
+        for component in relativePath.split(separator: "/") {
+            url = url.appendingPathComponent(String(component))
+        }
+        return url
+    }
+
+    private func writeText(_ storage: TemporaryPluginStorage, _ relativePath: String, _ text: String) throws {
+        try storage.write(Data(text.utf8), to: relativePath)
+    }
+
+    private func readText(_ storage: TemporaryPluginStorage, _ relativePath: String) throws -> String {
+        String(decoding: try storage.read(from: relativePath), as: UTF8.self)
+    }
+
+    private func decodeManifest(_ text: String) throws -> PluginManifest {
+        try PluginManifest(json: try StrictJSON.parse(text), path: .root)
+    }
+
+    private func enumeratedPaths(at url: URL) throws -> [String] {
+        try DirectoryPackageFileSystemBackend(rootURL: url)
+            .enumeratePackageEntries().map(\.relativePath).sorted()
+    }
+
+    /// 标准 process 源包：清单（T04 正例）+ 双架构入口 + 资源文件。
+    private func writeProcessSource(_ storage: TemporaryPluginStorage, in directory: String) throws {
+        try writeText(storage, "\(directory)/manifest.json", ManifestFixtures.processManifestJSON)
+        try writeText(storage, "\(directory)/bin/macos-arm64/text-tools", "arm64-binary")
+        try writeText(storage, "\(directory)/bin/macos-x86_64/text-tools", "x86-binary")
+        try writeText(storage, "\(directory)/resources/readme.txt", "hello package")
+    }
+
+    private func packageStandard(
+        _ storage: TemporaryPluginStorage, tool: PackageTool, output: String
+    ) throws -> URL {
+        try writeProcessSource(storage, in: "src")
+        let outputURL = rootURL(storage, output)
+        _ = try tool.package(
+            sourceDirectory: rootURL(storage, "src"), outputDirectory: outputURL, architecture: nil
+        )
+        return outputURL
+    }
+
+    private func assertThrowsToolError<T>(
+        _ expectedCategory: String,
+        file: StaticString = #filePath, line: UInt = #line,
+        _ body: () throws -> T
+    ) {
+        do {
+            _ = try body()
+            XCTFail("期望结构化失败（\(expectedCategory)）但调用成功", file: file, line: line)
+        } catch let error as PackageToolError {
+            XCTAssertEqual(error.category, expectedCategory, "错误类别不符：\(error)", file: file, line: line)
+        } catch {
+            XCTFail("应抛 PackageToolError（\(expectedCategory)），实际：\(error)", file: file, line: line)
+        }
+    }
+
+    private func assertLockValues(in lockText: String, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(PackageToolVersionLock.protocolVersion, ProtocolVersion.v1, file: file, line: line)
+        XCTAssertEqual(PackageToolVersionLock.manifestVersion, ManifestSpecVersion.v1, file: file, line: line)
+        XCTAssertEqual(PackageToolVersionLock.workflowVersion, WorkflowSpecVersion.v1, file: file, line: line)
+        XCTAssertTrue(
+            lockText.contains("protocolVersion: \(ProtocolVersion.v1.major)"),
+            "plugin.lock 协议版本须锁定为 SDK 常量：\(lockText)", file: file, line: line
+        )
+        XCTAssertTrue(
+            lockText.contains("hostAPI: \(PackageToolVersionLock.hostAPI.description)"),
+            "plugin.lock hostAPI 须锁定为派生常量：\(lockText)", file: file, line: line
+        )
+        XCTAssertTrue(
+            lockText.contains("manifestVersion: \(ManifestSpecVersion.v1)"),
+            "plugin.lock 清单版本须锁定为 SDK 常量：\(lockText)", file: file, line: line
+        )
+    }
+
+    // MARK: new 两模板
+
+    func testNewSwiftTemplateExactFilesManifestAndLock() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        let tool = makeTool()
+        let output = rootURL(storage, "tpl-swift")
+
+        let result = try tool.createTemplate(at: output, template: .swift)
+
+        let expected = ["README.md", "Sources/ExamplePlugin.swift", "manifest.json", "plugin.lock"].sorted()
+        XCTAssertEqual(result.files, expected)
+        XCTAssertEqual(try enumeratedPaths(at: output), expected)
+
+        let manifestText = try readText(storage, "tpl-swift/manifest.json")
+        XCTAssertTrue(
+            ManifestValidator.validateManifest(manifestText).isEmpty,
+            "Swift 模板 manifest 应被 ManifestValidator 接受"
+        )
+        let manifest = try decodeManifest(manifestText)
+        XCTAssertEqual(manifest.manifestVersion, ManifestSpecVersion.v1)
+        XCTAssertEqual(manifest.hostAPI, PackageToolVersionLock.hostAPI)
+        XCTAssertEqual(manifest.hostAPI.description, ">=1.0.0 <2.0.0")
+
+        if case .inProcess(let execution) = manifest.execution {
+            XCTAssertEqual(execution.module, "ExamplePluginModule")
+            XCTAssertEqual(execution.entrySymbol, "mactool_example_entry")
+            let sourceText = try readText(storage, "tpl-swift/Sources/ExamplePlugin.swift")
+            XCTAssertTrue(sourceText.contains(execution.module ?? ""), "入口源须声明 manifest 的模块")
+            XCTAssertTrue(sourceText.contains(execution.entrySymbol ?? ""), "入口源须含声明的入口符号")
+        } else {
+            XCTFail("Swift 模板执行方式应为 inProcess")
+        }
+
+        assertLockValues(in: try readText(storage, "tpl-swift/plugin.lock"))
+    }
+
+    func testNewDeclarativeTemplateExactFilesManifestAndLock() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        let tool = makeTool()
+        let output = rootURL(storage, "tpl-declarative")
+
+        let result = try tool.createTemplate(at: output, template: .declarative)
+
+        let expected = ["README.md", "manifest.json", "plugin.lock", "workflows/main.json"].sorted()
+        XCTAssertEqual(result.files, expected)
+        XCTAssertEqual(try enumeratedPaths(at: output), expected)
+
+        let manifestText = try readText(storage, "tpl-declarative/manifest.json")
+        let workflowData = try storage.read(from: "tpl-declarative/workflows/main.json")
+        let workflowText = String(decoding: workflowData, as: UTF8.self)
+        XCTAssertTrue(
+            ManifestValidator.validateManifest(manifestText).isEmpty,
+            "声明式模板 manifest 应被 ManifestValidator 接受"
+        )
+        XCTAssertTrue(
+            ManifestValidator.validateDeclarativeManifest(
+                [UInt8](manifestText.utf8),
+                workflowFiles: ["workflows/main.json": [UInt8](workflowData)]
+            ).isEmpty,
+            "声明式模板（清单 + 工作流文件）应通过联合校验"
+        )
+        XCTAssertTrue(WorkflowValidator.validate(workflowText).isEmpty, "模板工作流定义应合法")
+        XCTAssertTrue(workflowText.contains("\"workflowVersion\""), "工作流须声明 workflowVersion")
+        // workflowVersion 的值由上面的 WorkflowValidator 空结果锁定为 WorkflowSpecVersion.v1。
+
+        let manifest = try decodeManifest(manifestText)
+        XCTAssertEqual(manifest.manifestVersion, ManifestSpecVersion.v1)
+        XCTAssertEqual(manifest.hostAPI, PackageToolVersionLock.hostAPI)
+        if case .declarative(let execution) = manifest.execution {
+            XCTAssertEqual(execution.workflowPath, "workflows/main.json")
+        } else {
+            XCTFail("声明式模板执行方式应为 declarative")
+        }
+
+        assertLockValues(in: try readText(storage, "tpl-declarative/plugin.lock"))
+    }
+
+    func testNewRejectsNonEmptyDirectory() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        try writeText(storage, "existing/readme.txt", "keep me")
+        let tool = makeTool()
+        let output = rootURL(storage, "existing")
+
+        assertThrowsToolError("destinationNotEmpty") {
+            try tool.createTemplate(at: output, template: .swift)
+        }
+        assertThrowsToolError("destinationNotEmpty") {
+            try tool.run(arguments: ["new", output.path, "--template", "declarative"])
+        }
+        XCTAssertEqual(try readText(storage, "existing/readme.txt"), "keep me", "拒绝时不得覆盖既有文件")
+    }
+
+    func testNewViaRunArgumentsSummaryHasNoAbsolutePath() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        let output = rootURL(storage, "tpl-run")
+        let summary = try makeTool().run(arguments: ["new", output.path, "--template", "swift"])
+        XCTAssertTrue(summary.contains("new: ok template=swift"), summary)
+        XCTAssertTrue(summary.contains("manifest.json"), summary)
+        XCTAssertFalse(summary.contains(storage.rootDirectoryURL.path), "成功输出不得夹带绝对路径：\(summary)")
+    }
+
+    // MARK: validate
+
+    func testValidateLegalProcessPackagePasses() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        try writeProcessSource(storage, in: "src")
+
+        let result = try makeTool().validatePackage(at: rootURL(storage, "src"))
+        XCTAssertEqual(result.pluginID, "com.example.text-tools")
+        XCTAssertEqual(result.version, "1.0.0")
+        XCTAssertEqual(result.executionMode, "process")
+        XCTAssertEqual(result.entrypointPaths, [
+            "bin/macos-arm64/text-tools", "bin/macos-x86_64/text-tools"
+        ])
+    }
+
+    func testValidateIllegalManifestSchemaFails() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        // 删除必需字段 id：冻结 Schema 层拒绝。
+        let broken = ManifestFixtures.replacing(
+            ManifestFixtures.processManifestJSON, "\"id\": \"com.example.text-tools\",", ""
+        )
+        try writeText(storage, "src/manifest.json", broken)
+        try writeText(storage, "src/bin/macos-arm64/text-tools", "arm64-binary")
+        try writeText(storage, "src/bin/macos-x86_64/text-tools", "x86-binary")
+
+        assertThrowsToolError("invalidManifest") {
+            try makeTool().validatePackage(at: rootURL(storage, "src"))
+        }
+    }
+
+    func testValidateMissingEntrypointFails() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        try writeText(storage, "src/manifest.json", ManifestFixtures.processManifestJSON)
+        try writeText(storage, "src/bin/macos-arm64/text-tools", "arm64-binary")
+        // 缺少 macos-x86_64 入口文件。
+
+        do {
+            _ = try makeTool().validatePackage(at: rootURL(storage, "src"))
+            XCTFail("入口缺失应被拒绝")
+        } catch let error as PackageToolError {
+            XCTAssertEqual(error.category, "missingEntrypoint")
+            XCTAssertTrue(error.description.contains("bin/macos-x86_64/text-tools"), "\(error)")
+        }
+    }
+
+    func testValidatePackageOutsideReferenceFails() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        // 入口声明为包外路径（目录穿越）：清单解码层拒绝。
+        let escaping = ManifestFixtures.replacing(
+            ManifestFixtures.processManifestJSON, "bin/macos-arm64/text-tools", "../evil"
+        )
+        try writeText(storage, "src/manifest.json", escaping)
+        try writeText(storage, "src/bin/macos-x86_64/text-tools", "x86-binary")
+
+        assertThrowsToolError("invalidManifest") {
+            try makeTool().validatePackage(at: rootURL(storage, "src"))
+        }
+    }
+
+    func testRunValidateSuccessAndFailureStates() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        try writeProcessSource(storage, in: "src")
+        let tool = makeTool()
+
+        let summary = try tool.run(arguments: ["validate", rootURL(storage, "src").path])
+        XCTAssertTrue(summary.contains("validate: ok com.example.text-tools@1.0.0"), summary)
+        XCTAssertFalse(summary.contains(storage.rootDirectoryURL.path), "成功输出不得夹带绝对路径：\(summary)")
+
+        try writeText(storage, "bad/manifest.json", "{\"manifestVersion\": 1}")
+        assertThrowsToolError("invalidManifest") {
+            try tool.run(arguments: ["validate", rootURL(storage, "bad").path])
+        }
+    }
+
+    // MARK: package → verify 往返
+
+    func testPackageVerifyRoundTripAndIntegrityHygiene() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        let tool = makeTool()
+        try writeProcessSource(storage, in: "src")
+        let output = rootURL(storage, "pkg")
+
+        let result = try tool.package(
+            sourceDirectory: rootURL(storage, "src"), outputDirectory: output, architecture: "macos-arm64"
+        )
+        XCTAssertEqual(result.pluginID, "com.example.text-tools")
+        XCTAssertEqual(result.architecture, "macos-arm64")
+        XCTAssertEqual(result.signatureAlgorithm, T36FakeSigner.algorithm)
+        XCTAssertEqual(result.files, [
+            "bin/macos-arm64/text-tools", "bin/macos-x86_64/text-tools",
+            "manifest.json", "resources/readme.txt"
+        ])
+
+        let integrityText = try readText(storage, "pkg/integrity.json")
+        XCTAssertTrue(integrityText.contains("com.example.text-tools"))
+        XCTAssertTrue(integrityText.contains(T36FakeSigner.algorithm))
+        XCTAssertFalse(
+            integrityText.contains(storage.rootDirectoryURL.path),
+            "integrity.json 不得夹带源目录绝对开发路径"
+        )
+        XCTAssertFalse(integrityText.contains(output.path), "integrity.json 不得夹带输出绝对路径")
+        XCTAssertFalse(integrityText.lowercased().contains("token"), "不得夹带凭据样例")
+
+        let report = try tool.verifyPackage(at: output)
+        XCTAssertEqual(report.pluginID.rawValue, "com.example.text-tools")
+        XCTAssertEqual(report.fileCount, 4)
+        XCTAssertEqual(report.hostArchitecture, hostArchitecture)
+        XCTAssertEqual(report.signatureStatus, .verified(algorithm: T36FakeSigner.algorithm))
+        XCTAssertEqual(report.mode, .release, "签名存在须按发布口径验签")
+    }
+
+    func testPackageVerifyTamperedByteFails() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        let tool = makeTool()
+        let output = try packageStandard(storage, tool: tool, output: "pkg")
+        // 同长异字节篡改一字节。
+        try writeText(storage, "pkg/resources/readme.txt", "hello packagX")
+
+        assertThrowsToolError("verificationFailed") {
+            try tool.verifyPackage(at: output)
+        }
+    }
+
+    func testPackageVerifyExtraFileFails() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        let tool = makeTool()
+        let output = try packageStandard(storage, tool: tool, output: "pkg")
+        try writeText(storage, "pkg/resources/extra.txt", "unlisted")
+
+        assertThrowsToolError("verificationFailed") {
+            try tool.verifyPackage(at: output)
+        }
+    }
+
+    func testPackageVerifyMissingFileFails() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        let tool = makeTool()
+        let output = try packageStandard(storage, tool: tool, output: "pkg")
+        try storage.removeItem(at: "pkg/resources/readme.txt")
+
+        assertThrowsToolError("verificationFailed") {
+            try tool.verifyPackage(at: output)
+        }
+    }
+
+    func testPackageSignatureDeterministicForSameInput() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        let tool = makeTool()
+        try writeProcessSource(storage, in: "src")
+        _ = try tool.package(
+            sourceDirectory: rootURL(storage, "src"),
+            outputDirectory: rootURL(storage, "pkg-a"), architecture: nil
+        )
+        _ = try tool.package(
+            sourceDirectory: rootURL(storage, "src"),
+            outputDirectory: rootURL(storage, "pkg-b"), architecture: nil
+        )
+        XCTAssertEqual(
+            try storage.read(from: "pkg-a/integrity.json"),
+            try storage.read(from: "pkg-b/integrity.json"),
+            "同输入同签名：两次打包 integrity.json 须逐字节一致"
+        )
+        XCTAssertEqual(
+            T36FakeSigner.sign(Data("fixed".utf8)),
+            T36FakeSigner.sign(Data("fixed".utf8)),
+            "签名闭包注入确定性（同输入同签名）"
+        )
+    }
+
+    func testVerifyUnsignedPackageReportsDevelopmentUnsigned() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        let unsignedTool = PackageTool(
+            hostArchitecture: hostArchitecture,
+            signer: { _ in nil },
+            signatureVerifier: T36FakeSignatureVerifier()
+        )
+        let output = try packageStandard(storage, tool: unsignedTool, output: "pkg")
+
+        let report = try unsignedTool.verifyPackage(at: output)
+        XCTAssertEqual(report.mode, .development)
+        XCTAssertEqual(report.signatureStatus, .unsignedDevelopment)
+        XCTAssertFalse(report.signatureStatus.isVerified, "未签名绝不冒充已验证签名")
+    }
+
+    func testPackageInvalidSourceWritesNothing() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        try writeText(storage, "src/manifest.json", "{\"manifestVersion\": 1}")
+        let output = rootURL(storage, "pkg-out")
+
+        assertThrowsToolError("invalidManifest") {
+            try makeTool().package(
+                sourceDirectory: rootURL(storage, "src"), outputDirectory: output, architecture: nil
+            )
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: output.path), "校验失败不得写出部分包")
+    }
+
+    // MARK: 参数错误与帮助
+
+    func testArgumentErrorsAreStructured() {
+        let tool = makeTool()
+        let cases: [([String], String)] = [
+            ([], "argumentError"),
+            (["bogus-command"], "unknownCommand"),
+            (["validate"], "argumentError"),
+            (["validate", "a", "b"], "argumentError"),
+            (["verify"], "argumentError"),
+            (["package", "only-src"], "argumentError"),
+            (["package", "src", "out", "--arch"], "argumentError"),
+            (["package", "src", "out", "--arch", ""], "argumentError"),
+            (["new", "out"], "argumentError"),
+            (["new", "out", "--template", "bogus"], "argumentError"),
+            (["new", "out", "--template"], "argumentError")
+        ]
+        for (arguments, category) in cases {
+            assertThrowsToolError(category) {
+                try tool.run(arguments: arguments)
+            }
+        }
+    }
+
+    func testHelpOutputsUsage() throws {
+        let tool = makeTool()
+        XCTAssertEqual(try PackageTool.parseArguments(["--help"]), .help)
+        XCTAssertEqual(try PackageTool.parseArguments(["help"]), .help)
+        for arguments in [["--help"], ["help"]] {
+            let output = try tool.run(arguments: arguments)
+            XCTAssertEqual(output, PackageTool.usageText)
+            XCTAssertTrue(output.contains("validate"), output)
+            XCTAssertTrue(output.contains("package"), output)
+            XCTAssertTrue(output.contains("verify"), output)
+            XCTAssertTrue(output.contains("new"), output)
+        }
+    }
+}
+
+// （全文无条件编译：由 MacToolPluginToolTests 目标承载，见文件头接线说明。）

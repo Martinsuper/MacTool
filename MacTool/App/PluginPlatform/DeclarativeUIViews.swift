@@ -1,0 +1,523 @@
+//
+// DeclarativeUIViews.swift
+// MacTool App · PluginPlatform（应用组装面，不引用任何业务 Controller）
+//
+// 声明式界面 SwiftUI 视图与窗口入口（T41）：
+// - DeclarativeComponentView 按 PluginUI 组件模型渲染（表单字段
+//   控件序列、列表、表格、文本、图像、按钮），仅呈现与转发：
+//   按钮点击经注入命令回调转发，图像资源/数据字节经注入加载
+//   缝隙取数（符号走系统符号，缺失显示占位），不读写任何存储；
+// - DeclarativeSettingsFormView 绑定 DeclarativeSettingsFormModel
+//   草稿：字段控件按推导种类选择，编辑仅回写草稿，保存经模型
+//   提交管线（净化 → 校验 → 保存缝隙），失败仅呈现类别令牌；
+// - DeclarativeUIWindow 为静态呈现入口（窗口承载、防释放、
+//   重复调用仅激活既有窗口），供后续 AppDelegate 一行接线：
+//     DeclarativeUIWindow.present(platform:platform, pluginID:id,
+//         contribution:contribution)
+//   本波次不修改 AppDelegate。
+//
+// 本文件属 App 接线层，允许导入 SwiftUI/AppKit 与平台模块。
+//
+
+import AppKit
+import CoreTypes
+import Foundation
+import PluginSDK
+import PluginUI
+import SwiftUI
+
+// MARK: - 图像资源加载缝隙
+
+/// 图像字节加载缝隙（注入点）：资源引用与数据引用经此取字节，
+/// 符号名不走此缝隙（直接使用系统符号）。
+protocol DeclarativeUIResourceLoading: Sendable {
+    /// 取指定来源的图像字节；缺失返回 nil（视图显示占位）。
+    func imageData(for source: DeclarativeImageSource) -> Data?
+}
+
+/// 不可用资源加载器（默认）：一切来源缺失，视图显示占位。
+struct DeclarativeUIUnavailableResourceLoader: DeclarativeUIResourceLoading {
+    /// 恒缺失。
+    func imageData(for source: DeclarativeImageSource) -> Data? { nil }
+}
+
+/// 字典资源加载器：以来源值字符串为键的内存映射（测试与后续
+/// 包内资源接线共用；生产窗口默认不使用本实现）。
+struct DeclarativeUIDictionaryResourceLoader: DeclarativeUIResourceLoading {
+    /// 来源值 → 字节映射。
+    let resources: [String: Data]
+
+    /// 公开构造。
+    init(resources: [String: Data] = [:]) {
+        self.resources = resources
+    }
+
+    /// 资源/数据引用按值查表；符号名恒 nil。
+    func imageData(for source: DeclarativeImageSource) -> Data? {
+        switch source {
+        case .resourceReference(let value), .dataReference(let value):
+            return resources[value]
+        case .symbolName:
+            return nil
+        }
+    }
+}
+
+// MARK: - 组件视图
+
+/// 声明式组件视图：按组件模型递归呈现，仅转发命令回调与资源加载。
+struct DeclarativeComponentView: View {
+    /// 根组件节点。
+    let component: DeclarativeComponent
+    /// 按钮点击回调（转发命令 ID，由宿主装配侧执行）。
+    let onCommand: (CommandID) -> Void
+    /// 图像字节加载缝隙。
+    let resourceLoader: any DeclarativeUIResourceLoading
+
+    /// 以注入回调与加载缝隙构造。
+    init(
+        component: DeclarativeComponent,
+        onCommand: @escaping (CommandID) -> Void = { _ in },
+        resourceLoader: any DeclarativeUIResourceLoading =
+            DeclarativeUIUnavailableResourceLoader()
+    ) {
+        self.component = component
+        self.onCommand = onCommand
+        self.resourceLoader = resourceLoader
+    }
+
+    var body: some View {
+        switch component {
+        case .form(_, _, let children):
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(children) { child in
+                    DeclarativeComponentView(
+                        component: child, onCommand: onCommand,
+                        resourceLoader: resourceLoader
+                    )
+                }
+            }
+        case .list(_, let children):
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(children) { child in
+                    DeclarativeComponentView(
+                        component: child, onCommand: onCommand,
+                        resourceLoader: resourceLoader
+                    )
+                }
+            }
+        case .table(_, let columns, let rows):
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 12) {
+                    ForEach(columns) { column in
+                        Text(column.title)
+                            .bold()
+                            .frame(minWidth: 80, alignment: .leading)
+                    }
+                }
+                Divider()
+                ForEach(rows) { row in
+                    HStack(spacing: 12) {
+                        ForEach(Array(row.cells.enumerated()), id: \.offset) { cell in
+                            Text(cell.element)
+                                .frame(minWidth: 80, alignment: .leading)
+                        }
+                    }
+                }
+            }
+        case .text(_, let text):
+            Text(text)
+        case .image(_, let source, _):
+            imageView(for: source)
+        case .button(_, let title, let commandID):
+            Button(title) { onCommand(commandID) }
+        }
+    }
+
+    /// 图像呈现：符号直接使用系统符号；资源/数据字节经缝隙加载，
+    /// 缺失或不可解码时显示占位。
+    @ViewBuilder
+    private func imageView(for source: DeclarativeImageSource) -> some View {
+        switch source {
+        case .symbolName(let name):
+            Image(systemName: name)
+        case .resourceReference, .dataReference:
+            if let data = resourceLoader.imageData(for: source),
+                let nsImage = NSImage(data: data) {
+                Image(nsImage: nsImage)
+            } else {
+                Label("图片不可用", systemImage: "photo")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+// MARK: - 设置表单视图
+
+/// 设置表单视图：绑定表单模型草稿；编辑回写草稿，保存在主线程
+/// 任务中经模型提交管线执行，完成后刷新呈现（错误经模型类别
+/// 令牌与字段映射呈现，不回显底层正文）。
+struct DeclarativeSettingsFormView: View {
+    /// 表单模型（页面状态与提交的唯一来源）。
+    @State private var form: DeclarativeSettingsFormModel
+    /// 异步完成后强制重读模型状态的刷新标记。
+    @State private var refreshTick = 0
+
+    /// 以注入表单模型构造。
+    init(form: DeclarativeSettingsFormModel) {
+        _form = State(initialValue: form)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(form.title).font(.headline)
+            if let category = form.lastErrorCategory {
+                Text("操作失败（类别 \(category.rawValue)）")
+                    .foregroundStyle(.red)
+                    .font(.caption)
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(form.fields) { field in
+                        fieldRow(field)
+                    }
+                }
+            }
+            HStack {
+                Spacer()
+                Button("保存") { submit() }
+                    .disabled(form.isSubmitting)
+            }
+        }
+        .padding(12)
+        .frame(minWidth: 480, minHeight: 360)
+        .task {
+            if await form.reload() {
+                await MainActor.run { refreshTick += 1 }
+            }
+        }
+    }
+
+    /// 单字段行：字段名（必填星）+ 逐字段错误（类别令牌）+ 控件。
+    @ViewBuilder
+    private func fieldRow(_ field: DeclarativeSettingsField) -> some View {
+        // 视图构建器需读取状态以订阅刷新（保留显式绑定形态）。
+        // swiftlint:disable:next redundant_discardable_let
+        let _ = refreshTick
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                Text(field.name)
+                if field.isRequired {
+                    Text("*").foregroundStyle(.red)
+                }
+                if let token = form.fieldErrors[field.name] {
+                    Text(token.rawValue)
+                        .foregroundStyle(.red)
+                        .font(.caption)
+                }
+            }
+            DeclarativeSettingsFieldEditorView(
+                field: field,
+                form: form,
+                initialText: Self.text(for: field, in: form),
+                initialBool: Self.boolValue(for: field, in: form),
+                initialEnum: Self.enumValue(for: field, in: form),
+                refreshTick: $refreshTick
+            )
+        }
+    }
+
+    /// 保存：经模型提交管线写入（净化/校验/基线 revision 语义
+    /// 全部在模型内），完成后刷新呈现。
+    private func submit() {
+        Task { @MainActor in
+            _ = await form.submit()
+            refreshTick += 1
+        }
+    }
+
+    /// 字段初值文本（字符串原样；数值规范化文本；复合值 JSON 文本）。
+    private static func text(
+        for field: DeclarativeSettingsField,
+        in form: DeclarativeSettingsFormModel
+    ) -> String {
+        guard let value = form.value(for: field.name) else {
+            return valueText(field.defaultValue)
+        }
+        return valueText(value)
+    }
+
+    private static func valueText(_ value: JSONValue?) -> String {
+        guard let value else { return "" }
+        switch value {
+        case .string(let string):
+            return string
+        case .number(let number):
+            if let intValue = number.intValue {
+                return String(intValue)
+            }
+            return String(number.doubleValue)
+        case .bool(let bool):
+            return bool ? "true" : "false"
+        case .array, .object:
+            return jsonText(value)
+        case .null:
+            return ""
+        }
+    }
+
+    private static func jsonText(_ value: JSONValue) -> String {
+        // 编码器产出必为 UTF-8 JSON；解码失败返回空串兜底（不臆测字节）。
+        if let text = String(bytes: StrictJSON.encode(value), encoding: .utf8) {
+            return text
+        }
+        return ""
+    }
+
+    /// 字段初值布尔（缺失归 false）。
+    private static func boolValue(
+        for field: DeclarativeSettingsField,
+        in form: DeclarativeSettingsFormModel
+    ) -> Bool {
+        if case .bool(let bool) = form.value(for: field.name) {
+            return bool
+        }
+        if case .bool(let bool) = field.defaultValue {
+            return bool
+        }
+        return false
+    }
+
+    /// 字段初值枚举（缺失归首个可选值，再缺失归 null）。
+    private static func enumValue(
+        for field: DeclarativeSettingsField,
+        in form: DeclarativeSettingsFormModel
+    ) -> JSONValue {
+        if let value = form.value(for: field.name) {
+            return value
+        }
+        if let fallback = field.enumValues?.first {
+            return fallback
+        }
+        return .null
+    }
+}
+
+/// 单字段编辑器：本地状态呈现、变更回写表单草稿（不直接读写存储）。
+private struct DeclarativeSettingsFieldEditorView: View {
+    /// 字段模型。
+    let field: DeclarativeSettingsField
+    /// 表单模型（草稿回写目标）。
+    let form: DeclarativeSettingsFormModel
+    /// 刷新标记绑定（回写后通知父视图重读错误映射）。
+    @Binding var refreshTick: Int
+
+    /// 文本类控件本地文本。
+    @State private var textValue: String
+    /// 布尔控件本地值。
+    @State private var boolValue: Bool
+    /// 枚举控件本地值。
+    @State private var enumValue: JSONValue
+
+    /// 以父视图计算的初值构造（本地状态只经回写同步草稿）。
+    init(
+        field: DeclarativeSettingsField,
+        form: DeclarativeSettingsFormModel,
+        initialText: String,
+        initialBool: Bool,
+        initialEnum: JSONValue,
+        refreshTick: Binding<Int>
+    ) {
+        self.field = field
+        self.form = form
+        self._refreshTick = refreshTick
+        _textValue = State(initialValue: initialText)
+        _boolValue = State(initialValue: initialBool)
+        _enumValue = State(initialValue: initialEnum)
+    }
+
+    var body: some View {
+        editor
+            .onChange(of: textValue) { _, _ in commitText() }
+            .onChange(of: boolValue) { _, _ in commitBool() }
+            .onChange(of: enumValue) { _, _ in commitEnum() }
+    }
+
+    @ViewBuilder
+    private var editor: some View {
+        switch field.kind {
+        case .boolean:
+            Toggle(field.name, isOn: $boolValue)
+                .labelsHidden()
+        case .enumeration:
+            Picker(field.name, selection: $enumValue) {
+                ForEach(
+                    Array((field.enumValues ?? []).enumerated()),
+                    id: \.offset
+                ) { entry in
+                    Text(Self.label(for: entry.element))
+                        .tag(entry.element)
+                }
+            }
+            .labelsHidden()
+        case .string, .integer, .number, .array, .object, .unconstrained:
+            TextField(field.name, text: $textValue)
+                .textFieldStyle(.roundedBorder)
+                .labelsHidden()
+        }
+    }
+
+    /// 文本回写：按字段种类解析（解析失败保留文本原样，校验阶段
+    /// 以类型错误呈现）。
+    private func commitText() {
+        let value: JSONValue
+        switch field.kind {
+        case .integer:
+            if let intValue = Int64(textValue),
+                let number = try? JSONNumber(intValue) {
+                value = .number(number)
+            } else {
+                value = .string(textValue)
+            }
+        case .number:
+            if let doubleValue = Double(textValue),
+                let number = try? JSONNumber(doubleValue) {
+                value = .number(number)
+            } else {
+                value = .string(textValue)
+            }
+        case .array, .object, .unconstrained:
+            if let data = textValue.data(using: .utf8),
+                let parsed = try? StrictJSON.parse(data) {
+                value = parsed
+            } else {
+                value = .string(textValue)
+            }
+        default:
+            value = .string(textValue)
+        }
+        form.setValue(value, for: field.name)
+        refreshTick += 1
+    }
+
+    /// 布尔回写。
+    private func commitBool() {
+        form.setValue(.bool(boolValue), for: field.name)
+        refreshTick += 1
+    }
+
+    /// 枚举回写。
+    private func commitEnum() {
+        form.setValue(enumValue, for: field.name)
+        refreshTick += 1
+    }
+
+    /// 枚举值展示文本（标量规范化文本；复合值 JSON 文本）。
+    private static func label(for value: JSONValue) -> String {
+        switch value {
+        case .string(let string):
+            return string
+        case .bool(let bool):
+            return bool ? "true" : "false"
+        case .number(let number):
+            if let intValue = number.intValue {
+                return String(intValue)
+            }
+            return String(number.doubleValue)
+        case .null:
+            return "null"
+        case .array, .object:
+            // 编码器产出必为 UTF-8 JSON；解码失败返回空串兜底（不臆测字节）。
+            if let text = String(bytes: StrictJSON.encode(value), encoding: .utf8) {
+                return text
+            }
+            return ""
+        }
+    }
+}
+
+// MARK: - 窗口呈现入口
+
+/// 声明式界面窗口静态呈现入口（供 AppDelegate 后续一行接线）。
+@MainActor
+enum DeclarativeUIWindow {
+    /// 持有窗口（防止关闭后指针失效，与呈现生命周期一致）。
+    private static var retainedWindow: NSWindow?
+    /// 呈现进行中标记（防重复创建竞态）。
+    private static var isPresenting = false
+
+    /// 呈现设置表单窗口：经生产工厂装配真实设置存储保存缝隙，
+    /// 加载快照后呈现；重复调用仅激活既有窗口。保存缝隙装配
+    /// 失败时不呈现窗口（不伪造可配置状态）。
+    static func present(
+        platform: ProductionPluginPlatform,
+        pluginID: PluginID,
+        contribution: SettingsContribution
+    ) {
+        if let window = retainedWindow {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        guard !isPresenting else { return }
+        isPresenting = true
+        Task { @MainActor in
+            defer { isPresenting = false }
+            guard retainedWindow == nil,
+                let saver = try? await platform.makeDeclarativeSettingsSaver(
+                    pluginID: pluginID, contribution: contribution
+                ) else {
+                return
+            }
+            let form = DeclarativeSettingsFormModel(
+                contribution: contribution, saver: saver
+            )
+            presentHostingView(
+                rootView: DeclarativeSettingsFormView(form: form),
+                title: contribution.title
+            )
+        }
+    }
+
+    /// 呈现声明式组件树窗口（工具界面）：按钮经命令回调转发，
+    /// 图像字节经加载缝隙；重复调用仅激活既有窗口。
+    static func present(
+        component: DeclarativeComponent,
+        title: String,
+        onCommand: @escaping (CommandID) -> Void = { _ in },
+        resourceLoader: any DeclarativeUIResourceLoading =
+            DeclarativeUIUnavailableResourceLoader()
+    ) {
+        if let window = retainedWindow {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        presentHostingView(
+            rootView: DeclarativeComponentView(
+                component: component, onCommand: onCommand,
+                resourceLoader: resourceLoader
+            ),
+            title: title
+        )
+    }
+
+    /// 创建并持有呈现窗口（调用方已保证无既有窗口）。
+    private static func presentHostingView<V: View>(rootView: V, title: String) {
+        let hostingView = NSHostingView(rootView: rootView)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 640, height: 460),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = title
+        window.contentView = hostingView
+        window.center()
+        window.isReleasedWhenClosed = false
+        retainedWindow = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}

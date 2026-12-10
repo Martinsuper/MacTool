@@ -1,0 +1,80 @@
+{
+  "contributions": {
+    "commands": [
+      {
+        "id": "com.example.declarative-template.prepare",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "maxLength": 100000,
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "maxLength": 100000,
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "title": "准备文本"
+      },
+      {
+        "id": "com.example.declarative-template.render",
+        "inputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "maxLength": 100000,
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "outputSchema": {
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "maxLength": 100000,
+              "type": "string"
+            }
+          },
+          "required": [
+            "text"
+          ],
+          "type": "object"
+        },
+        "title": "渲染结果"
+      }
+    ],
+    "workflows": [
+      {
+        "path": "workflows/main.json"
+      }
+    ]
+  },
+  "execution": {
+    "mode": "declarative",
+    "workflowPath": "workflows/main.json"
+  },
+  "hostAPI": ">=1.0.0 <2.0.0",
+  "id": "com.example.declarative-template",
+  "manifestVersion": 1,
+  "name": "声明式模板",
+  "version": "0.1.0"
+}
