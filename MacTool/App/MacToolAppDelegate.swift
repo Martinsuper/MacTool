@@ -68,6 +68,14 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
       DispatchQueue.main.async { UnifiedSettings.shared.show() }
     }
 
+    if AppRuntime.shouldRunAppStartupSideEffects,
+       ProcessInfo.processInfo.arguments.contains("--show-plugin-management"),
+       let pluginPlatform {
+      DispatchQueue.main.async {
+        PluginManagementPageWindow.present(platform: pluginPlatform)
+      }
+    }
+
     // Menu-bar-only apps do not expose a normal window for accessibility tools
     // before their status item is clicked. UI tests use explicit launch
     // contracts to exercise real settings and panel hierarchies without global
@@ -204,13 +212,21 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
       for item in tools { menu.addItem(item) }
     }
 
-    // 插件区段（T40）：工具区段之后、设置项之前插入；构建器为 nil 或快照为空时零行插入，现有菜单逐项不变。
+    // 插件区段（T40/T42）：工具区段之后、设置项之前插入；已激活插件条目来自
+    // 构建器快照，管理页入口随平台装配常驻（无插件时也可见，页面内呈现空态）。
+    // 构建器为 nil（平台未装配/测试宿主）时整段零行插入，现有菜单逐项不变。
     if let pluginMenuBuilder {
-      let pluginItems = pluginMenuBuilder.makeItems()
-      if !pluginItems.isEmpty {
-        if !menu.items.isEmpty { menu.addItem(.separator()) }
-        for item in pluginItems { menu.addItem(item) }
-      }
+      var pluginItems = pluginMenuBuilder.makeItems()
+      let managementItem = NSMenuItem(
+        title: "插件管理…",
+        action: #selector(openPluginManagement),
+        keyEquivalent: ""
+      )
+      managementItem.target = self
+      if !pluginItems.isEmpty { pluginItems.append(.separator()) }
+      pluginItems.append(managementItem)
+      if !menu.items.isEmpty { menu.addItem(.separator()) }
+      for item in pluginItems { menu.addItem(item) }
     }
 
     if !menu.items.isEmpty { menu.addItem(.separator()) }
@@ -241,6 +257,11 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
 
   @objc private func openSettings() {
     UnifiedSettings.shared.show()
+  }
+
+  @objc private func openPluginManagement() {
+    guard let pluginPlatform else { return }
+    PluginManagementPageWindow.present(platform: pluginPlatform)
   }
 
   @objc private func quit() {
