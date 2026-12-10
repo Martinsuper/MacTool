@@ -28,7 +28,7 @@ extension PackageTool {
             let runner = try await MainActor.run {
                 try makeProductionComplianceRunner(mode: mode)
             }
-            return try await runner.run()
+            return await runner.run()
         }
         print(report.textSummary)
         print(StrictJSON.encodeString(report.jsonValue))
@@ -116,7 +116,14 @@ public enum ComplianceBlocking {
         let box = ComplianceResultBox<T>()
         let semaphore = DispatchSemaphore(value: 0)
         Task {
-            let result = await Result<T, Error> { try await work() }
+            // 不用 await Result { try await }：旧工具链（CI Xcode 26）
+            // 拒绝把异步闭包传给同步 Result 初始化器，do/catch 等价便携。
+            let result: Result<T, Error>
+            do {
+                result = .success(try await work())
+            } catch {
+                result = .failure(error)
+            }
             box.store(result)
             semaphore.signal()
         }
