@@ -32,9 +32,18 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     }
     activationObserver = DistributedNotificationCenter.default().addObserver(
       forName: .macToolHostActivateExistingInstance, object: nil, queue: .main
-    ) { [weak self] _ in MainActor.assumeIsolated { self?.openManagement() } }
-    if CommandLine.arguments.contains("--show-plugin-management") || CommandLine.arguments.contains("--show-settings") {
+    ) { [weak self] notification in
+      MainActor.assumeIsolated {
+        // 二次启动可携带页面意图：--show-settings 开设置页，其余开插件管理页。
+        let action = notification.userInfo?["mactoolHostAction"] as? String
+        if action == "settings" { self?.openSettings() } else { self?.openManagement() }
+      }
+    }
+    // 两参数同传时管理页优先，与二次启动转发口径（activationAction）一致，只开一个窗口。
+    if CommandLine.arguments.contains("--show-plugin-management") {
       DispatchQueue.main.async { self.openManagement() }
+    } else if CommandLine.arguments.contains("--show-settings") {
+      DispatchQueue.main.async { self.openSettings() }
     }
   }
 
@@ -42,9 +51,16 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     let menu = NSMenu()
     for item in menuBuilder?.makeItems() ?? [] { menu.addItem(item) }
     if !menu.items.isEmpty { menu.addItem(.separator()) }
-    for (title, action) in [("插件管理…", #selector(openManagement)), ("设置…", #selector(openManagement)),
+    // 「设置…」打开宿主统一设置页（聚合各插件设置贡献与设置命令入口），
+    // 与打开插件管理页的「插件管理…」是两个不同页面。
+    for (title, action) in [("插件管理…", #selector(openManagement)), ("设置…", #selector(openSettings)),
                             ("关于 MacTool", #selector(showAbout)), ("退出 MacTool", #selector(quit))] {
-      let item = NSMenuItem(title: title, action: action, keyEquivalent: title == "退出 MacTool" ? "q" : "")
+      let keyEquivalent = title == "退出 MacTool" ? "q" : (title == "设置…" ? "," : "")
+      let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
+      // 平台未装配（降级启动/测试）时两项无页面可开，直接禁用避免点了无反应。
+      if action == #selector(openManagement) || action == #selector(openSettings) {
+        item.isEnabled = platform != nil
+      }
       item.target = self
       menu.addItem(item)
     }
@@ -60,6 +76,11 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   @objc private func openManagement() {
     guard let platform else { return }
     PluginManagementPageWindow.present(platform: platform)
+  }
+
+  @objc private func openSettings() {
+    guard let platform else { return }
+    HostSettingsPageWindow.present(platform: platform)
   }
 
   @objc private func showAbout() {

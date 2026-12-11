@@ -1,0 +1,260 @@
+//
+// HostSettingsPageView.swift
+// MacTool App · PluginPlatform（应用组装面，不引用任何业务 Controller）
+//
+// 宿主统一设置页：聚合全部已登记插件的设置入口到一个窗口——
+// - 清单声明了设置贡献（route/title/schema）的插件：详情区内嵌
+//   声明式设置表单（DeclarativeSettingsFormView），经生产保存缝隙
+//   读写宿主真实设置存储，无需拉起插件进程，停用期间同样可编辑；
+// - 仅声明了「<插件ID>.settings」命令的进程插件：详情区只提供
+//   「打开插件设置页面」入口（点击经宿主命令转发到插件自身窗口，
+//   进程插件的自定义界面无法嵌入宿主窗口）。未启用/未激活时禁用，
+//   与插件管理页行内设置按钮同口径。
+// 本文件属 App 接线层，允许导入 SwiftUI/AppKit 与平台模块。
+//
+
+import AppKit
+import PluginKernel
+import PluginSDK
+import PluginUI
+import SwiftUI
+
+/// 统一设置页条目：清单中声明了设置贡献或设置命令的插件（纯值快照）。
+private struct HostSettingsEntry: Identifiable {
+    /// 插件 ID（选择标识）。
+    let pluginID: PluginID
+    /// 展示名（清单 name）。
+    let displayName: String
+    /// 设置贡献（可为空，与设置命令二选一或并存）。
+    let contributions: [SettingsContribution]
+    /// 设置命令 ID（清单声明了「<插件ID>.settings」时非 nil）。
+    let settingsCommandID: CommandID?
+
+    var id: PluginID { pluginID }
+
+    /// 由目录清单集合派生条目：按展示名再插件 ID 确定性排序。
+    static func entries(from manifests: [PluginManifest]) -> [HostSettingsEntry] {
+        manifests
+            .compactMap { manifest in
+                let commandID = manifest.contributions.commands
+                    .first { $0.id.rawValue == manifest.id.rawValue + ".settings" }?.id
+                guard !manifest.contributions.settings.isEmpty || commandID != nil else { return nil }
+                return HostSettingsEntry(
+                    pluginID: manifest.id,
+                    displayName: manifest.name,
+                    contributions: manifest.contributions.settings,
+                    settingsCommandID: commandID
+                )
+            }
+            .sorted {
+                $0.displayName != $1.displayName
+                    ? $0.displayName < $1.displayName
+                    : $0.pluginID.rawValue < $1.pluginID.rawValue
+            }
+    }
+}
+
+/// 宿主统一设置页：侧栏列出插件，详情区呈现该插件的全部设置贡献表单
+/// 与（若有）设置命令入口。
+struct HostSettingsPageView: View {
+    /// 平台对象图（目录/宿主/管理存储/保存缝隙工厂的同一实例）。
+    let platform: ProductionPluginPlatform
+
+    @State private var entries: [HostSettingsEntry] = []
+    @State private var isLoaded = false
+    @State private var selectedPluginID: PluginID?
+    /// 可调起设置命令的插件集合（已激活 ∪ 启用意图，与管理页同口径）。
+    @State private var commandAvailablePluginIDs: Set<PluginID> = []
+    @State private var commandErrorPluginID: PluginID?
+    @State private var commandErrorCategory: String?
+
+    var body: some View {
+        NavigationSplitView {
+            sidebar
+        } detail: {
+            detail
+        }
+        .frame(minWidth: 720, minHeight: 480)
+        .task { load() }
+    }
+
+    /// 侧栏：插件列表（选中项决定详情区内容）。
+    @ViewBuilder private var sidebar: some View {
+        if entries.isEmpty {
+            VStack(spacing: 8) {
+                Image(systemName: "gearshape")
+                    .font(.title2)
+                    .foregroundStyle(.secondary)
+                Text(isLoaded ? "尚无可配置的插件" : "正在加载…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(12)
+        } else {
+            List(entries, selection: $selectedPluginID) { entry in
+                Text(entry.displayName).tag(entry.pluginID)
+            }
+            .navigationSplitViewColumnWidth(min: 180, ideal: 220)
+        }
+    }
+
+    /// 详情区：选中插件的设置贡献表单与设置命令入口。
+    @ViewBuilder private var detail: some View {
+        if let entry = entries.first(where: { $0.pluginID == selectedPluginID }) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.displayName).font(.title2.bold())
+                        Text(entry.pluginID.rawValue)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    ForEach(Array(entry.contributions.enumerated()), id: \.element.route) { index, contribution in
+                        HostSettingsFormSection(
+                            platform: platform, pluginID: entry.pluginID, contribution: contribution
+                        )
+                        if index < entry.contributions.count - 1 { Divider() }
+                    }
+                    if let commandID = entry.settingsCommandID {
+                        commandSection(entry: entry, commandID: commandID)
+                    }
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            VStack(spacing: 10) {
+                Image(systemName: "gearshape").font(.largeTitle).foregroundStyle(.secondary)
+                Text("尚无插件提供设置入口")
+                    .font(.headline)
+                Text("安装插件后，其设置会出现在这里。")
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// 设置命令入口区（进程插件自定义设置页）：仅已激活或已启用意图时可调起。
+    private func commandSection(entry: HostSettingsEntry, commandID: CommandID) -> some View {
+        let isAvailable = commandAvailablePluginIDs.contains(entry.pluginID)
+        return VStack(alignment: .leading, spacing: 6) {
+            Button("打开插件设置页面") { openSettingsCommand(entry: entry, commandID: commandID) }
+                .disabled(!isAvailable)
+            if !isAvailable {
+                Text("先在插件管理中启用并启动此插件，即可打开其设置页面。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if commandErrorPluginID == entry.pluginID, let category = commandErrorCategory {
+                Text("打开失败（类别 \(category)）")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+        }
+    }
+
+    /// 加载条目与命令可用性（清单/激活集/启用意图均为只读副本）。
+    private func load() {
+        entries = HostSettingsEntry.entries(from: platform.catalog.allManifests)
+        selectedPluginID = entries.first?.pluginID
+        let enabled = (try? platform.managementStore.allRecords())
+            .map { Set($0.filter(\.enabledIntent).map(\.pluginID)) } ?? []
+        commandAvailablePluginIDs = Set(platform.host.activatedPluginIDs()).union(enabled)
+        isLoaded = true
+    }
+
+    /// 调起插件设置命令：经宿主命令转发打开插件自身设置窗口。
+    private func openSettingsCommand(entry: HostSettingsEntry, commandID: CommandID) {
+        let host = platform.host
+        Task {
+            do {
+                try await host.invokeCommand(commandID: commandID)
+                commandErrorPluginID = nil
+                commandErrorCategory = nil
+            } catch {
+                commandErrorPluginID = entry.pluginID
+                commandErrorCategory = DeclarativeSettingsErrorCategory.token(for: error).rawValue
+            }
+        }
+    }
+}
+
+/// 单项设置贡献表单区：经生产保存缝隙装配表单模型后内嵌呈现；
+/// 装配失败只呈现不可用提示，不伪造可配置状态。
+private struct HostSettingsFormSection: View {
+    let platform: ProductionPluginPlatform
+    let pluginID: PluginID
+    let contribution: SettingsContribution
+
+    @State private var form: DeclarativeSettingsFormModel?
+    @State private var loadFailed = false
+
+    var body: some View {
+        Group {
+            if let form {
+                DeclarativeSettingsFormView(form: form)
+            } else if loadFailed {
+                Label("设置表单不可用", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在加载设置…").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .task { await load() }
+    }
+
+    /// 经平台工厂装配真实设置存储保存缝隙并构造表单模型（仅一次）。
+    private func load() async {
+        guard form == nil, !loadFailed else { return }
+        do {
+            let saver = try await platform.makeDeclarativeSettingsSaver(
+                pluginID: pluginID, contribution: contribution
+            )
+            form = DeclarativeSettingsFormModel(contribution: contribution, saver: saver)
+        } catch {
+            loadFailed = true
+        }
+    }
+}
+
+/// 宿主统一设置页窗口静态呈现入口（供 AppDelegate 接线）。
+@MainActor
+enum HostSettingsPageWindow {
+    /// 持有窗口直至关闭；关闭后清引用并释放（见 WindowCloseDelegate），
+    /// 重开时条目与可用性按最新目录/激活集重新加载。
+    private static var retainedWindow: NSWindow?
+    /// 关闭回调持有者（窗口 delegate 为弱引用，须静态持有至关闭）。
+    private static var closeDelegate: WindowCloseDelegate?
+
+    /// 呈现设置页窗口；重复调用仅激活既有窗口，不重复创建。
+    static func present(platform: ProductionPluginPlatform) {
+        if let window = retainedWindow {
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let hostingView = NSHostingView(rootView: HostSettingsPageView(platform: platform))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 860, height: 600),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.title = "设置"
+        window.contentView = hostingView
+        window.center()
+        window.isReleasedWhenClosed = true
+        let delegate = WindowCloseDelegate { retainedWindow = nil; closeDelegate = nil }
+        window.delegate = delegate
+        closeDelegate = delegate
+        retainedWindow = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+}

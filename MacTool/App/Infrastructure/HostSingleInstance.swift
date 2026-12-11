@@ -27,6 +27,18 @@ struct HostSingleInstanceDetector {
 /// 双开会导致全局热键注册失败、事件 tap 互相抢占，因此二次启动只激活既有实例后退出。
 @MainActor
 enum HostSingleInstanceGuard {
+    /// 二次启动的激活意图（纯函数）：管理页参数优先，其次设置参数，
+    /// 其余回落管理页（与既有实例首启时的参数口径一致）。
+    static func activationAction(forArguments arguments: [String]) -> String {
+        if arguments.contains("--show-plugin-management") { return "management" }
+        if arguments.contains("--show-settings") { return "settings" }
+        return "management"
+    }
+
+    /// 激活通知的用户信息：把二次启动参数意图带给既有实例。
+    static func activationUserInfo(forArguments arguments: [String]) -> [String: String] {
+        ["mactoolHostAction": activationAction(forArguments: arguments)]
+    }
     /// 已有实例在运行时激活它并返回 `true`，调用方应立即退出且不要再初始化功能。
     static func activateExistingInstanceIfNeeded() -> Bool {
         guard let bundleIdentifier = Bundle.main.bundleIdentifier else { return false }
@@ -47,8 +59,11 @@ enum HostSingleInstanceGuard {
         else { return false }
 
         application.activate(options: [.activateIgnoringOtherApps])
-        // LSUIElement 应用仅 activate 不会显示任何窗口，通知既有实例把设置页带到前台。
-        DistributedNotificationCenter.default().post(name: .macToolHostActivateExistingInstance, object: nil)
+        // LSUIElement 应用仅 activate 不会显示任何窗口，通知既有实例把对应页面带到前台；
+        // 用户信息携带本次启动参数意图，`--show-settings` 二次启动应开设置页而非管理页。
+        DistributedNotificationCenter.default().post(
+            name: .macToolHostActivateExistingInstance, object: nil,
+            userInfo: activationUserInfo(forArguments: CommandLine.arguments))
         return true
     }
 }

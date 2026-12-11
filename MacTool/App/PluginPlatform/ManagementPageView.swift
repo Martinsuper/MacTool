@@ -243,11 +243,26 @@ struct PluginManagementPageView: View {
     }
 }
 
+/// 窗口关闭回调：窗口关闭时通知持有方清引用；持有方配合
+/// `isReleasedWhenClosed = true`，重开时新建窗口与视图状态，
+/// 避免窗口永久驻留、重开只呈现首次加载的陈旧数据。
+final class WindowCloseDelegate: NSObject, NSWindowDelegate {
+    private let onClose: @MainActor () -> Void
+
+    init(onClose: @escaping @MainActor () -> Void) { self.onClose = onClose }
+
+    func windowWillClose(_ notification: Notification) {
+        MainActor.assumeIsolated { onClose() }
+    }
+}
+
 /// 管理页窗口静态呈现入口（供 AppDelegate 后续一行接线）。
 @MainActor
 enum PluginManagementPageWindow {
-    /// 持有窗口（防止关闭后指针失效，与呈现生命周期一致）。
+    /// 持有窗口直至关闭；关闭后清引用并释放（见 WindowCloseDelegate）。
     private static var retainedWindow: NSWindow?
+    /// 关闭回调持有者（窗口 delegate 为弱引用，须静态持有至关闭）。
+    private static var closeDelegate: WindowCloseDelegate?
 
     /// 呈现管理页窗口；重复调用仅激活既有窗口，不重复创建。
     static func present(platform: ProductionPluginPlatform) {
@@ -271,7 +286,10 @@ enum PluginManagementPageWindow {
         window.title = "插件管理"
         window.contentView = hostingView
         window.center()
-        window.isReleasedWhenClosed = false
+        window.isReleasedWhenClosed = true
+        let delegate = WindowCloseDelegate { retainedWindow = nil; closeDelegate = nil }
+        window.delegate = delegate
+        closeDelegate = delegate
         retainedWindow = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
