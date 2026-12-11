@@ -107,7 +107,7 @@ final class ScreenSnapshotProvider: ScreenSnapshotProviding {
         let requiredDisplayIDs = Set(targets.map(\.displayID))
         let cacheEpoch = cacheEpoch.current
 
-        let task = Task.detached(priority: .userInitiated) {
+        let task = Task(priority: .userInitiated) {
             guard !Task.isCancelled else { return }
 
             do {
@@ -115,20 +115,22 @@ final class ScreenSnapshotProvider: ScreenSnapshotProviding {
                     requiredDisplayIDs: requiredDisplayIDs,
                     requiredWindowIDs: excludingWindowIDs,
                     cacheEpoch: cacheEpoch
-                )
+                ).content
                 guard !Task.isCancelled else { return }
                 let excludedWindows = content.windows.filter { excludingWindowIDs.contains($0.windowID) }
                 guard Set(excludedWindows.map(\.windowID)) == excludingWindowIDs else {
                     throw ScreenSnapshotProviderError.excludedWindowsNotFound
                 }
 
+                let contentBox = ShareableContentBox(content: content)
+                let excludedBox = ExcludedWindowsBox(windows: excludedWindows)
                 await withTaskGroup(of: ScreenSnapshotEvent.self) { group in
                     for target in targets {
                         group.addTask {
                             await Self.capture(
                                 target: target,
-                                content: content,
-                                excludedWindows: excludedWindows
+                                content: contentBox.content,
+                                excludedWindows: excludedBox.windows
                             )
                         }
                     }
@@ -235,10 +237,21 @@ private final class ScreenSnapshotCacheEpoch: @unchecked Sendable {
     }
 }
 
+/// `SCShareableContent` 为不可变快照对象（ScreenCaptureKit 文档口径），
+/// 只读共享安全；以盒子跨越 actor/任务隔离域传递，解包后仅在本地使用。
+struct ShareableContentBox: @unchecked Sendable {
+    let content: SCShareableContent
+}
+
+/// 排除窗口列表盒子（SCWindow 非 Sendable，列表为枚举快照只读）。
+private struct ExcludedWindowsBox: @unchecked Sendable {
+    let windows: [SCWindow]
+}
+
 private actor ScreenSnapshotContentCache {
     private struct ContentLoad {
         let id: UUID
-        let task: Task<SCShareableContent, Error>
+        let task: Task<ShareableContentBox, Error>
     }
 
     private var cachedContent: SCShareableContent?
@@ -249,7 +262,7 @@ private actor ScreenSnapshotContentCache {
         requiredDisplayIDs: Set<CGDirectDisplayID>,
         requiredWindowIDs: Set<CGWindowID> = [],
         cacheEpoch: Int
-    ) async throws -> SCShareableContent {
+    ) async throws -> ShareableContentBox {
         synchronize(to: cacheEpoch)
         let content = try await displayContent(
             requiredDisplayIDs: requiredDisplayIDs,
@@ -257,7 +270,7 @@ private actor ScreenSnapshotContentCache {
             cacheEpoch: cacheEpoch
         )
         try validate(cacheEpoch)
-        return content
+        return ShareableContentBox(content: content)
     }
 
     private func displayContent(
@@ -292,7 +305,7 @@ private actor ScreenSnapshotContentCache {
     private func loadFreshContent() async throws -> SCShareableContent {
         if let loading {
             do {
-                let content = try await loading.task.value
+                let content = try await loading.task.value.content
                 if self.loading?.id == loading.id {
                     self.loading = nil
                 }
@@ -307,15 +320,15 @@ private actor ScreenSnapshotContentCache {
 
         let id = UUID()
         let task = Task.detached(priority: .userInitiated) {
-            try await SCShareableContent.excludingDesktopWindows(
+            ShareableContentBox(content: try await SCShareableContent.excludingDesktopWindows(
                 false,
                 onScreenWindowsOnly: false
-            )
+            ))
         }
         loading = ContentLoad(id: id, task: task)
 
         do {
-            let content = try await task.value
+            let content = try await task.value.content
             if loading?.id == id {
                 loading = nil
             }

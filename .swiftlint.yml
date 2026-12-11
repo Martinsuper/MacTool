@@ -6,6 +6,7 @@
 
 excluded:
   - .build
+  - build
   - DerivedData
   - DerivedDataRelease
   - MacTool.xcodeproj

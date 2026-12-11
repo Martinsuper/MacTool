@@ -93,7 +93,7 @@ struct AppConfig: Codable, Equatable {
     /// 旧版明文 Cookie 一次性迁移：移入钥匙串后立即重写配置文件剥离该键；
     /// 迁移失败时不剥离原文，仅把文件权限收紧为 0600 并告警，下次加载再重试。
     private static func migrateLegacyCookie(data: Data, config: AppConfig, fileURL: URL,
-                                              store: any QuotaCookieStore) {
+                                            store: any QuotaCookieStore) {
         let fm = FileManager.default
         switch LegacyQuotaCookieMigration.migrate(data: data, store: store) {
         case .noLegacyCookie:
@@ -169,6 +169,8 @@ struct AppConfig: Codable, Equatable {
 enum SettingsError: LocalizedError {
     case invalid(String)
     var errorDescription: String? {
-        switch self { case .invalid(let message): return message }
+        switch self {
+        case .invalid(let message): return message
+        }
     }
 }

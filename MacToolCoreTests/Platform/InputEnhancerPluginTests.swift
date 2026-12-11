@@ -19,14 +19,12 @@ private final class InputEnhancerFakePermission: InputEnhancerPermissionSeam, @u
     }
 
     var queryCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         return queries
     }
 
     func inputObserveStatus() async -> LifecyclePermissionStatus {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         queries += 1
         return status
     }
@@ -34,17 +32,15 @@ private final class InputEnhancerFakePermission: InputEnhancerPermissionSeam, @u
     func setPermissionChangeHandler(
         _ handler: @escaping @Sendable (LifecyclePermissionStatus) -> Void
     ) {
-        lock.lock()
+        let lockGuard6 = LockGuardBox(lock)
         self.handler = handler
-        lock.unlock()
     }
 
     /// 更新状态并按需同步推送变化回调（模拟系统撤回 / 恢复授权）。
     func update(_ newStatus: LifecyclePermissionStatus, notify: Bool = false) {
-        lock.lock()
+        let lockGuard5 = LockGuardBox(lock)
         status = newStatus
         let currentHandler = handler
-        lock.unlock()
         if notify {
             currentHandler?(newStatus)
         }
@@ -67,38 +63,33 @@ private final class InputEnhancerFakeDelivery: InputEnhancerEventDelivering, @un
     }
 
     var subscribeCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard3 = LockGuardBox(lock)
         return subscribes
     }
 
     var unsubscribeCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard4 = LockGuardBox(lock)
         return unsubscribes
     }
 
     func subscribe(handler: @escaping @Sendable (InputEnhancerEvent) -> Void) throws {
-        lock.lock()
+        let lockGuard4 = LockGuardBox(lock)
         self.handler = handler
         subscribes += 1
-        lock.unlock()
         counter?.acquire(.subscription, identifier: "input-enhancer-subscription")
     }
 
     func unsubscribe() {
-        lock.lock()
+        let lockGuard3 = LockGuardBox(lock)
         unsubscribes += 1
-        lock.unlock()
         counter?.release(.subscription, identifier: "input-enhancer-subscription")
         // 保留 handler 不清除：用于模拟退订后的在途迟到回调。
     }
 
     /// 手动推送一个事件（订阅中或退订后均可，用于迟到场景）。
     func push(_ event: InputEnhancerEvent) {
-        lock.lock()
+        let lockGuard2 = LockGuardBox(lock)
         let currentHandler = handler
-        lock.unlock()
         currentHandler?(event)
     }
 }
@@ -111,15 +102,13 @@ private final class InputEnhancerOutputCollector: @unchecked Sendable {
     private var storage: [InputEnhancerEvent] = []
 
     var events: [InputEnhancerEvent] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard5 = LockGuardBox(lock)
         return storage
     }
 
     func append(_ outputs: [InputEnhancerEvent]) {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         storage.append(contentsOf: outputs)
-        lock.unlock()
     }
 }
 

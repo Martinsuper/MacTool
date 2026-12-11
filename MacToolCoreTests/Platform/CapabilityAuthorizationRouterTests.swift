@@ -54,16 +54,16 @@ private final class T25RecordingObserver: OperationCoordinatorObserver, @uncheck
     init(counter: ResourceCounter) { self.counter = counter }
 
     func startedSnapshots() -> [OperationSnapshot] {
-        lock.lock(); defer { lock.unlock() }; return started
+        return lock.withLock { started }
     }
 
     func operationDidStart(_ snapshot: OperationSnapshot) {
-        lock.lock(); started.append(snapshot); lock.unlock()
+        lock.withLock { started.append(snapshot) }
         counter.acquire(.task, identifier: snapshot.operationID.rawValue)
     }
 
     func operationDidCommitTerminal(_ snapshot: OperationTerminalSnapshot) {
-        lock.lock(); committed.append(snapshot); lock.unlock()
+        lock.withLock { committed.append(snapshot) }
         counter.release(.task, identifier: snapshot.operationID.rawValue)
     }
 }
@@ -73,7 +73,10 @@ private final class T25OperationIDFactory: @unchecked Sendable {
     private let lock = NSLock()
     private var count = 0
     func next() throws -> OperationID {
-        lock.lock(); count += 1; let n = count; lock.unlock()
+        let n = lock.withLock { () -> Int in
+            count += 1
+            return count
+        }
         return try OperationID("op-t25-\(n)")
     }
 }
@@ -135,13 +138,13 @@ private final class T25CountingEchoBackend: CapabilityBackendHandler, @unchecked
     init(output: JSONValue) { self.output = output }
 
     var callCount: Int {
-        lock.lock(); defer { lock.unlock() }; return calls
+        return lock.withLock { calls }
     }
 
     func handle(
         capability: CapabilityID, input: JSONValue, context: CapabilityBackendContext
     ) async throws -> JSONValue {
-        lock.lock(); calls += 1; lock.unlock()
+        lock.withLock { calls += 1 }
         try context.checkCancellation()
         return output
     }

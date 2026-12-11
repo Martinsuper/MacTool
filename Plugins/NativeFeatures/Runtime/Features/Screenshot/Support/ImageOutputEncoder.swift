@@ -35,13 +35,14 @@ enum ImageOutputEncoder {
             completion(.failure(ImageOutputEncodingError.missingImage))
             return
         }
+        let boxedCompletion = CallbackBox(call: completion)
 
         queue.async {
             let result = Result {
                 try encode(source: source, quality: quality)
             }
             DispatchQueue.main.async {
-                completion(result)
+                boxedCompletion.call(result)
             }
         }
     }
@@ -55,6 +56,7 @@ enum ImageOutputEncoder {
             completion(.failure(ImageOutputEncodingError.missingImage))
             return
         }
+        let boxedCompletion = CallbackBox(call: completion)
 
         queue.async {
             let result = Result {
@@ -72,7 +74,7 @@ enum ImageOutputEncoder {
                 return EncodedClipboardImageOutput(primary: primary, tiffData: tiffData)
             }
             DispatchQueue.main.async {
-                completion(result)
+                boxedCompletion.call(result)
             }
         }
     }

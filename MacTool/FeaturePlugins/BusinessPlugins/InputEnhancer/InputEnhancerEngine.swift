@@ -181,19 +181,19 @@ public final class InputEnhancerEngine: @unchecked Sendable {
         let status = await permission.inputObserveStatus()
 
         if status != .granted {
-            var shouldUnsubscribe = false
-            lock.lock()
-            if activeFlag {
-                // 激活中复查发现撤回：降级直通并记录诊断。
-                activeFlag = false
-                degradedFlag = true
-                diagnosticCategory = "permissionRevoked"
-                shouldUnsubscribe = subscriptionActiveFlag
-                subscriptionActiveFlag = false
-            } else {
+            let shouldUnsubscribe = lock.withLock { () -> Bool in
+                if activeFlag {
+                    // 激活中复查发现撤回：降级直通并记录诊断。
+                    activeFlag = false
+                    degradedFlag = true
+                    diagnosticCategory = "permissionRevoked"
+                    let wasSubscribed = subscriptionActiveFlag
+                    subscriptionActiveFlag = false
+                    return wasSubscribed
+                }
                 diagnosticCategory = "permissionDenied"
+                return false
             }
-            lock.unlock()
             if shouldUnsubscribe {
                 delivery.unsubscribe()
             }
@@ -206,9 +206,7 @@ public final class InputEnhancerEngine: @unchecked Sendable {
             )
         }
 
-        lock.lock()
-        let alreadyActive = activeFlag
-        lock.unlock()
+        let alreadyActive = lock.withLock { activeFlag }
         if alreadyActive {
             return
         }
@@ -223,12 +221,12 @@ public final class InputEnhancerEngine: @unchecked Sendable {
             throw PluginError.dependencyUnavailable("输入事件投递订阅失败")
         }
 
-        lock.lock()
-        activeFlag = true
-        degradedFlag = false
-        diagnosticCategory = nil
-        subscriptionActiveFlag = true
-        lock.unlock()
+        lock.withLock {
+            activeFlag = true
+            degradedFlag = false
+            diagnosticCategory = nil
+            subscriptionActiveFlag = true
+        }
     }
 
     /// 停用：幂等。停止后引擎直通、订阅归零；重复停止不重复退订，

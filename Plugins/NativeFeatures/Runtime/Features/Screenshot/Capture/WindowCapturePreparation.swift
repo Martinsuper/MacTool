@@ -5,7 +5,8 @@ import AppKit
 /// teardown; observers belong to individual editors and are removed on detach.
 /// State and observers are accessed on the main run loop only. Pixel work runs
 /// on the worker, and never reads editor state or replaces frozen RGB pixels.
-final class WindowCapturePreparation {
+/// 状态仅主运行循环访问（见类注释），后台任务只读快照，故 @unchecked Sendable。
+final class WindowCapturePreparation: @unchecked Sendable {
     private(set) var image: NSImage?
     private(set) var isComplete = false
     private var observers: [UUID: (NSImage) -> Void] = [:]
@@ -19,8 +20,15 @@ final class WindowCapturePreparation {
         captureTask: Task<NSImage?, Never>
     ) {
         self.captureTask = captureTask
+        // NSImage 与其 Task 均非 Sendable；快照图片不可变、任务句柄只读，
+        // 以盒子跨入后台任务（像素合成仍在后台执行）。
+        struct ImageBox: @unchecked Sendable { let image: NSImage }
+        struct TaskBox: @unchecked Sendable { let task: Task<NSImage?, Never> }
+        let snapshotBox = ImageBox(image: snapshotImage)
+        let taskBox = TaskBox(task: captureTask)
         task = Task.detached(priority: .userInitiated) { [weak self] in
-            let directImage = await captureTask.value
+            let snapshotImage = snapshotBox.image
+            let directImage = await taskBox.task.value
             guard !Task.isCancelled else { return }
             let usableImage = directImage.flatMap {
                 // A resized live window cannot supply a silhouette for the

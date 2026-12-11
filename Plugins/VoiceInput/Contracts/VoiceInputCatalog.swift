@@ -63,7 +63,7 @@ enum VoiceInputCatalog {
     /// 宿主命令：action 后缀即命令 ID 的最后一段（与 register 侧分发口径一致）。
     static let actions: [(id: String, title: String)] = [
         ("open", "打开面板"),
-        ("settings", "语音输入设置…"),
+        ("settings", "语音输入设置…")
     ]
 
     static func manifest() throws -> PluginManifest {
@@ -74,13 +74,13 @@ enum VoiceInputCatalog {
             ("input.post", "向当前窗口注入按键与回车发送"),
             ("bluetooth.access", "连接 passport-voice 蓝牙语音设备并接收语音流"),
             ("audio.output", "写入 BlackHole 2ch 虚拟音频设备供目标应用识别"),
-            ("keychain.write", "保存与读取密码填充所需的钥匙串凭据"),
+            ("keychain.write", "保存与读取密码填充所需的钥匙串凭据")
         ]
         let manageCommand: JSONValue = .object([
             "id": .string(pluginID.rawValue + "." + manageActionID),
             "title": .string("宿主管理"),
             "inputSchema": schema, "outputSchema": schema,
-            "effect": .string("localMutation"),
+            "effect": .string("localMutation")
         ])
         return try PluginManifest(json: .object([
             "manifestVersion": .number(.int(1)),
@@ -90,7 +90,7 @@ enum VoiceInputCatalog {
             "hostAPI": .string(">=1.0.0 <2.0.0"),
             "execution": .object([
                 "mode": .string("process"), "protocolVersion": .number(.int(1)),
-                "entrypoints": .object(["macos-arm64": .string(executable), "macos-x86_64": .string(executable)]),
+                "entrypoints": .object(["macos-arm64": .string(executable), "macos-x86_64": .string(executable)])
             ]),
             "platform": .object(["os": .string("macos"), "minimumVersion": .string("14.0")]),
             "activation": .array([.string("onStartup")]),
@@ -103,17 +103,17 @@ enum VoiceInputCatalog {
                         "id": .string(pluginID.rawValue + "." + action.id),
                         "title": .string(action.title),
                         "inputSchema": schema, "outputSchema": schema,
-                        "effect": .string("localMutation"),
+                        "effect": .string("localMutation")
                     ])
                 } + [manageCommand]),
                 "menus": .array(actions.map { action in
                     .object([
                         "location": .string("native-voiceinput"),
-                        "command": .string(pluginID.rawValue + "." + action.id),
+                        "command": .string(pluginID.rawValue + "." + action.id)
                     ])
                 }),
-                "settings": .array([settingsContribution()]),
-            ]),
+                "settings": .array([settingsContribution()])
+            ])
         ]))
     }
 }

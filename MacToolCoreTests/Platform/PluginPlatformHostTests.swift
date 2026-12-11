@@ -109,9 +109,8 @@ private final class T39FakeActivator: PluginPlatformActivator, @unchecked Sendab
 
     /// 假激活：失败集合中的插件抛结构化错误；成功登记 .task 计数。
     func activate(pluginID: PluginID, manifest: PluginManifest) async throws {
-        lock.lock()
+        let lockGuard5 = LockGuardBox(lock)
         activatedStorage.append(pluginID.rawValue)
-        lock.unlock()
         guard !failingActivationIDs.contains(pluginID.rawValue) else {
             throw PluginError.businessFailure("假激活失败")
         }
@@ -122,10 +121,10 @@ private final class T39FakeActivator: PluginPlatformActivator, @unchecked Sendab
     /// 拟无限期不返回的停用）；完成核销 .task 计数并标记已清理。
     func deactivate(pluginID: PluginID, reason: DeactivationReason) async throws {
         let identifier = pluginID.rawValue
-        lock.lock()
-        deactivatedStorage.append(identifier)
-        let enteredWaiter = deactivationEnteredWaiters.removeValue(forKey: identifier)
-        lock.unlock()
+        let enteredWaiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            deactivatedStorage.append(identifier)
+            return deactivationEnteredWaiters.removeValue(forKey: identifier)
+        }
         enteredWaiter?.resume()
 
         if hangingDeactivationIDs.contains(identifier) {
@@ -157,43 +156,38 @@ private final class T39FakeActivator: PluginPlatformActivator, @unchecked Sendab
     /// 防止测试在期限竞速开始前推进时钟、使宿主跳过该插件停用。
     func waitUntilDeactivationEntered(_ identifier: String) async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            lock.lock()
+            let lockGuard4 = LockGuardBox(lock)
             if deactivatedStorage.contains(identifier) {
-                lock.unlock()
                 cont.resume()
                 return
             }
             deactivationEnteredWaiters[identifier] = cont
-            lock.unlock()
         }
     }
 
     /// 确定性等待：指定插件的停用清理完成（计数已核销之后）。
     func waitUntilCleaned(_ identifier: String) async {
         await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            lock.lock()
+            let lockGuard3 = LockGuardBox(lock)
             if cleanedStorage.contains(identifier) {
-                lock.unlock()
                 cont.resume()
                 return
             }
             cleanupWaiters[identifier] = cont
-            lock.unlock()
         }
     }
 
     private func resumeHang(_ identifier: String) {
-        lock.lock()
+        let lockGuard2 = LockGuardBox(lock)
         let cont = hangContinuations.removeValue(forKey: identifier)
-        lock.unlock()
         cont?.resume()
     }
 
     private func markCleaned(_ identifier: String) {
-        lock.lock()
-        cleanedStorage.insert(identifier)
-        let waiter = cleanupWaiters.removeValue(forKey: identifier)
-        lock.unlock()
+        let waiter = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            cleanedStorage.insert(identifier)
+            return cleanupWaiters.removeValue(forKey: identifier)
+        }
         waiter?.resume()
     }
 }
@@ -224,9 +218,9 @@ private final class T39FakeVerifier: PluginPackageVerifying, @unchecked Sendable
         integrityManifest: PackageIntegrityManifest,
         mode: PackageVerificationMode
     ) throws -> PackageVerificationReport {
-        lock.lock()
+        lock.withLock {
         verifiedStorage.append(manifest.id.rawValue)
-        lock.unlock()
+        }
         guard !failingIDs.contains(manifest.id.rawValue) else {
             throw PluginError.permissionDenied(
                 "假完整性核验失败",
@@ -264,9 +258,8 @@ private final class T39RecordingDiagnostics: PluginPlatformDiagnosticsSink,
     }
 
     func record(_ event: PluginPlatformDiagnosticEvent) {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         recordedEvents.append(event)
-        lock.unlock()
     }
 
     /// 是否存在指定阶段（与插件原始 ID 可选匹配）的诊断事件。

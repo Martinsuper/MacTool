@@ -33,7 +33,9 @@ extension EditWindowController {
 
         showCropControl()
         bringEditorToFront()
-        ScreenshotToast.show(message: L10n.cropLongScreenshotHint, on: screen)
+        // 编辑器仅在主线程使用，盒子将 NSScreen 留在主区域内传递。
+        let toastScreenBox = ScreenBox(screen: screen)
+        MainActor.assumeIsolated { ScreenshotToast.show(message: L10n.cropLongScreenshotHint, on: toastScreenBox.screen) }
     }
 
     /// Skips crop mode and drops the image straight into the editor — only
@@ -53,7 +55,8 @@ extension EditWindowController {
         let cropped = cropView.croppedImage()
         exitCropMode()
         loadScrollCaptureImageIntoEditor(cropped)
-        ScreenshotToast.show(message: L10n.mergedLongScreenshot, on: screen)
+        let mergedScreenBox = ScreenBox(screen: screen)
+        MainActor.assumeIsolated { ScreenshotToast.show(message: L10n.mergedLongScreenshot, on: mergedScreenBox.screen) }
     }
 
     func loadScrollCaptureImageIntoEditor(_ image: NSImage) {
@@ -83,10 +86,15 @@ extension EditWindowController {
     }
 
     func showCropControl() {
-        let controlWindow = ScrollCropControlWindow(
-            onConfirm: { [weak self] in self?.confirmCrop() }
-        )
-        controlWindow.positionAtBottom(of: screen)
+        // ScrollCropControlWindow 为主线程隔离的面板类型，在主区域内构造以免发送闭包跨域。
+        let controlScreenBox = ScreenBox(screen: screen)
+        let selfRef = WeakBox(value: self)
+        let controlWindow = MainActor.assumeIsolated {
+            ScrollCropControlWindow(
+                onConfirm: { selfRef.value?.confirmCrop() }
+            )
+        }
+        MainActor.assumeIsolated { controlWindow.positionAtBottom(of: controlScreenBox.screen!) }
         scrollCropControlWindow = controlWindow
         controlWindow.orderFrontRegardless()
     }

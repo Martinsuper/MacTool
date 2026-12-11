@@ -31,7 +31,7 @@ final class FakeScreenPermissionProvider: PermissionStatusProvider, @unchecked S
     }
 
     func currentStatus(for capabilityID: CapabilityID) -> LifecyclePermissionStatus {
-        lock.lock()
+        let lockGuard10 = LockGuardBox(lock)
         defer { lock.unlock() }
         return statuses[capabilityID] ?? .notDetermined
     }
@@ -40,9 +40,8 @@ final class FakeScreenPermissionProvider: PermissionStatusProvider, @unchecked S
         _ handler: @escaping @Sendable (PermissionStatusSnapshot) -> Void
     ) -> PermissionStatusObservation {
         let id = UUID()
-        lock.lock()
+        let lockGuard9 = LockGuardBox(lock)
         observers.append((id: id, handler: handler))
-        lock.unlock()
         return PermissionStatusObservation { [weak self] in
             self?.removeObserver(id)
         }
@@ -50,10 +49,9 @@ final class FakeScreenPermissionProvider: PermissionStatusProvider, @unchecked S
 
     /// 更新状态并同步推送（模拟系统撤回或授予）。
     func update(_ status: LifecyclePermissionStatus, for capabilityID: CapabilityID) {
-        lock.lock()
+        let lockGuard8 = LockGuardBox(lock)
         statuses[capabilityID] = status
         let handlers = observers.map { $0.handler }
-        lock.unlock()
         let snapshot = PermissionStatusSnapshot(capabilityID: capabilityID, status: status)
         for handler in handlers { handler(snapshot) }
     }
@@ -114,34 +112,30 @@ final class RecordingScreenCaptureBackend: ScreenCaptureBackend, @unchecked Send
 
     /// 注入/清除后端失败。
     func fail(with error: PluginError?) {
-        lock.lock()
+        let lockGuard7 = LockGuardBox(lock)
         failure = error
-        lock.unlock()
     }
 
     func listDisplays() async throws -> [ScreenDisplayInfo] {
-        lock.lock()
+        let lockGuard6 = LockGuardBox(lock)
         listDisplaysCallCount += 1
         let injected = failure
-        lock.unlock()
         if let injected { throw injected }
         return displays
     }
 
     func listWindows() async throws -> [ScreenWindowInfo] {
-        lock.lock()
+        let lockGuard5 = LockGuardBox(lock)
         listWindowsCallCount += 1
         let injected = failure
-        lock.unlock()
         if let injected { throw injected }
         return windows
     }
 
     func captureFrame(target: ScreenCaptureTarget) async throws -> ScreenCaptureFrame {
-        lock.lock()
+        let lockGuardCapture = LockGuardBox(lock)
         captureCallCountStorage += 1
         let injected = failure
-        lock.unlock()
         if let injected { throw injected }
         let timestamp = clock.currentMilliseconds
         switch target {
@@ -200,20 +194,18 @@ final class RecordingManagedWindowBackend: ManagedWindowBackend, @unchecked Send
 
     /// 注入/清除创建失败。
     func failCreate(with error: PluginError?) {
-        lock.lock()
+        let lockGuard4 = LockGuardBox(lock)
         createFailure = error
-        lock.unlock()
     }
 
     /// 注入/清除关闭失败。
     func failClose(with error: PluginError?) {
-        lock.lock()
+        let lockGuard3 = LockGuardBox(lock)
         closeFailure = error
-        lock.unlock()
     }
 
     func createWindow(request: ManagedWindowCreateRequest) throws -> String {
-        lock.lock()
+        let lockGuard2 = LockGuardBox(lock)
         defer { lock.unlock() }
         createCallCountStorage += 1
         if let createFailure { throw createFailure }
@@ -222,7 +214,7 @@ final class RecordingManagedWindowBackend: ManagedWindowBackend, @unchecked Send
     }
 
     func closeWindow(handle: String) throws {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         defer { lock.unlock() }
         closeCallCountStorage += 1
         closedHandlesStorage.append(handle)

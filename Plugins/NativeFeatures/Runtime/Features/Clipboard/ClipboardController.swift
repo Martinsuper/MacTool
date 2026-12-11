@@ -176,7 +176,7 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
             object: nil,
             userInfo: [
                 "mactoolHostAction": "settings",
-                "mactoolHostPluginID": "com.mactool.feature.clipboard",
+                "mactoolHostPluginID": "com.mactool.feature.clipboard"
             ])
     }
 

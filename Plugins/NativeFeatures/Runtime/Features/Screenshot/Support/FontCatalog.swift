@@ -2,6 +2,7 @@
 //  Adapted from capcap (https://github.com/realskyrin/capcap) — MIT License
 //  Copyright (c) 2026 realskyrin
 import AppKit
+import os
 
 /// Shared source of truth for the selectable annotation font families.
 ///
@@ -14,25 +15,37 @@ enum FontCatalog {
     /// Point size used to render the font-preview menu titles.
     private static let previewPointSize: CGFloat = 13
 
-    private static var cachedFamilies: [String]?
-    private static var cachedInstalled: Set<String>?
-    private static var cachedTitles: [String: NSAttributedString] = [:]
+    /// 缓存状态以公平锁保护：字体列表可能被编辑器与设置页在不同调用栈读取。
+    /// NSAttributedString 非 Sendable；富文本标题不可变，盒子仅为跨隔离传递。
+    private struct AttributedBox: @unchecked Sendable {
+        let value: NSAttributedString
+    }
+
+    private struct CacheState {
+        var families: [String]?
+        var installed: Set<String>?
+        var titles: [String: AttributedBox] = [:]
+    }
+
+    private static let cacheLock = OSAllocatedUnfairLock<CacheState>(initialState: CacheState())
 
     /// Installed font families, hidden (dot-prefixed) system faces removed and
     /// sorted by their localized display name.
     static var families: [String] {
-        if let cachedFamilies { return cachedFamilies }
-        let list = NSFontManager.shared.availableFontFamilies
-            .filter { !$0.hasPrefix(".") }
-            .sorted { displayName(for: $0).localizedStandardCompare(displayName(for: $1)) == .orderedAscending }
-        cachedFamilies = list
-        cachedInstalled = Set(list)
-        return list
+        cacheLock.withLock { state in
+            if let cached = state.families { return cached }
+            let list = NSFontManager.shared.availableFontFamilies
+                .filter { !$0.hasPrefix(".") }
+                .sorted { displayName(for: $0).localizedStandardCompare(displayName(for: $1)) == .orderedAscending }
+            state.families = list
+            state.installed = Set(list)
+            return list
+        }
     }
 
     static func isInstalled(_ family: String) -> Bool {
         _ = families
-        return cachedInstalled?.contains(family) ?? false
+        return cacheLock.withLock { $0.installed?.contains(family) ?? false }
     }
 
     /// Localized family name, e.g. "PingFang SC" -> "苹方-简" in Chinese.
@@ -50,22 +63,25 @@ enum FontCatalog {
 
     /// Menu title rendered in the family's own face so the list previews itself.
     static func previewTitle(for family: String) -> NSAttributedString {
-        if let cached = cachedTitles[family] { return cached }
+        if let cached = cacheLock.withLock({ $0.titles[family] }) { return cached.value }
         let name = displayName(for: family)
         let font = TextAnnotation.font(named: family, size: previewPointSize)
         let attributed = NSAttributedString(
             string: name,
             attributes: [.font: font]
         )
-        cachedTitles[family] = attributed
+        let box = AttributedBox(value: attributed)
+        cacheLock.withLock { $0.titles[family] = box }
         return attributed
     }
 
     /// Drops the caches so a newly installed or removed family is picked up.
     static func invalidate() {
-        cachedFamilies = nil
-        cachedInstalled = nil
-        cachedTitles.removeAll()
+        cacheLock.withLock { state in
+            state.families = nil
+            state.installed = nil
+            state.titles.removeAll()
+        }
     }
 }
 

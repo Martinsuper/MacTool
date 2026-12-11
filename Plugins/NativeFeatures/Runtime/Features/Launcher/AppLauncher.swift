@@ -151,7 +151,7 @@ final class LauncherController: NSObject, Feature {
             object: nil,
             userInfo: [
                 "mactoolHostAction": "settings",
-                "mactoolHostPluginID": "com.mactool.feature.launcher",
+                "mactoolHostPluginID": "com.mactool.feature.launcher"
             ])
     }
 

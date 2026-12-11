@@ -314,7 +314,7 @@ final class SwiftExternalPluginEntryTests: XCTestCase {
         executions: EntryIntBox,
         reasons: EntryStringListBox,
         activateCalls: EntryIntBox
-    ) throws -> ExternalPluginProcessEntry {
+    ) async throws -> ExternalPluginProcessEntry {
         let descriptor = ExternalPluginDescriptor(
             identity: PluginIdentity(
                 pluginID: try PluginID(EntryFixture.pluginIDRaw),
@@ -335,12 +335,14 @@ final class SwiftExternalPluginEntryTests: XCTestCase {
             )
             return ExternalPluginInstance(module: module, plugin: plugin)
         }
-        return ExternalPluginProcessEntry(
-            descriptor: descriptor,
-            transport: transport,
-            makeInstance: factory,
-            logHandler: { _ in }
-        )
+        return await MainActor.run {
+            ExternalPluginProcessEntry(
+                descriptor: descriptor,
+                transport: transport,
+                makeInstance: factory,
+                logHandler: { _ in }
+            )
+        }
     }
 
     /// 宿主通道：注册 settings/capability/stream 反向处理器与进度通知记录。
@@ -405,7 +407,7 @@ final class SwiftExternalPluginEntryTests: XCTestCase {
         let reasons = EntryStringListBox()
         let activateCalls = EntryIntBox()
         let pair = InMemoryRPCTransportPair()
-        let entry = try makeEntry(
+        let entry = try await makeEntry(
             transport: pair.remote, behavior: .normal, counter: counter,
             barrier: barrier, executions: executions, reasons: reasons,
             activateCalls: activateCalls
@@ -459,7 +461,7 @@ final class SwiftExternalPluginEntryTests: XCTestCase {
         let reasons = EntryStringListBox()
         let activateCalls = EntryIntBox()
         let pair = InMemoryRPCTransportPair()
-        let entry = try makeEntry(
+        let entry = try await makeEntry(
             transport: pair.remote, behavior: .normal, counter: counter,
             barrier: barrier, executions: executions, reasons: reasons,
             activateCalls: activateCalls
@@ -529,7 +531,7 @@ final class SwiftExternalPluginEntryTests: XCTestCase {
         let reasons = EntryStringListBox()
         let activateCalls = EntryIntBox()
         let pair = InMemoryRPCTransportPair()
-        let entry = try makeEntry(
+        let entry = try await makeEntry(
             transport: pair.remote, behavior: .partialFailure, counter: counter,
             barrier: barrier, executions: executions, reasons: reasons,
             activateCalls: activateCalls
@@ -580,7 +582,7 @@ final class SwiftExternalPluginEntryTests: XCTestCase {
         let reasons = EntryStringListBox()
         let activateCalls = EntryIntBox()
         let pair = InMemoryRPCTransportPair()
-        let entry = try makeEntry(
+        let entry = try await makeEntry(
             transport: pair.remote, behavior: .normal, counter: counter,
             barrier: barrier, executions: executions, reasons: reasons,
             activateCalls: activateCalls
@@ -645,7 +647,7 @@ final class SwiftExternalPluginEntryTests: XCTestCase {
         let reasons = EntryStringListBox()
         let activateCalls = EntryIntBox()
         let pair = InMemoryRPCTransportPair()
-        let entry = try makeEntry(
+        let entry = try await makeEntry(
             transport: pair.remote, behavior: .normal, counter: counter,
             barrier: barrier, executions: executions, reasons: reasons,
             activateCalls: activateCalls
@@ -705,7 +707,7 @@ final class SwiftExternalPluginEntryTests: XCTestCase {
         let reasons = EntryStringListBox()
         let activateCalls = EntryIntBox()
         let pair = InMemoryRPCTransportPair()
-        let entry = try makeEntry(
+        let entry = try await makeEntry(
             transport: pair.remote, behavior: .normal, counter: counter,
             barrier: barrier, executions: executions, reasons: reasons,
             activateCalls: activateCalls
@@ -839,7 +841,7 @@ final class SwiftExternalPluginEntryTests: XCTestCase {
         let reasons = EntryStringListBox()
         let activateCalls = EntryIntBox()
         let (hostTransport, pluginTransport) = try PipeFrameTransport.makeCrossedPair()
-        let entry = try makeEntry(
+        let entry = try await makeEntry(
             transport: pluginTransport, behavior: .normal, counter: counter,
             barrier: barrier, executions: executions, reasons: reasons,
             activateCalls: activateCalls

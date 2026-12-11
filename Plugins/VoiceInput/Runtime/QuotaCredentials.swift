@@ -97,7 +97,8 @@ enum LegacyQuotaCookieMigration {
     }
 
     private static let throttleLock = NSLock()
-    private static var lastFailureAt = Date.distantPast
+    // 读写均由 throttleLock 保护。
+    nonisolated(unsafe) private static var lastFailureAt = Date.distantPast
 
     /// 失败后 60 秒内抑制重试（成功不计时，无遗留时也不计时）。
     private static func failureThrottled() -> Bool {

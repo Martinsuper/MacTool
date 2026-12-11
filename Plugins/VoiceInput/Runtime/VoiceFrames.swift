@@ -14,6 +14,7 @@ struct VoiceFrameAssembler {
         var slots: [Int: Data] = [:]
         var bytes = 0
     }
+
     private var partials: [UInt16: Partial] = [:]
     private(set) var dropped = 0
     var pendingCount: Int { partials.count }

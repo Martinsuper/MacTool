@@ -8,7 +8,6 @@ import Carbon
 import QuartzCore
 import UniformTypeIdentifiers
 
-
 // MARK: - HUD Slider
 
 final class HUDSlider: NSControl {

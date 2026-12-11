@@ -1,5 +1,5 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
 extension KeyCodes {
     static func shortcut(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> String? {
@@ -55,6 +55,7 @@ struct ShortcutRecorder: View {
             button.action = #selector(CaptureButton.beginCapture)
             return button
         }
+
         func updateNSView(_ button: CaptureButton, context: Context) {
             button.onCapture = { shortcut = $0 }
             button.onStateChange = { capturing = $0 }
@@ -76,12 +77,14 @@ struct ShortcutRecorder: View {
             capturing = true
             onStateChange?(true)
         }
+
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             if newWindow == nil && capturing {
                 stopCapture(resign: false)
             }
             super.viewWillMove(toWindow: newWindow)
         }
+
         override func resignFirstResponder() -> Bool {
             if capturing {
                 capturing = false
@@ -89,15 +92,18 @@ struct ShortcutRecorder: View {
             }
             return super.resignFirstResponder()
         }
+
         override func performKeyEquivalent(with event: NSEvent) -> Bool {
             guard capturing, window?.firstResponder === self else { return super.performKeyEquivalent(with: event) }
             capture(event)
             return true
         }
+
         override func keyDown(with event: NSEvent) {
             guard capturing else { super.keyDown(with: event); return }
             capture(event)
         }
+
         private func stopCapture(resign: Bool) {
             guard capturing else { return }
             capturing = false
@@ -106,6 +112,7 @@ struct ShortcutRecorder: View {
                 window?.makeFirstResponder(nil)
             }
         }
+
         private func capture(_ event: NSEvent) {
             if event.keyCode == 53 {
                 stopCapture(resign: true)

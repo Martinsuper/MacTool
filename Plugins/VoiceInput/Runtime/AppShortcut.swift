@@ -1,5 +1,5 @@
-import Foundation
 import AppKit
+import Foundation
 
 enum VoiceInputSource: String, Codable, CaseIterable, Identifiable {
     case software

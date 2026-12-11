@@ -50,22 +50,19 @@ private final class ScreenshotBoundaryPermissionQuery:
     }
 
     var queryCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         return queryCountStorage
     }
 
     func setStatus(_ newStatus: LifecyclePermissionStatus) {
-        lock.lock()
+        let lockGuard12 = LockGuardBox(lock)
         status = newStatus
-        lock.unlock()
     }
 
     func screenCapturePermissionSnapshot() async -> PermissionStatusSnapshot {
-        lock.lock()
+        let lockGuard11 = LockGuardBox(lock)
         queryCountStorage += 1
         let current = status
-        lock.unlock()
         return PermissionStatusSnapshot(capabilityID: capabilityID, status: current)
     }
 }
@@ -86,14 +83,12 @@ private final class ScreenshotBoundaryEnumerator:
     }
 
     var listDisplaysCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         return listDisplaysCallCountStorage
     }
 
     var listWindowsCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard3 = LockGuardBox(lock)
         return listWindowsCallCountStorage
     }
 
@@ -102,33 +97,29 @@ private final class ScreenshotBoundaryEnumerator:
     }
 
     func setDisplays(_ newDisplays: [ScreenshotDisplayInfo]) {
-        lock.lock()
+        let lockGuard10 = LockGuardBox(lock)
         displays = newDisplays
-        lock.unlock()
     }
 
     func fail(with error: PluginError?) {
-        lock.lock()
+        let lockGuard9 = LockGuardBox(lock)
         failure = error
-        lock.unlock()
     }
 
     func listDisplays() async throws -> [ScreenshotDisplayInfo] {
-        lock.lock()
+        let lockGuard8 = LockGuardBox(lock)
         listDisplaysCallCountStorage += 1
         let injected = failure
         let current = displays
-        lock.unlock()
         if let injected { throw injected }
         return current
     }
 
     func listWindows() async throws -> [ScreenshotWindowInfo] {
-        lock.lock()
+        let lockGuard7 = LockGuardBox(lock)
         listWindowsCallCountStorage += 1
         let injected = failure
         let current = windows
-        lock.unlock()
         if let injected { throw injected }
         return current
     }
@@ -155,43 +146,40 @@ private final class ScreenshotBoundaryFrameCapturer:
     }
 
     var callCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard4 = LockGuardBox(lock)
         return callCountStorage
     }
 
     var capturedTargets: [ScreenshotTarget] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard5 = LockGuardBox(lock)
         return capturedTargetsStorage
     }
 
     /// 配置返回帧的宽高、字节数与摘要。
     func configure(width: Int, height: Int, byteCount: Int64, digest: String? = nil) {
-        lock.lock()
+        let lockGuard6 = LockGuardBox(lock)
         self.width = width
         self.height = height
         self.byteCount = byteCount
         digestOverride = digest
-        lock.unlock()
     }
 
     func fail(with error: PluginError?) {
-        lock.lock()
+        let lockGuard5 = LockGuardBox(lock)
         failure = error
-        lock.unlock()
     }
 
     func captureFrame(target: ScreenshotTarget) async throws -> ScreenshotFrameDescriptor {
-        lock.lock()
-        callCountStorage += 1
-        capturedTargetsStorage.append(target)
-        let injected = failure
-        let frameWidth = width
-        let frameHeight = height
-        let frameBytes = byteCount
-        let digest = digestOverride
-        lock.unlock()
+        let snapshot = lock.withLock { () -> (injected: PluginError?, width: Int, height: Int, byteCount: Int64, digest: String?) in
+            callCountStorage += 1
+            capturedTargetsStorage.append(target)
+            return (failure, width, height, byteCount, digestOverride)
+        }
+        let injected = snapshot.injected
+        let frameWidth = snapshot.width
+        let frameHeight = snapshot.height
+        let frameBytes = snapshot.byteCount
+        let digest = snapshot.digest
         if let injected { throw injected }
         if let barrier {
             try await barrier.arriveAndWait(at: "capture-in-flight")
@@ -219,50 +207,43 @@ private final class ScreenshotBoundaryOverlayPresenter:
     private var closedTokensStorage: [String] = []
 
     var presentCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard6 = LockGuardBox(lock)
         return presentCallCountStorage
     }
 
     var closeCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard7 = LockGuardBox(lock)
         return closeCallCountStorage
     }
 
     var closedTokens: [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard8 = LockGuardBox(lock)
         return closedTokensStorage
     }
 
     func failPresent(with error: PluginError?) {
-        lock.lock()
+        let lockGuard3 = LockGuardBox(lock)
         presentFailure = error
-        lock.unlock()
     }
 
     func presentOverlay(
         target: ScreenshotTarget, size: ScreenshotSize
     ) async throws -> ScreenshotOverlayToken {
-        lock.lock()
+        let lockGuard2 = LockGuardBox(lock)
         presentCallCountStorage += 1
         let injected = presentFailure
         if let injected {
-            lock.unlock()
             throw injected
         }
         nextTokenNumber += 1
         let rawValue = "overlay-\(nextTokenNumber)"
-        lock.unlock()
         return ScreenshotOverlayToken(rawValue: rawValue)
     }
 
     func closeOverlay(token: ScreenshotOverlayToken) async throws {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         closeCallCountStorage += 1
         closedTokensStorage.append(token.rawValue)
-        lock.unlock()
     }
 }
 

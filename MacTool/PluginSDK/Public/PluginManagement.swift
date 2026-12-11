@@ -207,7 +207,7 @@ public struct PluginManagementStatusItem: Sendable, Equatable, Identifiable {
 
     public var jsonValue: JSONValue {
         var object: [String: JSONValue] = [
-            "key": .string(key), "label": .string(label), "value": .string(value),
+            "key": .string(key), "label": .string(label), "value": .string(value)
         ]
         if let fraction, let number = try? JSONNumber(fraction) {
             object["fraction"] = .number(number)
@@ -258,7 +258,7 @@ public struct PluginManagementAction: Sendable, Equatable, Identifiable {
     public var jsonValue: JSONValue {
         .object([
             "id": .string(key), "title": .string(title),
-            "destructive": .bool(destructive), "needsConfirmation": .bool(needsConfirmation),
+            "destructive": .bool(destructive), "needsConfirmation": .bool(needsConfirmation)
         ])
     }
 }
@@ -297,7 +297,7 @@ public struct PluginManagementHotkey: Sendable, Equatable, Identifiable {
     public var jsonValue: JSONValue {
         .object([
             "id": .string(key), "title": .string(title), "kind": .string(kind),
-            "label": .string(label), "value": value,
+            "label": .string(label), "value": value
         ])
     }
 }
@@ -420,7 +420,7 @@ public struct PluginManagementField: Sendable, Equatable, Identifiable {
     public var jsonValue: JSONValue {
         var object: [String: JSONValue] = [
             "key": .string(key), "title": .string(title), "kind": .string(kind.rawValue),
-            "required": .bool(required), "readonly": .bool(readonly),
+            "required": .bool(required), "readonly": .bool(readonly)
         ]
         if !enumValues.isEmpty { object["enum"] = .array(enumValues) }
         if !enumTitles.isEmpty {
@@ -538,7 +538,7 @@ public struct PluginManagementList: Sendable, Equatable, Identifiable {
             "canDelete": .bool(canDelete), "canMove": .bool(canMove),
             "deleteTitle": .string(deleteTitle), "createTitle": .string(createTitle),
             "summaryKeys": .array(summaryKeys.map { .string($0) }),
-            "emptyText": .string(emptyText),
+            "emptyText": .string(emptyText)
         ]
         if let urlKey { object["urlKey"] = .string(urlKey) }
         return .object(object)
@@ -587,7 +587,7 @@ public struct PluginManagementDescriptor: Sendable, Equatable {
             "status": .array(status.map(\.jsonValue)),
             "actions": .array(actions.map(\.jsonValue)),
             "hotkeys": .array(hotkeys.map(\.jsonValue)),
-            "lists": .array(lists.map(\.jsonValue)),
+            "lists": .array(lists.map(\.jsonValue))
         ]
         if let message { object["message"] = .string(message) }
         return .object(object)

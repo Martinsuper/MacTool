@@ -98,7 +98,7 @@ final class ScrollController: NSObject, Feature {
             object: nil,
             userInfo: [
                 "mactoolHostAction": "settings",
-                "mactoolHostPluginID": "com.mactool.feature.scroll",
+                "mactoolHostPluginID": "com.mactool.feature.scroll"
             ])
     }
 
@@ -122,11 +122,18 @@ final class ScrollController: NSObject, Feature {
         ]
         let mask = events.reduce(CGEventMask(0)) { $0 | 1 << $1.rawValue }
         let pointer = Unmanaged.passUnretained(self).toOpaque()
+        // CGEvent 非 Sendable；事件仅由本回调（主运行循环）同步读取，
+        // 以 Unmanaged 引用的 Sendable 盒子带入 MainActor 区域后立即解包。
+        struct EventRefBox: @unchecked Sendable { let ref: Unmanaged<CGEvent> }
+        final class ResultBox: @unchecked Sendable { var value: Unmanaged<CGEvent>? }
         let callback: CGEventTapCallBack = { _, type, event, context in
             guard let context else { return Unmanaged.passUnretained(event) }
-            return MainActor.assumeIsolated {
-                Unmanaged<ScrollController>.fromOpaque(context).takeUnretainedValue().receive(type, event)
+            let box = EventRefBox(ref: Unmanaged.passUnretained(event))
+            let resultBox = ResultBox()
+            MainActor.assumeIsolated {
+                resultBox.value = Unmanaged<ScrollController>.fromOpaque(context).takeUnretainedValue().receive(type, box.ref.takeUnretainedValue())
             }
+            return resultBox.value
         }
 
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,

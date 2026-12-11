@@ -50,32 +50,36 @@ final class EditorImageImportCoordinator {
             fields: ["id": id.uuidString, "source": source.kind, "geometry": placement.geometryVersion.uuidString]
         )
 
-        let newTask = Task(priority: .userInitiated) { [weak self] in
+        let selfRef = WeakBox(value: self)
+        let resultBox = CallbackBox(call: onResult)
+        let newTask = Task(priority: .userInitiated) {
+            guard let self = selfRef.value else { return }
             do {
-                let decoded = try await loader.decode(request)
+                let decoded = try await self.loader.decode(request)
                 try Task.checkCancellation()
+                let decodedBox = ValueBox(value: decoded)
                 await MainActor.run {
-                    guard let self, self.isCurrent(id) else { return }
-                    self.clearTask()
-                    onResult(.success(decoded))
+                    guard selfRef.value?.isCurrent(id) == true else { return }
+                    selfRef.value?.clearTask()
+                    resultBox.call(.success(decodedBox.value))
                 }
             } catch is CancellationError {
                 await MainActor.run {
-                    guard let self, self.isCurrent(id) else { return }
-                    self.clearTask()
-                    onResult(.failure(.cancelled))
+                    guard selfRef.value?.isCurrent(id) == true else { return }
+                    selfRef.value?.clearTask()
+                    resultBox.call(.failure(.cancelled))
                 }
             } catch let error as ImageImportError {
                 await MainActor.run {
-                    guard let self, self.isCurrent(id) else { return }
-                    self.clearTask()
-                    onResult(.failure(error))
+                    guard selfRef.value?.isCurrent(id) == true else { return }
+                    selfRef.value?.clearTask()
+                    resultBox.call(.failure(error))
                 }
             } catch {
                 await MainActor.run {
-                    guard let self, self.isCurrent(id) else { return }
-                    self.clearTask()
-                    onResult(.failure(.unreadableSource))
+                    guard selfRef.value?.isCurrent(id) == true else { return }
+                    selfRef.value?.clearTask()
+                    resultBox.call(.failure(.unreadableSource))
                 }
             }
         }

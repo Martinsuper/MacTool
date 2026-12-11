@@ -8,7 +8,6 @@ import Carbon
 import QuartzCore
 import UniformTypeIdentifiers
 
-
 // MARK: - Mosaic Sub-toolbar
 
 class MosaicSubToolbar: NSView {

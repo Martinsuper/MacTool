@@ -3,18 +3,24 @@
 //  Copyright (c) 2026 realskyrin
 import AppKit
 
-final class ColorPickerRunner {
+/// `shared` 为全局单例，活跃采样器引用以公平锁保护（调用方均在主线程，
+/// 锁仅用于满足 Swift 6 并发检查并防止多入口竞态）。
+final class ColorPickerRunner: @unchecked Sendable {
     static let shared = ColorPickerRunner()
 
+    private let activeSamplerLock = NSLock()
     private var activeColorSampler: NSColorSampler?
 
-    var isActive: Bool { activeColorSampler != nil }
+    var isActive: Bool { activeSamplerLock.lock(); defer { activeSamplerLock.unlock() }; return activeColorSampler != nil }
 
     private init() {}
 
     func cancel() {
-        guard activeColorSampler != nil else { return }
+        activeSamplerLock.lock()
+        let wasActive = activeColorSampler != nil
         activeColorSampler = nil
+        activeSamplerLock.unlock()
+        guard wasActive else { return }
         Self.postEscapeKeyEvent()
     }
 
@@ -24,13 +30,22 @@ final class ColorPickerRunner {
         onPicked: ((NSColor, String) -> Void)? = nil,
         onFinished: (() -> Void)? = nil
     ) -> Bool {
-        guard activeColorSampler == nil else { return false }
-
+        // NSScreen 非 Sendable：以盒子跨入采样回调（回调在主运行循环触发）。
+        struct ScreenBox: @unchecked Sendable { let screen: NSScreen? }
+        let screenBox = ScreenBox(screen: screen)
         let sampler = NSColorSampler()
-        activeColorSampler = sampler
+        activeSamplerLock.lock()
+        let becameActive = activeColorSampler == nil
+        if becameActive { activeColorSampler = sampler }
+        activeSamplerLock.unlock()
+        guard becameActive else { return false }
         sampler.show { [weak self, weak sampler] picked in
-            guard let self, self.activeColorSampler === sampler else { return }
-            self.activeColorSampler = nil
+            guard let self, let sampler else { return }
+            activeSamplerLock.lock()
+            let isCurrent = activeColorSampler === sampler
+            if isCurrent { activeColorSampler = nil }
+            activeSamplerLock.unlock()
+            guard isCurrent else { return }
             guard let picked else {
                 onFinished?()
                 return
@@ -45,7 +60,7 @@ final class ColorPickerRunner {
             }
 
             onPicked?(result.color, result.hex)
-            ScreenshotToast.show(message: L10n.colorCopied(result.hex), on: screen ?? Self.currentScreen())
+            ScreenshotToast.show(message: L10n.colorCopied(result.hex), on: screenBox.screen ?? Self.currentScreen())
             onFinished?()
         }
         return true

@@ -37,7 +37,7 @@ extension ScrollController {
         // 状态只留输入监听：绑定条数与列表标题计数重复。
         return PluginManagementDescriptor(
             status: [
-                .init(key: "state", label: "输入监听", value: status.title),
+                .init(key: "state", label: "输入监听", value: status.title)
             ],
             actions: [.init(key: "reconnect", title: "重新启用输入监听")],
             lists: [rulesList()]
@@ -60,7 +60,7 @@ extension ScrollController {
                       visibleWhen: .init(field: "action", equalsValues: [.string("open"), .string("script")])),
                 .init(key: "arguments", title: "参数（每行一项）", kind: .stringArray,
                       visibleWhen: .init(field: "action", equals: .string("script"))),
-                .init(key: "enabled", title: "启用", kind: .bool),
+                .init(key: "enabled", title: "启用", kind: .bool)
             ],
             items: settings.configuration.rules.map { rule in
                 PluginManagementItem(id: rule.id.uuidString, values: [
@@ -69,7 +69,7 @@ extension ScrollController {
                     "output": PluginManagementSupport.chordJSON(rule.output),
                     "path": .string(rule.path),
                     "arguments": .array(rule.arguments.map { .string($0) }),
-                    "enabled": .bool(rule.enabled),
+                    "enabled": .bool(rule.enabled)
                 ])
             },
             canCreate: true, canUpdate: true, canDelete: true,

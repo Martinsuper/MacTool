@@ -33,8 +33,9 @@ enum BeautifyRenderer {
     private static let wallpaperMaxEdge: CGFloat = 2560
 
     /// Decoded + downscaled wallpaper bitmaps, keyed by source file path.
-    private static var wallpaperCache: [String: NSImage] = [:]
-    private static var wallpaperLoadCallbacks: [String: [(NSImage?) -> Void]] = [:]
+    /// 两个字典的全部访问均由 wallpaperCacheLock 保护，故 nonisolated(unsafe)。
+    nonisolated(unsafe) private static var wallpaperCache: [String: NSImage] = [:]
+    nonisolated(unsafe) private static var wallpaperLoadCallbacks: [String: [(NSImage?) -> Void]] = [:]
     private static let wallpaperCacheLock = NSLock()
     private static let wallpaperDecodeQueue = DispatchQueue(
         label: "capcap.beautify.wallpaper.decode",
@@ -60,15 +61,17 @@ enum BeautifyRenderer {
     /// Completion is always delivered on the main queue.
     static func loadWallpaperImage(for screen: NSScreen, completion: @escaping (NSImage?) -> Void) {
         guard let url = NSWorkspace.shared.desktopImageURL(for: screen) else {
+            let boxed = CallbackBox(call: completion)
             DispatchQueue.main.async {
-                completion(nil)
+                boxed.call(nil)
             }
             return
         }
 
         if let cached = cachedWallpaper(url: url) {
+            let boxed = CallbackBox(call: completion)
             DispatchQueue.main.async {
-                completion(cached)
+                boxed.call(cached)
             }
             return
         }
@@ -92,11 +95,11 @@ enum BeautifyRenderer {
                 storeWallpaper(image, url: url)
             }
 
-            wallpaperCacheLock.lock()
-            let callbacks = wallpaperLoadCallbacks.removeValue(forKey: key) ?? []
-            wallpaperCacheLock.unlock()
-
+            // 回调只在主队列排空（调用方均在主线程形成闭包），解码队列不触碰回调数组。
             DispatchQueue.main.async {
+                wallpaperCacheLock.lock()
+                let callbacks = wallpaperLoadCallbacks.removeValue(forKey: key) ?? []
+                wallpaperCacheLock.unlock()
                 callbacks.forEach { $0(image) }
             }
         }

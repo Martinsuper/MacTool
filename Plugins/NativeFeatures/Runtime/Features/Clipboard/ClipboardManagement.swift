@@ -33,14 +33,14 @@ extension ClipboardController {
         // 记录状态由表单「暂停记录」开关直接呈现，不再重复成卡。
         return PluginManagementDescriptor(
             status: [
-                .init(key: "size", label: "数据库大小", value: fileSize),
+                .init(key: "size", label: "数据库大小", value: fileSize)
             ],
             actions: [
                 .init(key: "exportHistory", title: "导出历史…"),
                 .init(key: "importHistory", title: "导入历史…"),
                 .init(key: "revealDatabase", title: "打开数据库所在文件夹"),
                 .init(key: "clearUnpinned", title: "清除未固定记录", destructive: true, needsConfirmation: true),
-                .init(key: "clearAll", title: "清除全部记录", destructive: true, needsConfirmation: true),
+                .init(key: "clearAll", title: "清除全部记录", destructive: true, needsConfirmation: true)
             ],
             hotkeys: [popupHotkeyItem()],
             lists: [pinsList(pinned), collectionsList(), phrasesList(), rulesList(), storageTypesList(types)]
@@ -63,13 +63,13 @@ extension ClipboardController {
             fields: [
                 .init(key: "title", title: "内容摘要", kind: .string, readonly: true),
                 .init(key: "source", title: "来源应用", kind: .string, readonly: true),
-                .init(key: "kind", title: "类型", kind: .string, readonly: true),
+                .init(key: "kind", title: "类型", kind: .string, readonly: true)
             ],
             items: pinned.map { entry in
                 PluginManagementItem(id: entry.id, values: [
                     "title": .string(entry.title),
                     "source": .string(entry.source),
-                    "kind": .string(entry.kind.name),
+                    "kind": .string(entry.kind.name)
                 ])
             },
             canDelete: true, deleteTitle: "取消固定",
@@ -94,12 +94,12 @@ extension ClipboardController {
             key: "phrases", title: "快捷短语",
             fields: [
                 .init(key: "trigger", title: "触发词", kind: .string, required: true),
-                .init(key: "values", title: "候选内容（每行一项）", kind: .stringArray, required: true),
+                .init(key: "values", title: "候选内容（每行一项）", kind: .stringArray, required: true)
             ],
             items: phrases.map { phrase in
                 PluginManagementItem(id: phrase.id, values: [
                     "trigger": .string(phrase.trigger),
-                    "values": .array(phrase.values.map { .string($0) }),
+                    "values": .array(phrase.values.map { .string($0) })
                 ])
             },
             canCreate: true, canUpdate: true, canDelete: true,
@@ -116,12 +116,12 @@ extension ClipboardController {
             fields: [
                 .init(key: "ignoredApps", title: "忽略的应用包标识", kind: .stringArray),
                 .init(key: "ignoredPasteboardTypes", title: "忽略的类型标识", kind: .stringArray),
-                .init(key: "ignoreRegexp", title: "排除文本正则", kind: .stringArray),
+                .init(key: "ignoreRegexp", title: "排除文本正则", kind: .stringArray)
             ],
             items: [PluginManagementItem(id: "rules", values: [
                 "ignoredApps": lines("ignoredApps"),
                 "ignoredPasteboardTypes": lines("ignoredPasteboardTypes"),
-                "ignoreRegexp": lines("ignoreRegexp"),
+                "ignoreRegexp": lines("ignoreRegexp")
             ])],
             canUpdate: true, summaryKeys: ["ignoredApps"]
         )

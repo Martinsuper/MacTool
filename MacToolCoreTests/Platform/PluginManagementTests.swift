@@ -68,10 +68,10 @@ final class PluginManagementTests: XCTestCase {
                     .init(key: "name", title: "名称", kind: .string, required: true),
                     .init(key: "mode", title: "模式", kind: .enumeration,
                           enumValues: [.string("hold")], enumTitles: ["hold": "按住"]),
-                    .init(key: "hotkey", title: "快捷键", kind: .hotkey),
+                    .init(key: "hotkey", title: "快捷键", kind: .hotkey)
                 ],
                 items: [PluginManagementItem(id: "a", values: [
-                    "name": .string("App"), "mode": .string("hold"), "hotkey": .null,
+                    "name": .string("App"), "mode": .string("hold"), "hotkey": .null
                 ])],
                 canCreate: true, canUpdate: true, canDelete: true, canMove: true,
                 deleteTitle: "移除", createTitle: "添加应用…",
@@ -90,7 +90,7 @@ final class PluginManagementTests: XCTestCase {
                 .init(key: "output", title: "输出", kind: .inputChord,
                       visibleWhen: .init(field: "action", equals: .string("shortcut"))),
                 .init(key: "path", title: "路径", kind: .string,
-                      visibleWhen: .init(field: "action", equalsValues: [.string("open"), .string("script")])),
+                      visibleWhen: .init(field: "action", equalsValues: [.string("open"), .string("script")]))
             ],
             items: [PluginManagementItem(id: "1", values: ["action": .string("open"), "path": .string("/tmp/x")])],
             summaryKeys: ["action"], urlKey: "path"
@@ -115,7 +115,7 @@ final class PluginManagementTests: XCTestCase {
         // 畸形条件解码为无条件（宽容旧插件），不使整字段丢失。
         let malformed = PluginManagementField(json: .object([
             "key": .string("output"), "title": .string("输出"), "kind": .string("inputChord"),
-            "visibleWhen": .object(["field": .string("action")]),
+            "visibleWhen": .object(["field": .string("action")])
         ]))
         XCTAssertNil(malformed?.visibleWhen)
         XCTAssertEqual(malformed?.key, "output")
@@ -130,7 +130,7 @@ final class PluginManagementTests: XCTestCase {
         XCTAssertNil(PluginManagementStatusItem(key: "k", label: "l", value: "v", fraction: .nan).fraction)
         // 无 fraction 的旧形态 JSON 仍可解析且 fraction 为 nil（向后兼容）。
         let legacy = PluginManagementStatusItem(json: .object([
-            "key": .string("quota"), "label": .string("AI 额度"), "value": .string("剩余 42%"),
+            "key": .string("quota"), "label": .string("AI 额度"), "value": .string("剩余 42%")
         ]))
         XCTAssertEqual(legacy?.fraction, nil)
         XCTAssertEqual(legacy?.value, "剩余 42%")
@@ -151,7 +151,7 @@ final class PluginManagementTests: XCTestCase {
         // 旧形态（无 fractions）解析仍为 nil。
         let legacy = PluginManagementStatusItem(json: .object([
             "key": .string("quota"), "label": .string("AI 额度"), "value": .string("剩余 42%"),
-            "fraction": .number(try! JSONNumber(0.42)),
+            "fraction": .number(try! JSONNumber(0.42))
         ]))
         XCTAssertEqual(legacy?.fractions, nil)
         XCTAssertEqual(legacy?.fraction, 0.42)

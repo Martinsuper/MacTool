@@ -112,7 +112,7 @@ public enum ComplianceSelfExecutable {
 /// 仅供 CLI 同步入口使用（无界面工具进程，无忙轮询）。
 public enum ComplianceBlocking {
     /// 在当前线程以 RunLoop 泵同步执行异步工作并返回结果/错误。
-    public static func run<T>(_ work: @escaping () async throws -> T) throws -> T {
+    public static func run<T>(_ work: @escaping @Sendable () async throws -> T) throws -> T {
         let box = ComplianceResultBox<T>()
         let semaphore = DispatchSemaphore(value: 0)
         Task {

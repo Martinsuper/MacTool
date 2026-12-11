@@ -68,8 +68,7 @@ private final class T43FakeNodeExecutor: WorkflowNodeExecuting, @unchecked Senda
 
     /// 全部调用记录（按发生次序）。
     var calls: [RecordedCall] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         return callsStorage
     }
 
@@ -78,8 +77,7 @@ private final class T43FakeNodeExecutor: WorkflowNodeExecuting, @unchecked Senda
 
     /// 观察到协作取消的命令 ID（按发生次序）。
     var cancelledCommandIDs: [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         return cancelledStorage
     }
 
@@ -90,9 +88,8 @@ private final class T43FakeNodeExecutor: WorkflowNodeExecuting, @unchecked Senda
 
     /// 配置命令处理闭包。
     func setHandler(command raw: String, handler: @escaping Handler) {
-        lock.lock()
+        let lockGuard5 = LockGuardBox(lock)
         handlers[raw] = handler
-        lock.unlock()
     }
 
     /// 配置命令恒成功返回固定输出。
@@ -131,14 +128,12 @@ private final class T43FakeNodeExecutor: WorkflowNodeExecuting, @unchecked Senda
     func waitForFinish(nodeID: String) async {
         await withCheckedContinuation {
             (continuation: CheckedContinuation<Void, Never>) in
-            lock.lock()
+            let lockGuard4 = LockGuardBox(lock)
             if finishedStorage.contains(nodeID) {
-                lock.unlock()
                 continuation.resume()
                 return
             }
             finishWaiters[nodeID, default: []].append(continuation)
-            lock.unlock()
         }
     }
 
@@ -147,12 +142,12 @@ private final class T43FakeNodeExecutor: WorkflowNodeExecuting, @unchecked Senda
         params: [String: JSONValue],
         context: WorkflowNodeExecutionContext
     ) async throws -> JSONValue {
-        lock.lock()
-        callsStorage.append(RecordedCall(
-            commandID: commandID.rawValue, nodeID: context.nodeID, params: params
-        ))
-        let handler = handlers[commandID.rawValue]
-        lock.unlock()
+        let handler = lock.withLock { () -> Handler? in
+            callsStorage.append(RecordedCall(
+                commandID: commandID.rawValue, nodeID: context.nodeID, params: params
+            ))
+            return handlers[commandID.rawValue]
+        }
 
         counter.acquire(.task, identifier: "node-\(context.nodeID)")
         defer {
@@ -168,21 +163,24 @@ private final class T43FakeNodeExecutor: WorkflowNodeExecuting, @unchecked Senda
     }
 
     private func recordCancellation(command raw: String) {
-        lock.lock()
+        let lockGuard2 = LockGuardBox(lock)
         cancelledStorage.append(raw)
-        lock.unlock()
     }
 
     private func signalFinish(nodeID: String) {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         finishedStorage.insert(nodeID)
         let waiters = finishWaiters.removeValue(forKey: nodeID) ?? []
-        lock.unlock()
         for waiter in waiters { waiter.resume() }
     }
 }
 
 // MARK: - 测试主体
+
+/// @unchecked Sendable 盒子：让非 Sendable 测试替身跨入 Task 闭包（测试串行执行）。
+private struct SendableBox<Value>: @unchecked Sendable {
+    let value: Value
+}
 
 final class WorkflowExecutorTests: XCTestCase {
     // MARK: 构造辅助
@@ -670,10 +668,12 @@ final class WorkflowExecutorTests: XCTestCase {
             nodeJSON(id: "c")
         ])
         let executor = makeExecutor(fake: fake, clock: clock)
+        let executorBox = SendableBox(value: executor)
+        let authorizedCommands = authorized(cmd("a"), cmd("b"), cmd("c"))
         let runTask = Task {
-            await executor.run(
+            await executorBox.value.run(
                 definition: definition, input: .object([:]),
-                authorizedCommands: authorized(cmd("a"), cmd("b"), cmd("c"))
+                authorizedCommands: authorizedCommands
             )
         }
         try await barrier.waitForArrivals(1, at: "a-hold")
@@ -717,10 +717,12 @@ final class WorkflowExecutorTests: XCTestCase {
             nodeJSON(id: "b", dependsOn: ["a"])
         ])
         let executor = makeExecutor(fake: fake, clock: clock)
+        let executorBox = SendableBox(value: executor)
+        let authorizedCommands = authorized(cmd("a"), cmd("b"))
         let runTask = Task {
-            await executor.run(
+            await executorBox.value.run(
                 definition: definition, input: .object([:]),
-                authorizedCommands: authorized(cmd("a"), cmd("b")),
+                authorizedCommands: authorizedCommands,
                 options: WorkflowRunOptions(overallDeadlineMilliseconds: 500)
             )
         }
@@ -766,10 +768,12 @@ final class WorkflowExecutorTests: XCTestCase {
             nodeJSON(id: "c")
         ])
         let executor = makeExecutor(fake: fake, clock: VirtualClock())
+        let executorBox = SendableBox(value: executor)
+        let authorizedCommands = authorized(cmd("a"), cmd("b"), cmd("c"))
         let runTask = Task {
-            await executor.run(
+            await executorBox.value.run(
                 definition: definition, input: .object([:]),
-                authorizedCommands: authorized(cmd("a"), cmd("b"), cmd("c"))
+                authorizedCommands: authorizedCommands
             )
         }
         try await barrier.waitForArrivals(1, at: "a-hold")

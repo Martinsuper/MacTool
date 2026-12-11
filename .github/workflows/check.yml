@@ -85,13 +85,14 @@ jobs:
             ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES build
       # T01：插件平台独立构建与测试入口——不依赖 MacTool 应用宿主，
       # 七个平台模块（静态库）独立构建，独立测试 target 直接可执行。
+      # 该套件无全局 UI 状态依赖，本地验证并行模式稳定通过，故不再串行。
       - name: Build plugin platform and run standalone module tests
         run: |
           set -euo pipefail
           xcodebuild -project MacTool.xcodeproj -scheme PluginPlatform \
             -destination 'platform=macOS' -derivedDataPath ./DerivedData \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" \
-            -parallel-testing-enabled NO -only-testing:MacToolPlatformTests test
+            -only-testing:MacToolPlatformTests test
       # T36/T38：打包工具独立测试目标（核心源直编入测试束）与合规运行器回归。
       - name: Run plugin tool tests
         run: |

@@ -482,16 +482,14 @@ private final class T40FakeActivator: PluginPlatformActivator, @unchecked Sendab
 
     /// 事件次序（activate:/execute:/deactivate: 前缀 + 原始 ID）。
     var events: [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         return eventsStorage
     }
 
     func activate(pluginID: PluginID, manifest: PluginManifest) async throws {
-        lock.lock()
+        let lockGuard106 = LockGuardBox(lock)
         eventsStorage.append("activate:\(pluginID.rawValue)")
         let failing = failingActivationIDs.contains(pluginID.rawValue)
-        lock.unlock()
         guard !failing else {
             throw PluginError.businessFailure("假激活失败")
         }
@@ -499,18 +497,16 @@ private final class T40FakeActivator: PluginPlatformActivator, @unchecked Sendab
     }
 
     func deactivate(pluginID: PluginID, reason: DeactivationReason) async throws {
-        lock.lock()
+        let lockGuard105 = LockGuardBox(lock)
         eventsStorage.append("deactivate:\(pluginID.rawValue)")
-        lock.unlock()
         counter.release(.task, identifier: pluginID.rawValue)
     }
 
     func executeCommand(pluginID: PluginID, commandID: CommandID) async throws {
-        lock.lock()
+        let lockGuard104 = LockGuardBox(lock)
         eventsStorage.append(
             "execute:\(pluginID.rawValue):\(commandID.rawValue)"
         )
-        lock.unlock()
     }
 }
 
@@ -524,15 +520,13 @@ private final class T40DefaultSeamActivator: PluginPlatformActivator,
     init(counter: ResourceCounter) { self.counter = counter }
 
     var activatedOrder: [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         return activatedStorage
     }
 
     func activate(pluginID: PluginID, manifest: PluginManifest) async throws {
-        lock.lock()
+        let lockGuard103 = LockGuardBox(lock)
         activatedStorage.append(pluginID.rawValue)
-        lock.unlock()
         counter.acquire(.task, identifier: pluginID.rawValue)
     }
 
@@ -547,8 +541,7 @@ private final class T40FakeVerifier: PluginPackageVerifying, @unchecked Sendable
     private var verifiedStorage: [String] = []
 
     var verifiedOrder: [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard3 = LockGuardBox(lock)
         return verifiedStorage
     }
 
@@ -558,9 +551,8 @@ private final class T40FakeVerifier: PluginPackageVerifying, @unchecked Sendable
         integrityManifest: PackageIntegrityManifest,
         mode: PackageVerificationMode
     ) throws -> PackageVerificationReport {
-        lock.lock()
+        let lockGuard102 = LockGuardBox(lock)
         verifiedStorage.append(manifest.id.rawValue)
-        lock.unlock()
         return PackageVerificationReport(
             pluginID: manifest.id,
             packageVersion: manifest.version,
@@ -581,15 +573,13 @@ private final class T40RecordingDiagnostics: PluginPlatformDiagnosticsSink,
     private var recordedEvents: [PluginPlatformDiagnosticEvent] = []
 
     var events: [PluginPlatformDiagnosticEvent] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard4 = LockGuardBox(lock)
         return recordedEvents
     }
 
     func record(_ event: PluginPlatformDiagnosticEvent) {
-        lock.lock()
+        let lockGuard101 = LockGuardBox(lock)
         recordedEvents.append(event)
-        lock.unlock()
     }
 
     func contains(

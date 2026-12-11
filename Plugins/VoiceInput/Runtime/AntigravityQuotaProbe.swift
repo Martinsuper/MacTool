@@ -62,8 +62,8 @@ final class SystemAntigravityDiscovery: AntigravityProcessDiscovering, @unchecke
             let lower = line.lowercased()
             guard lower.contains("language_server"),
                   lower.contains("--csrf_token"),
-                  (lower.contains("antigravity") || lower.contains("gemini")
-                   || lower.contains("--app_data_dir") || lower.contains("cloud_code")) else {
+                  lower.contains("antigravity") || lower.contains("gemini")
+                   || lower.contains("--app_data_dir") || lower.contains("cloud_code") else {
                 continue
             }
             let parts = line.split(maxSplits: 1, whereSeparator: \.isWhitespace)

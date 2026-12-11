@@ -1,5 +1,5 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
 enum VoiceTheme {
     private static func adaptive(light: NSColor, dark: NSColor) -> NSColor {
@@ -9,35 +9,36 @@ enum VoiceTheme {
     }
 
     // MARK: - Core Palette (macOS Light-first adaptive)
+
     static let backgroundColor = adaptive(
         light: NSColor(srgbRed: 0.961, green: 0.961, blue: 0.969, alpha: 1), // #F5F5F7
-        dark: NSColor(srgbRed: 0.110, green: 0.110, blue: 0.118, alpha: 1)   // #1C1C1E
+        dark: NSColor(srgbRed: 0.110, green: 0.110, blue: 0.118, alpha: 1) // #1C1C1E
     )
     static let sidebarColor = adaptive(
         light: NSColor(srgbRed: 0.922, green: 0.929, blue: 0.945, alpha: 1), // #EBEDF1
-        dark: NSColor(srgbRed: 0.145, green: 0.145, blue: 0.157, alpha: 1)   // #252528
+        dark: NSColor(srgbRed: 0.145, green: 0.145, blue: 0.157, alpha: 1) // #252528
     )
     static let cardColor = adaptive(
         light: .white,
-        dark: NSColor(srgbRed: 0.173, green: 0.173, blue: 0.184, alpha: 1)   // #2C2C2F
+        dark: NSColor(srgbRed: 0.173, green: 0.173, blue: 0.184, alpha: 1) // #2C2C2F
     )
     static let textColor = adaptive(
         light: NSColor(srgbRed: 0.114, green: 0.114, blue: 0.122, alpha: 1), // #1D1D1F
-        dark: NSColor(srgbRed: 0.961, green: 0.961, blue: 0.969, alpha: 1)   // #F5F5F7
+        dark: NSColor(srgbRed: 0.961, green: 0.961, blue: 0.969, alpha: 1) // #F5F5F7
     )
     static let primaryFillColor = adaptive(
         light: NSColor(srgbRed: 0.000, green: 0.400, blue: 0.840, alpha: 1), // #0066D6 (contrast >= 5.4:1)
-        dark: NSColor(srgbRed: 0.040, green: 0.430, blue: 0.900, alpha: 1)   // #0A6EE6 (contrast >= 4.8:1)
+        dark: NSColor(srgbRed: 0.040, green: 0.430, blue: 0.900, alpha: 1) // #0A6EE6 (contrast >= 4.8:1)
     )
     static let primaryTextColor = adaptive(light: .white, dark: .white)
 
     static let statusGreenColor = adaptive(
         light: NSColor(srgbRed: 0.098, green: 0.529, blue: 0.235, alpha: 1), // #19873C
-        dark: NSColor(srgbRed: 0.188, green: 0.820, blue: 0.345, alpha: 1)   // #30D158
+        dark: NSColor(srgbRed: 0.188, green: 0.820, blue: 0.345, alpha: 1) // #30D158
     )
     static let statusAmberColor = adaptive(
         light: NSColor(srgbRed: 0.706, green: 0.325, blue: 0.035, alpha: 1), // #B45309
-        dark: NSColor(srgbRed: 1.000, green: 0.624, blue: 0.039, alpha: 1)   // #FF9F0A
+        dark: NSColor(srgbRed: 1.000, green: 0.624, blue: 0.039, alpha: 1) // #FF9F0A
     )
 
     static let background = Color(nsColor: backgroundColor)
@@ -73,7 +74,7 @@ enum VoiceTheme {
     ))
     static let secondary = Color(nsColor: adaptive(
         light: NSColor(srgbRed: 0.431, green: 0.431, blue: 0.451, alpha: 1), // #6E6E73
-        dark: NSColor(srgbRed: 0.600, green: 0.600, blue: 0.620, alpha: 1)   // #99999E
+        dark: NSColor(srgbRed: 0.600, green: 0.600, blue: 0.620, alpha: 1) // #99999E
     ))
     static let selection = Color(nsColor: adaptive(
         light: NSColor(srgbRed: 0.000, green: 0.478, blue: 1.000, alpha: 0.12),
@@ -193,18 +194,22 @@ struct SidebarIconBadge: View {
         SidebarIconBadge(systemName: symbol, topColor: Color(red: 0.23, green: 0.62, blue: 1.0),
                          bottomColor: Color(red: 0.0, green: 0.48, blue: 1.0), size: size)
     }
+
     static func amber(_ symbol: String, size: CGFloat = 21) -> SidebarIconBadge {
         SidebarIconBadge(systemName: symbol, topColor: Color(red: 0.99, green: 0.74, blue: 0.16),
                          bottomColor: Color(red: 0.95, green: 0.56, blue: 0.04), size: size)
     }
+
     static func teal(_ symbol: String, size: CGFloat = 21) -> SidebarIconBadge {
         SidebarIconBadge(systemName: symbol, topColor: Color(red: 0.22, green: 0.83, blue: 0.58),
                          bottomColor: Color(red: 0.06, green: 0.70, blue: 0.46), size: size)
     }
+
     static func gray(_ symbol: String, size: CGFloat = 21) -> SidebarIconBadge {
         SidebarIconBadge(systemName: symbol, topColor: Color(red: 0.62, green: 0.64, blue: 0.68),
                          bottomColor: Color(red: 0.45, green: 0.47, blue: 0.51), size: size)
     }
+
     static func red(_ symbol: String, size: CGFloat = 21) -> SidebarIconBadge {
         SidebarIconBadge(systemName: symbol, topColor: Color(red: 1.0, green: 0.38, blue: 0.34),
                          bottomColor: Color(red: 0.90, green: 0.18, blue: 0.18), size: size)

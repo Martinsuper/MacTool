@@ -19,9 +19,7 @@ enum Log {
     static var configFile: URL { appSupportDir.appendingPathComponent("voice-config.json") }
     static var logFile: URL { logsDir.appendingPathComponent("client.log") }
 
-    static let isBundled: Bool = {
-        Bundle.main.bundlePath.hasSuffix(".app")
-    }()
+    static let isBundled: Bool = Bundle.main.bundlePath.hasSuffix(".app")
 
     /// 线程安全的本地时间戳（gettimeofday + localtime_r + strftime，单次取时无跨秒错位）。
     static func stamp() -> String {

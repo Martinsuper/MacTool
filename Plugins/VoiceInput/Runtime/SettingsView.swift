@@ -1,5 +1,5 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 import UniformTypeIdentifiers
 
 enum SettingsSection: String, CaseIterable, Identifiable {
@@ -59,6 +59,7 @@ struct SettingsView: View {
     private var usesInputMethod: Bool {
         inputSource == .inputMethod || (profileIndex.map { draft.appShortcuts[$0].inputSource == .inputMethod } ?? true)
     }
+
     private var key: Binding<String> {
         let targetID = selectedApp
         guard !targetID.isEmpty else { return $draft.hotkeyKey }
@@ -71,6 +72,7 @@ struct SettingsView: View {
             }
         )
     }
+
     private var mode: Binding<String> {
         let targetID = selectedApp
         guard !targetID.isEmpty else { return $draft.hotkeyMode }

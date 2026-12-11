@@ -28,7 +28,7 @@ import PluginSDK
 
 /// 创建校验与打包工具：参数解析、validate/package/verify/new 全部逻辑，
 /// CLI（MacToolPluginToolMain）仅做薄封装。
-public struct PackageTool {
+public struct PackageTool: Sendable {
     /// 注入的宿主架构标识（如 macos-arm64），package 默认架构与 verify 判定共用。
     public let hostArchitecture: String
     /// 注入签名闭包（nil 返回表示未签名）。

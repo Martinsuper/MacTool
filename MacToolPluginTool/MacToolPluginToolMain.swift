@@ -17,12 +17,22 @@ import PluginKernel
 struct MacToolPluginToolMain {
     static func main() {
         let environment = ProcessInfo.processInfo.environment
-        let signer: PackageToolSigner = environment["MACTOOL_PLUGIN_SIGNING_KEY_HEX"]
-            .flatMap(PackageSigning.decodingHex)
-            .flatMap(PackageSigning.signer) ?? { _ in nil }
-        let verifier: any PackageSignatureVerifier = environment["MACTOOL_PLUGIN_PUBLIC_KEY_HEX"]
-            .flatMap(PackageSigning.decodingHex)
-            .flatMap(PackageSigning.verifier) ?? UnconfiguredPackageSignatureVerifier()
+        let signer: PackageToolSigner
+        if let seedHex = environment["MACTOOL_PLUGIN_SIGNING_KEY_HEX"],
+           let seed = PackageSigning.decodingHex(seedHex),
+           let configuredSigner = PackageSigning.signer(seed: seed) {
+            signer = configuredSigner
+        } else {
+            signer = { _ in nil }
+        }
+        let verifier: any PackageSignatureVerifier
+        if let keyHex = environment["MACTOOL_PLUGIN_PUBLIC_KEY_HEX"],
+           let keyData = PackageSigning.decodingHex(keyHex),
+           let configuredVerifier = PackageSigning.verifier(publicKeyRaw: keyData) {
+            verifier = configuredVerifier
+        } else {
+            verifier = UnconfiguredPackageSignatureVerifier()
+        }
         let tool = PackageTool(signer: signer, signatureVerifier: verifier)
         do {
             let summary = try tool.run(arguments: Array(CommandLine.arguments.dropFirst()))

@@ -14,13 +14,13 @@ typealias WindowImageLoader = @Sendable (CGWindowID, NSSize) async throws -> NSI
 /// Unlike the display cache, this never reuses windows from an earlier session.
 final class WindowCaptureSource: @unchecked Sendable {
     private let contentTask = Task.detached(priority: .userInitiated) {
-        try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        ShareableContentBox(content: try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true))
     }
 
     static func makeLoader() -> WindowImageLoader {
         let source = WindowCaptureSource()
         return { windowID, pointSize in
-            let content = try await source.contentTask.value
+            let content = try await source.contentTask.value.content
             try Task.checkCancellation()
             // A window may appear between the CG and SCK enumerations. Refresh
             // on a miss rather than caching that absence for the whole session.

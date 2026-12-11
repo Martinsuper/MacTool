@@ -68,39 +68,7 @@ final class OpenCodeGoQuotaProbe: OpenCodeGoQuotaProbing, @unchecked Sendable {
             return .unavailable(.opencodeGo, reason: "未找到 Workspace")
         }
 
-        // 1) 优先请求新版控制台 JSON API：GET /console/api/go/status（携带 x-org-id）
-        if let statusURL = URL(string: "/console/api/go/status", relativeTo: baseURL)?.absoluteURL {
-            var apiHeaders = Self.browserHeaders(cookie: creds.cookie)
-            apiHeaders["Accept"] = "application/json"
-            apiHeaders["x-org-id"] = wsID
-            do {
-                let resp = try await http.request(
-                    url: statusURL,
-                    method: "GET",
-                    headers: apiHeaders,
-                    body: nil,
-                    timeout: 10.0,
-                    allowLoopbackSelfSigned: false
-                )
-                if resp.statusCode == 401 || resp.statusCode == 403 {
-                    return .unavailable(.opencodeGo, reason: "Cookie 已失效，请重新粘贴")
-                }
-                if (200...299).contains(resp.statusCode) {
-                    if let snap = Self.parseGoResponse(resp.body, now: now) {
-                        return snap
-                    }
-                    if (try? JSONSerialization.jsonObject(with: resp.body)) is [String: Any] {
-                        return .unavailable(.opencodeGo, reason: "未能解析 Go 套餐额度（请确认已开通 OpenCode Go）")
-                    }
-                } else if resp.statusCode != 404 {
-                    return .unavailable(.opencodeGo, reason: "控制台请求失败 (HTTP \(resp.statusCode))")
-                }
-            } catch QuotaProbeError.timeout {
-                return .unavailable(.opencodeGo, reason: "请求 opencode.ai 超时")
-            } catch {
-                return .unavailable(.opencodeGo, reason: "网络请求失败")
-            }
-        }
+        if let snap = await fetchViaConsoleAPI(cookie: creds.cookie, workspaceID: wsID, now: now) { return snap }
 
         // 2) 回退旧版 SSR 路由：GET /workspace/<id>/go
         guard let goURL = URL(string: "/workspace/\(wsID)/go", relativeTo: baseURL)?.absoluteURL else {
@@ -135,6 +103,43 @@ final class OpenCodeGoQuotaProbe: OpenCodeGoQuotaProbing, @unchecked Sendable {
         } catch {
             return .unavailable(.opencodeGo, reason: "网络请求失败")
         }
+    }
+
+    /// 新版控制台 JSON API 路径：返回快照（含不可用原因）或 nil 表示回退 SSR 路径。
+    private func fetchViaConsoleAPI(cookie: String, workspaceID: String, now: Date) async -> ProviderQuotaSnapshot? {
+        // 1) 优先请求新版控制台 JSON API：GET /console/api/go/status（携带 x-org-id）
+        guard let statusURL = URL(string: "/console/api/go/status", relativeTo: baseURL)?.absoluteURL else { return nil }
+            var apiHeaders = Self.browserHeaders(cookie: cookie)
+            apiHeaders["Accept"] = "application/json"
+            apiHeaders["x-org-id"] = workspaceID
+            do {
+                let resp = try await http.request(
+                    url: statusURL,
+                    method: "GET",
+                    headers: apiHeaders,
+                    body: nil,
+                    timeout: 10.0,
+                    allowLoopbackSelfSigned: false
+                )
+                if resp.statusCode == 401 || resp.statusCode == 403 {
+                    return .unavailable(.opencodeGo, reason: "Cookie 已失效，请重新粘贴")
+                }
+                if (200...299).contains(resp.statusCode) {
+                    if let snap = Self.parseGoResponse(resp.body, now: now) {
+                        return snap
+                    }
+                    if (try? JSONSerialization.jsonObject(with: resp.body)) is [String: Any] {
+                        return .unavailable(.opencodeGo, reason: "未能解析 Go 套餐额度（请确认已开通 OpenCode Go）")
+                    }
+                } else if resp.statusCode != 404 {
+                    return .unavailable(.opencodeGo, reason: "控制台请求失败 (HTTP \(resp.statusCode))")
+                }
+            } catch QuotaProbeError.timeout {
+                return .unavailable(.opencodeGo, reason: "请求 opencode.ai 超时")
+            } catch {
+                return .unavailable(.opencodeGo, reason: "网络请求失败")
+            }
+        return nil
     }
 
     // MARK: - 本机 opencode 服务（首选路径）
@@ -280,7 +285,7 @@ final class OpenCodeGoQuotaProbe: OpenCodeGoQuotaProbing, @unchecked Sendable {
         [
             "Cookie": cookie,
             "Accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
         ]
     }
 
@@ -342,7 +347,7 @@ final class OpenCodeGoQuotaProbe: OpenCodeGoQuotaProbing, @unchecked Sendable {
         let patterns = [
             #"/(?:console|workspace)/((?:org|wrk)_[A-Za-z0-9]+)"#,
             #"(?i)x-org-id\s*:\s*((?:org|wrk)_[A-Za-z0-9]+)"#,
-            #"\b((?:org|wrk)_[A-Za-z0-9]{6,})\b"#,
+            #"\b((?:org|wrk)_[A-Za-z0-9]{6,})\b"#
         ]
         for pattern in patterns {
             if let regex = try? NSRegularExpression(pattern: pattern),
@@ -360,7 +365,7 @@ final class OpenCodeGoQuotaProbe: OpenCodeGoQuotaProbing, @unchecked Sendable {
             #"(?i)(?:-H|--header)\s+'cookie\s*:\s*([^']+)'"#,
             #"(?i)(?:-H|--header)\s+"cookie\s*:\s*([^"]+)""#,
             #"(?:-b|--cookie)\s+'([^']+)'"#,
-            #"(?:-b|--cookie)\s+"([^"]+)""#,
+            #"(?:-b|--cookie)\s+"([^"]+)""#
         ]
         for pattern in patterns {
             if let regex = try? NSRegularExpression(pattern: pattern),

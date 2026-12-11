@@ -1,5 +1,5 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
 enum AppAppearance: String, Codable, CaseIterable, Identifiable {
     case system, light, dark
@@ -11,6 +11,7 @@ enum AppAppearance: String, Codable, CaseIterable, Identifiable {
         case .dark: return "深色"
         }
     }
+
     var colorScheme: ColorScheme? {
         switch self {
         case .system: return nil

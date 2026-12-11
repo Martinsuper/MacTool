@@ -8,7 +8,6 @@ import Carbon
 import QuartzCore
 import UniformTypeIdentifiers
 
-
 // MARK: - Emoji Sub-toolbar
 
 final class EmojiSubToolbar: NSView {

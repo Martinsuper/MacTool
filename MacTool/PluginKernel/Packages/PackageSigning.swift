@@ -1,4 +1,4 @@
-//\
+// \
 // PackageSigning.swift
 // MacTool 插件平台 · PluginKernel · 包发布者签名（Ed25519 真实实现）
 //

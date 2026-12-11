@@ -79,7 +79,8 @@ final class AppPermissions {
 
   func requestAccessibility() {
     if !accessibility {
-      let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+      // 字面量与 kAXTrustedCheckOptionPrompt 等值（Swift 6 下全局符号不可并发引用）。
+      let options = ["AXTrustedCheckOptionPrompt": true]
       _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
     }
     openSettings("Privacy_Accessibility")

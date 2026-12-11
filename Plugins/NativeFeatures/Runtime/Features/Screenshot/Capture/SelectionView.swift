@@ -15,6 +15,7 @@ enum SelectionStartReason: Equatable {
     case existingSelectionAdjustment
 }
 
+@MainActor
 protocol SelectionViewDelegate: AnyObject {
     func selectionDidStart(reason: SelectionStartReason)
     func selectionDidHoverWindow(_ window: DetectedWindow?)

@@ -63,8 +63,7 @@ private final class LauncherT44FakeDirectoryBackend:
     }
 
     private func locked<T>(_ body: () -> T) -> T {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         return body()
     }
 
@@ -86,11 +85,10 @@ private final class LauncherT44FakeDirectoryBackend:
     }
 
     func listApplications() async throws -> [LauncherApplicationEntry] {
-        lock.lock()
+        let lockGuard4 = LockGuardBox(lock)
         listCallCount += 1
         let failure = failureToThrow()
         let current = applications
-        lock.unlock()
         if let failure { throw failure }
         return current
     }
@@ -98,29 +96,25 @@ private final class LauncherT44FakeDirectoryBackend:
     func application(
         for target: LauncherLaunchTarget
     ) async throws -> LauncherApplicationEntry? {
-        lock.lock()
+        let lockGuard3 = LockGuardBox(lock)
         queryCallCount += 1
         let failure = failureToThrow()
         let found = index(matching: target).map { applications[$0] }
-        lock.unlock()
         if let failure { throw failure }
         return found
     }
 
     func activate(target: LauncherLaunchTarget) async throws {
-        lock.lock()
+        let lockGuard2 = LockGuardBox(lock)
         activateCallCount += 1
         activatedTargetsStorage.append(target)
         if let activateInjectedError {
-            lock.unlock()
             throw activateInjectedError
         }
         if let failure = failureToThrow() {
-            lock.unlock()
             throw failure
         }
         guard let targetIndex = index(matching: target) else {
-            lock.unlock()
             throw PluginError.dependencyUnavailable(
                 "fake backend 未找到目标：\(target.kindName)=\(target.identifierValue)"
             )
@@ -129,7 +123,6 @@ private final class LauncherT44FakeDirectoryBackend:
         if disappearingBundleIDs.remove(current.bundleID) != nil {
             applications.remove(at: targetIndex)
             if frontmost?.bundleID == current.bundleID { frontmost = nil }
-            lock.unlock()
             return
         }
         let updated: LauncherApplicationEntry
@@ -142,20 +135,17 @@ private final class LauncherT44FakeDirectoryBackend:
                 isRunning: true
             )
         } catch {
-            lock.unlock()
             throw error
         }
         applications[targetIndex] = updated
         frontmost = updated
-        lock.unlock()
     }
 
     func frontmostApplication() async throws -> LauncherApplicationEntry? {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         frontmostCallCount += 1
         let failure = failureToThrow()
         let result = frontmost
-        lock.unlock()
         if let failure { throw failure }
         return result
     }

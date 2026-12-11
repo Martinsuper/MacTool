@@ -37,12 +37,14 @@ final class AudioSink: @unchecked Sendable {
             timer.resume(); scheduler = timer
         }
     }
+
     var health: AudioHealth {
         fifo.sync {
             if state.ready && !output.isRunning { invalidate("音频引擎已停止，正在恢复") }
             return state
         }
     }
+
     var ready: Bool { health.ready }
 
     private func cancelBuffers() {
@@ -51,6 +53,7 @@ final class AudioSink: @unchecked Sendable {
         pending.removeAll(); scheduled.removeAll()
         output.abortPlayback()
     }
+
     private func invalidate(_ message: String) {
         cancelBuffers(); output.shutdown()
         state.ready = false
@@ -58,6 +61,7 @@ final class AudioSink: @unchecked Sendable {
         state.fault = message
         retryAt = clock() + 2
     }
+
     private func maintain() {
         guard !stopped else { return }
         let now = clock()
@@ -81,6 +85,7 @@ final class AudioSink: @unchecked Sendable {
             } catch { invalidate(String(describing: error)) }
         }
     }
+
     /// Public health tick is also used by the regression tests with a fake clock/output.
     func tick() { fifo.sync { pump() } }
     private func pump() {
@@ -102,6 +107,7 @@ final class AudioSink: @unchecked Sendable {
             state.scheduled += 1
         } catch { invalidate(String(describing: error)) }
     }
+
     func writeBlock(_ block: Data) {
         fifo.async { [self] in
             guard !stopped, state.ready else { return }
@@ -123,6 +129,7 @@ final class AudioSink: @unchecked Sendable {
             pending.append(samples)
         }
     }
+
     func beginSession() {
         fifo.sync {
             cancelBuffers()
@@ -130,6 +137,7 @@ final class AudioSink: @unchecked Sendable {
             state = AudioHealth(ready: ready, fault: fault, route: route, generation: generation)
         }
     }
+
     func clear() { fifo.sync { cancelBuffers() } }
     func drain(timeout: TimeInterval = 0.8) {
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
@@ -140,6 +148,7 @@ final class AudioSink: @unchecked Sendable {
         } while true
         clear() // Includes buffers already scheduled in the player.
     }
+
     func shutdown() {
         fifo.sync {
             guard !stopped else { return }

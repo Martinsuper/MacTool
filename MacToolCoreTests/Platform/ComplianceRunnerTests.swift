@@ -48,8 +48,7 @@ final class ComplianceTestVirtualClock: @unchecked Sendable, ComplianceClock {
     init() {}
 
     var currentMilliseconds: Int64 {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         return currentMillisecondsStorage
     }
 
@@ -81,16 +80,14 @@ final class ComplianceTestVirtualClock: @unchecked Sendable, ComplianceClock {
         deadlineMilliseconds: Int64,
         callback: @escaping @Sendable () -> Void
     ) -> Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         nextTimerID += 1
         timers.append(TimerRecord(id: nextTimerID, deadline: deadlineMilliseconds, callback: callback))
         return nextTimerID
     }
 
     func cancelTimer(id: Int) {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard3 = LockGuardBox(lock)
         timers.removeAll { $0.id == id }
     }
 
@@ -99,9 +96,9 @@ final class ComplianceTestVirtualClock: @unchecked Sendable, ComplianceClock {
         let deadline: Int64 = lock.withLock { currentMillisecondsStorage + milliseconds }
         if deadline <= currentMilliseconds { return }
         let id = UUID()
-        lock.lock()
-        sleepers.append(SleeperRecord(id: id, deadline: deadline, continuation: nil))
-        lock.unlock()
+        lock.withLock {
+            sleepers.append(SleeperRecord(id: id, deadline: deadline, continuation: nil))
+        }
         await withTaskCancellationHandler {
             await withCheckedContinuation {
                 (continuation: CheckedContinuation<Void, Never>) in

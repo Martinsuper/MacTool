@@ -30,7 +30,7 @@ extension LauncherController {
         // 由表单「启用应用启动快捷键」开关直接呈现。
         PluginManagementDescriptor(
             status: [
-                .init(key: "paused", label: "临时暂停", value: shortcutsPaused ? "暂停中" : "未暂停"),
+                .init(key: "paused", label: "临时暂停", value: shortcutsPaused ? "暂停中" : "未暂停")
             ],
             lists: [appsList()]
         )
@@ -42,7 +42,7 @@ extension LauncherController {
             fields: [
                 .init(key: "name", title: "名称", kind: .string, readonly: true),
                 .init(key: "location", title: "应用路径", kind: .applicationPath, required: true),
-                .init(key: "hotkey", title: "快捷键", kind: .hotkey),
+                .init(key: "hotkey", title: "快捷键", kind: .hotkey)
             ],
             items: targets.map { target in
                 PluginManagementItem(id: target.location.absoluteString, values: [
@@ -50,7 +50,7 @@ extension LauncherController {
                     "location": .string(target.location.path),
                     "hotkey": PluginManagementSupport.hotkeyJSON(
                         GlobalHotkeys.shared.shortcut(for: target.hotkey)
-                    ),
+                    )
                 ])
             },
             canCreate: true, canUpdate: true, canDelete: true, canMove: true,

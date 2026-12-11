@@ -98,28 +98,24 @@ private final class T58FakeActivator: PluginPlatformActivator, @unchecked Sendab
     }
 
     var activatedOrder: [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         return activatedStorage
     }
 
     var deactivatedOrder: [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         return deactivatedStorage
     }
 
     func activate(pluginID: PluginID, manifest: PluginManifest) async throws {
-        lock.lock()
+        let lockGuard6 = LockGuardBox(lock)
         activatedStorage.append(pluginID.rawValue)
-        lock.unlock()
         counter.acquire(.task, identifier: pluginID.rawValue)
     }
 
     func deactivate(pluginID: PluginID, reason: DeactivationReason) async throws {
-        lock.lock()
+        let lockGuard5 = LockGuardBox(lock)
         deactivatedStorage.append(pluginID.rawValue)
-        lock.unlock()
         counter.release(.task, identifier: pluginID.rawValue)
     }
 }
@@ -130,8 +126,7 @@ private final class T58FakeVerifier: PluginPackageVerifying, @unchecked Sendable
     private var verifiedStorage: [String] = []
 
     var verifiedCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard3 = LockGuardBox(lock)
         return verifiedStorage.count
     }
 
@@ -141,9 +136,8 @@ private final class T58FakeVerifier: PluginPackageVerifying, @unchecked Sendable
         integrityManifest: PackageIntegrityManifest,
         mode: PackageVerificationMode
     ) throws -> PackageVerificationReport {
-        lock.lock()
+        let lockGuard4 = LockGuardBox(lock)
         verifiedStorage.append(manifest.id.rawValue)
-        lock.unlock()
         return PackageVerificationReport(
             pluginID: manifest.id,
             packageVersion: manifest.version,
@@ -164,15 +158,13 @@ private final class T58RecordingDiagnostics: PluginPlatformDiagnosticsSink,
     private var recordedEvents: [PluginPlatformDiagnosticEvent] = []
 
     var events: [PluginPlatformDiagnosticEvent] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard4 = LockGuardBox(lock)
         return recordedEvents
     }
 
     func record(_ event: PluginPlatformDiagnosticEvent) {
-        lock.lock()
+        let lockGuard3 = LockGuardBox(lock)
         recordedEvents.append(event)
-        lock.unlock()
     }
 
     func contains(stage: PluginPlatformDiagnosticStage) -> Bool {
@@ -296,21 +288,18 @@ private final class T58StreamLog: @unchecked Sendable {
     private var byteTotal = 0
 
     func record(_ text: String) {
-        lock.lock()
+        let lockGuard2 = LockGuardBox(lock)
         texts.append(text)
         byteTotal += text.utf8.count
-        lock.unlock()
     }
 
     var recordedTexts: [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard5 = LockGuardBox(lock)
         return texts
     }
 
     var totalBytes: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard6 = LockGuardBox(lock)
         return byteTotal
     }
 }
@@ -321,14 +310,12 @@ private final class T58MaxTracker: @unchecked Sendable {
     private var maxValue = 0
 
     func observe(_ value: Int) {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         if value > maxValue { maxValue = value }
-        lock.unlock()
     }
 
     var maxPendingBytes: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard7 = LockGuardBox(lock)
         return maxValue
     }
 }
@@ -350,8 +337,7 @@ private final class T58FirstChunkGate: @unchecked Sendable {
     }
 
     private func claimFirst() -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard8 = LockGuardBox(lock)
         let isFirst = !used
         used = true
         return isFirst

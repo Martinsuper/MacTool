@@ -32,14 +32,15 @@ extension EditWindowController {
         canvasView?.commitActiveTextEditing()
         let menu = NSMenu()
         menu.autoenablesItems = false
-        menu.addItem(ClosureMenuItem(title: L10n.scrollCaptureAutoScroll) { [weak self] in
+        let selfRef = WeakBox(value: self)
+        menu.addItem(ClosureMenuItem(title: L10n.scrollCaptureAutoScroll) {
             DispatchQueue.main.async {
-                self?.startScrollCapture(mode: .automatic)
+                selfRef.value?.startScrollCapture(mode: .automatic)
             }
         })
-        menu.addItem(ClosureMenuItem(title: L10n.scrollCaptureManualScroll) { [weak self] in
+        menu.addItem(ClosureMenuItem(title: L10n.scrollCaptureManualScroll) {
             DispatchQueue.main.async {
-                self?.startScrollCapture(mode: .manual)
+                selfRef.value?.startScrollCapture(mode: .manual)
             }
         })
         popUpToolbarMenu(menu, anchoredTo: .scrollCapture)
@@ -58,7 +59,8 @@ extension EditWindowController {
             // Automatic scroll posts synthetic events; without Accessibility
             // access capcap cannot move the target page.
             guard AutoScroller.isPermitted else {
-                ScreenshotToast.show(message: L10n.autoScrollPermissionNeeded, on: screen)
+                let screenBox = ScreenBox(screen: screen)
+                MainActor.assumeIsolated { ScreenshotToast.show(message: L10n.autoScrollPermissionNeeded, on: screenBox.screen) }
                 return
             }
         }

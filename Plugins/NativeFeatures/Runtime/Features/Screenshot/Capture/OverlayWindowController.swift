@@ -25,6 +25,7 @@ struct CaptureResult {
 /// snapshots, runs window hover detection, and hosts the annotation editor
 /// over the completed selection. One instance drives one capture session;
 /// create a new instance for the next capture.
+@MainActor
 class OverlayWindowController {
     typealias WindowSnapshotLoader = @Sendable (CGFloat) -> Result<[DetectedWindow], WindowDetectionError>
 
@@ -176,7 +177,7 @@ class OverlayWindowController {
     }
 
     var isOverlayPresented: Bool {
-        !windows.isEmpty && windows.allSatisfy(\.isVisible)
+        !windows.isEmpty && windows.allSatisfy { $0.isVisible }
     }
 
     var isWaitingForSnapshot: Bool { pendingSelection != nil }
@@ -855,7 +856,7 @@ extension OverlayWindowController: SelectionViewDelegate {
     }
 
     private func lockSelectionForCompletion(activeWindow: NSWindow) {
-        for case let selectionView as SelectionView in windows.compactMap(\.contentView) {
+        for case let selectionView as SelectionView in windows.compactMap { $0.contentView } {
             selectionView.selectionLocked = true
         }
         for existingWindow in windows where existingWindow != activeWindow {
@@ -949,11 +950,14 @@ extension OverlayWindowController: SelectionViewDelegate {
         // The snapshot cannot supply off-screen pixels. Show an honest busy
         // state until the complete source exists.
         request.selectionView.selectionInteractionEnabled = false
-        ScreenshotToast.show(
-            message: L10n.windowCapturePreparing,
-            on: request.screen,
-            duration: 60
-        )
+        let screenBox = ScreenBox(screen: request.screen)
+        MainActor.assumeIsolated {
+            ScreenshotToast.show(
+                message: L10n.windowCapturePreparing,
+                on: screenBox.screen,
+                duration: 60
+            )
+        }
         let generation = presentationGeneration
         let captureID = UUID()
         pendingWindowCapture = PendingWindowCapture(
@@ -964,11 +968,16 @@ extension OverlayWindowController: SelectionViewDelegate {
         )
         let captureRect = request.captureRect
         let displayBounds = CGDisplayBounds(request.displayID)
+        struct TaskBox: @unchecked Sendable { let task: Task<NSImage?, Never> }
+        struct ImageBox: @unchecked Sendable { let image: NSImage? }
+        let taskBox = TaskBox(task: captureTask)
+        let snapshotBox = ImageBox(image: snapshotImage)
         windowCaptureTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let snapshotImage = snapshotBox.image
             let directImage = await withTaskCancellationHandler {
-                await captureTask.value
+                await taskBox.task.value
             } onCancel: {
-                captureTask.cancel()
+                taskBox.task.cancel()
             }
             guard !Task.isCancelled else { return }
             let usableImage = directImage.flatMap {
@@ -982,7 +991,10 @@ extension OverlayWindowController: SelectionViewDelegate {
             } ?? usableImage
             guard !Task.isCancelled else { return }
             MainRunLoopScheduler.perform {
-                self?.finishWindowCapture(image, captureID: captureID, generation: generation)
+                // perform 已在主运行循环执行，assumeIsolated 将调用置于主区域。
+                MainActor.assumeIsolated {
+                    self?.finishWindowCapture(image, captureID: captureID, generation: generation)
+                }
             }
         }
     }

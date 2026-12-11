@@ -141,47 +141,40 @@ private final class BridgeHandlerState: @unchecked Sendable {
 
     /// 置位输出违规哨兵。
     func setInvalidOutput(_ value: Bool) {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         invalidOutput = value
     }
 
     /// 记录命令执行并返回当前违规哨兵值。
     func recordExecution(_ text: String) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         executions[text, default: 0] += 1
         return invalidOutput
     }
 
     /// 记录服务执行。
     func recordServiceExecution(_ text: String) {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard3 = LockGuardBox(lock)
         serviceExecutions[text, default: 0] += 1
     }
 
     func recordConflict() {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard4 = LockGuardBox(lock)
         conflictCount += 1
     }
 
     func conflictsSnapshot() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard5 = LockGuardBox(lock)
         return conflictCount
     }
 
     func recordSuccessfulUpdate(revision: Int64) {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard6 = LockGuardBox(lock)
         successfulUpdateRevisions.append(revision)
     }
 
     func successfulUpdatesSnapshot() -> [Int64] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard7 = LockGuardBox(lock)
         return successfulUpdateRevisions
     }
 }
@@ -360,14 +353,12 @@ private final class LockBox<Value>: @unchecked Sendable {
     }
 
     func append(_ element: Value.Element) where Value: RangeReplaceableCollection {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard8 = LockGuardBox(lock)
         storage.append(element)
     }
 
     func snapshot() -> Value {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard9 = LockGuardBox(lock)
         return storage
     }
 }
@@ -528,43 +519,37 @@ private final class BridgeCountingObserver:
     }
 
     func startSnapshots() -> [OperationSnapshot] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard10 = LockGuardBox(lock)
         return started
     }
 
     func committedStatuses() -> [OperationTerminalStatus] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard11 = LockGuardBox(lock)
         return committed.map(\.status)
     }
 
     func lateDropCount() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard12 = LockGuardBox(lock)
         return lateDrops
     }
 
     func operationDidStart(_ snapshot: OperationSnapshot) {
-        lock.lock()
+        let lockGuard3 = LockGuardBox(lock)
         started.append(snapshot)
-        lock.unlock()
         counter.acquire(.task, identifier: snapshot.operationID.rawValue)
     }
 
     func operationDidCommitTerminal(_ snapshot: OperationTerminalSnapshot) {
-        lock.lock()
+        let lockGuard2 = LockGuardBox(lock)
         committed.append(snapshot)
-        lock.unlock()
         counter.release(.task, identifier: snapshot.operationID.rawValue)
     }
 
     func operationDidDropLateResult(
         _ operationID: OperationID, attemptedStatus: OperationTerminalStatus
     ) {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         lateDrops += 1
-        lock.unlock()
     }
 }
 
@@ -574,8 +559,7 @@ private final class BridgeOperationIDFactory: @unchecked Sendable {
     private var count = 0
 
     func next() throws -> OperationID {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard13 = LockGuardBox(lock)
         count += 1
         return try OperationID("op-\(count)")
     }
@@ -872,14 +856,17 @@ private actor ChannelExternalSession: ExternalPluginSessionProtocol {
     func setInboundRequestHandler(
         _ method: String, _ handler: ExternalInboundRequestHandler?
     ) async {
-        let wrapped: RPCRequestHandler? = handler.map { handler in
-            { request in
+        let wrapped: RPCRequestHandler?
+        if let handler {
+            wrapped = { request in
                 do {
                     return try await handler(request.params)
                 } catch let pluginError as PluginError {
                     throw try Self.rpcFailure(from: pluginError)
                 }
             }
+        } else {
+            wrapped = nil
         }
         await channel.setRequestHandler(method, wrapped)
     }
@@ -1073,6 +1060,7 @@ private actor ScriptedExternalSession: ExternalPluginSessionProtocol {
 // MARK: - 共性行为套件（Shared Conformance Suite）harness 抽象
 
 /// 共性行为套件 harness：同一组语义断言分别驱动原生与外部执行器。
+@MainActor
 private protocol ConformanceHarness: AnyObject {
     var barrier: TaskBarrier { get }
     func prepare() async throws

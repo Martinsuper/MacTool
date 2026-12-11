@@ -113,16 +113,14 @@ public final class ResourceCounter: @unchecked Sendable, CustomStringConvertible
 
     /// 登记活跃资源；同一标识重复登记幂等。
     public func acquire(_ category: TrackedResourceCategory, identifier: String) {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         buckets[category, default: []].insert(identifier)
     }
 
     /// 核销活跃资源；返回是否确实移除了登记（重复核销返回 false）。
     @discardableResult
     public func release(_ category: TrackedResourceCategory, identifier: String) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         guard var identifiers = buckets[category],
             identifiers.remove(identifier) != nil else {
             return false
@@ -133,29 +131,25 @@ public final class ResourceCounter: @unchecked Sendable, CustomStringConvertible
 
     /// 指定类别的活跃数量。
     public func activeCount(_ category: TrackedResourceCategory) -> Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard3 = LockGuardBox(lock)
         return buckets[category]?.count ?? 0
     }
 
     /// 指定类别的活跃标识集合。
     public func activeIdentifiers(_ category: TrackedResourceCategory) -> Set<String> {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard4 = LockGuardBox(lock)
         return buckets[category] ?? []
     }
 
     /// 全部类别活跃总数。
     public var totalActiveCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard5 = LockGuardBox(lock)
         return buckets.values.reduce(0) { $0 + $1.count }
     }
 
     /// 检查泄漏：返回未归零类别与具体残留标识的结构化报告。
     public func inspectLeaks() -> LeakReport {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard6 = LockGuardBox(lock)
         let residuals = TrackedResourceCategory.allCases.compactMap { category -> LeakReport.Residual? in
             guard let identifiers = buckets[category], !identifiers.isEmpty else {
                 return nil
@@ -175,8 +169,7 @@ public final class ResourceCounter: @unchecked Sendable, CustomStringConvertible
 
     /// 清空全部计数（测试间复用）。
     public func reset() {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard7 = LockGuardBox(lock)
         buckets.removeAll()
     }
 
@@ -203,4 +196,17 @@ extension XCTestCase {
             XCTFail("泄漏断言失败：\(error)", file: file, line: line)
         }
     }
+}
+
+/// 作用域锁守卫：绑定生命周期结束（作用域退出/提前返回）时自动解锁，
+/// 替代 async 上下文里不可用的 NSLock.lock() + defer unlock 组合。
+final class LockGuardBox {
+    private let lock: NSLocking
+
+    init(_ lock: NSLocking) {
+        self.lock = lock
+        lock.lock()
+    }
+
+    deinit { lock.unlock() }
 }

@@ -29,7 +29,7 @@ final class PluginManagementCatalogTests: XCTestCase {
         let migrated: [(NativeFeatureKind, String)] = [
             (.launcher, NativeFeatureCatalog.launcherSettingsRouteRaw),
             (.clipboard, NativeFeatureCatalog.clipboardSettingsRouteRaw),
-            (.scroll, NativeFeatureCatalog.scrollSettingsRouteRaw),
+            (.scroll, NativeFeatureCatalog.scrollSettingsRouteRaw)
         ]
         for (kind, route) in migrated {
             let manifest = try NativeFeatureCatalog.manifest(for: kind)

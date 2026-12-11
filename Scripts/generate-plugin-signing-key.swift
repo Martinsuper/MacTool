@@ -17,8 +17,10 @@ let privateKey = Curve25519.Signing.PrivateKey()
 let seedHex = privateKey.rawRepresentation.withUnsafeBytes { bytes in
     bytes.map { String(format: "%02x", $0) }.joined()
 }
+
 let publicHex = privateKey.publicKey.rawRepresentation.withUnsafeBytes { bytes in
     bytes.map { String(format: "%02x", $0) }.joined()
 }
+
 print("MACTOOL_PLUGIN_SIGNING_KEY_HEX=\(seedHex)")
 print("MACTOOL_PLUGIN_PUBLIC_KEY_HEX=\(publicHex)")

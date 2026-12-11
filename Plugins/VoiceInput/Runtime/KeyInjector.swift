@@ -1,7 +1,7 @@
-import Foundation
-import CoreGraphics
-import ApplicationServices
 import AppKit
+import ApplicationServices
+import CoreGraphics
+import Foundation
 
 /// Apple 虚拟键码表（与 Python mac_keys.py 逐项一致）
 enum KeyCodes {
@@ -15,21 +15,21 @@ enum KeyCodes {
         "left-option": 58, "left-ctrl": 59, "right-shift": 60, "right-option": 61,
         "right-ctrl": 62, "right-command": 54, "fn": 63,
         "f1": 122, "f2": 120, "f3": 99, "f4": 118, "f5": 96, "f6": 97,
-        "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111,
+        "f7": 98, "f8": 100, "f9": 101, "f10": 109, "f11": 103, "f12": 111
     ]
     static let aliases: [String: String] = [
         "ctrl": "left-ctrl", "control": "left-ctrl", "shift": "left-shift",
         "alt": "left-option", "option": "left-option", "left-alt": "left-option",
         "right-alt": "right-option", "cmd": "left-command", "command": "left-command",
         "win": "left-command", "left-win": "left-command", "right-win": "right-command",
-        "return": "enter", "esc": "escape", "globe": "fn",
+        "return": "enter", "esc": "escape", "globe": "fn"
     ]
     static let modifierFlags: [UInt32: UInt64] = [
-        55: 1 << 20, 54: 1 << 20,  // command
-        56: 1 << 17, 60: 1 << 17,  // shift
-        58: 1 << 19, 61: 1 << 19,  // option
-        59: 1 << 18, 62: 1 << 18,  // ctrl
-        63: 1 << 23,               // fn
+        55: 1 << 20, 54: 1 << 20, // command
+        56: 1 << 17, 60: 1 << 17, // shift
+        58: 1 << 19, 61: 1 << 19, // option
+        59: 1 << 18, 62: 1 << 18, // ctrl
+        63: 1 << 23 // fn
     ]
 
     /// 解析 "f9" / "cmd+shift+space" 等 → [修饰键..., 普通键]
@@ -86,7 +86,8 @@ enum AccessibilityPermission {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastPromptAt >= repromptInterval else { return false }
         lastPromptAt = now
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        // 字面量与 kAXTrustedCheckOptionPrompt 等值；后者为全局可变符号，Swift 6 下不可并发引用。
+        let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         AXIsProcessTrustedWithOptions(options)
         Log.line("[perm] 辅助功能未授权：已弹系统引导")
         if !paneOpened {
@@ -121,6 +122,7 @@ final class QuartzKeyboard: KeyboardOutput {
         if KeyCodes.modifierFlags[code] != nil { event.type = .flagsChanged }
         event.post(tap: .cghidEventTap)
     }
+
     func holdModifier(_ code: UInt32) { modifiers.insert(code) }
     func releaseModifier(_ code: UInt32) { modifiers.remove(code) }
 }
@@ -153,6 +155,7 @@ final class KeyInjector {
         self.keys = try KeyCodes.resolve(spec)
         self.stopKeys = try stopSpec.map { try KeyCodes.resolve($0) }
     }
+
     var ready: Bool { keyboard.permitted }
 
     private func pressAll(_ codes: [UInt32]? = nil) throws {
@@ -162,6 +165,7 @@ final class KeyInjector {
             try keyboard.post(code: code, up: false)
         }
     }
+
     private func releaseAll() {
         let releasing = Array(pressed.reversed())
         pressed.removeAll()
@@ -171,12 +175,14 @@ final class KeyInjector {
         }
         held = false
     }
+
     func click(keys: [UInt32]? = nil) throws {
         guard ready else { throw InjectorError.notReady("辅助功能权限未就绪") }
         defer { releaseAll() }
         try pressAll(keys)
         usleep(60_000)
     }
+
     func start() throws {
         guard !active else { return }
         guard ready else { throw InjectorError.notReady("辅助功能权限未就绪") }
@@ -186,6 +192,7 @@ final class KeyInjector {
             active = true
         } catch { releaseAll(); throw error }
     }
+
     func stop(sendTap: Bool = true) {
         guard active else { releaseAll(); return }
         active = false

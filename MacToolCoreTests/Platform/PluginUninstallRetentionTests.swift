@@ -85,10 +85,10 @@ private final class T34FakeCredentialPurge: PluginCredentialPurgeSeam, @unchecke
     }
 
     func purgeCredentials(for pluginID: PluginID) async throws {
-        lock.lock()
-        callsStorage.append(pluginID.rawValue)
-        let fail = failStorage
-        lock.unlock()
+        let fail = lock.withLock { () -> Bool in
+            callsStorage.append(pluginID.rawValue)
+            return failStorage
+        }
         if fail {
             throw T34Sentinel(marker: "credential-purge-sentinel")
         }
@@ -182,10 +182,9 @@ private final class T34FakePackageDeleter: PluginPackageDeleting, @unchecked Sen
     }
 
     func deletePackageFiles(pluginID: PluginID, version: SemanticVersion) throws {
-        lock.lock()
+        let lockGuard4 = LockGuardBox(lock)
         callsStorage.append("\(pluginID.rawValue)@\(version.description)")
         let fail = failStorage
-        lock.unlock()
         if fail {
             throw T34Sentinel(marker: "package-delete-sentinel")
         }
@@ -205,13 +204,13 @@ private final class T34RecordingStagingRegistry: StagedPackageRegistry, @uncheck
     private var recordsByID: [String: StagedPackageRecord] = [:]
 
     func registerStagedPackage(_ record: StagedPackageRecord) throws {
-        lock.lock()
+        let lockGuard3 = LockGuardBox(lock)
         defer { lock.unlock() }
         recordsByID[record.stagingID] = record
     }
 
     func removeStagedPackage(stagingID: String) {
-        lock.lock()
+        let lockGuard2 = LockGuardBox(lock)
         defer { lock.unlock() }
         recordsByID.removeValue(forKey: stagingID)
     }
@@ -240,7 +239,7 @@ private final class T34CompletionFlag: @unchecked Sendable {
     }
 
     func markCompleted() {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         defer { lock.unlock() }
         completedFlag = true
     }

@@ -1,5 +1,5 @@
-import Foundation
 @preconcurrency import CoreBluetooth
+import Foundation
 
 /// One connection attempt per instance. All callbacks and continuations belong to queue.
 final class BLELink: NSObject, VoiceConnection, @unchecked Sendable {
@@ -36,9 +36,10 @@ final class BLELink: NSObject, VoiceConnection, @unchecked Sendable {
         identityLock.lock(); defer { identityLock.unlock() }
         return subscribedIdentifier
     }
+
     private var subscribeAttempts = 0
     private var scanTimeout: TimeInterval = 10
-    private(set) var deviceInfo = ""  /* 名称 + 发现时 RSSI，供面板展示 */
+    private(set) var deviceInfo = "" /* 名称 + 发现时 RSSI，供面板展示 */
 
     init(onEvent: @escaping (Data) -> Void, onAudio: @escaping (Data) -> Void,
          onLinkLost: @escaping () -> Void, onPhase: @escaping (Phase) -> Void,
@@ -83,6 +84,7 @@ final class BLELink: NSObject, VoiceConnection, @unchecked Sendable {
             self.terminate(BLEError.setupTimeout(stage))
         }
     }
+
     private func beginScan() {
         waitingPower = false; scanning = true
         onPhase(.scanning)
@@ -204,6 +206,7 @@ extension BLELink: CBCentralManagerDelegate {
                       phase: .bluetoothOff(BLEError.stateName(central.state)))
         }
     }
+
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
         guard scanning, !closed else { return }
@@ -221,6 +224,7 @@ extension BLELink: CBCentralManagerDelegate {
         onPhase(.connecting); armTimeout("连接设备", seconds: 12)
         central.connect(peripheral)
     }
+
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard current(peripheral) else { return }
         if scanAfterCancellation { central.cancelPeripheralConnection(peripheral); return }
@@ -229,6 +233,7 @@ extension BLELink: CBCentralManagerDelegate {
         armTimeout("发现服务", seconds: 10)
         peripheral.discoverServices([Self.serviceUUID])
     }
+
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         guard current(peripheral) else { return }
         if scanAfterCancellation { resumeScan(); return }
@@ -236,6 +241,7 @@ extension BLELink: CBCentralManagerDelegate {
         Log.line("[ble] 连接失败：\(String(describing: error))")
         terminate(error ?? BLEError.notConnected)
     }
+
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         guard current(peripheral) else { return }
         if scanAfterCancellation { resumeScan(); return }
@@ -253,6 +259,7 @@ extension BLELink: CBPeripheralDelegate {
         armTimeout("发现特征", seconds: 10)
         peripheral.discoverCharacteristics([Self.streamUUID, Self.cmdUUID], for: service)
     }
+
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         guard current(peripheral) else { return }
         guard error == nil,
@@ -264,6 +271,7 @@ extension BLELink: CBPeripheralDelegate {
         armTimeout("订阅音频", seconds: 45)
         attemptSubscribe()
     }
+
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
         guard current(peripheral), characteristic.uuid == Self.streamUUID else { return }
         guard setup != nil else {
@@ -284,12 +292,14 @@ extension BLELink: CBPeripheralDelegate {
             queue.asyncAfter(deadline: .now() + 3) { [weak self] in self?.attemptSubscribe() }
         } else { terminate(BLEError.subscribeFailed(subscribeAttempts)) }
     }
+
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard current(peripheral), error == nil, characteristic.uuid == Self.streamUUID,
               let data = characteristic.value, let frame = assembler.consume(data) else { return }
         if frame.type == 2 { onEvent(frame.payload) }
         else { onAudio(Data([frame.sequence, 0x80]) + frame.payload) }
     }
+
     func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
         guard current(peripheral), characteristic.uuid == Self.cmdUUID, let cont = write else { return }
         write = nil
@@ -309,6 +319,7 @@ enum BLEError: Error, CustomStringConvertible {
         default: return "蓝牙不可用"
         }
     }
+
     var description: String {
         switch self {
         case .busy: return "蓝牙操作进行中"

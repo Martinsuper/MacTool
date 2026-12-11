@@ -90,10 +90,10 @@ private final class AppleTranslationBridgeModel: ObservableObject {
         }
     }
 
-    func performPendingTranslation(using session: TranslationSession) async {
+    func performPendingTranslation(using box: SessionBox) async {
         guard let request = pendingRequest else { return }
         do {
-            let response = try await session.translate(request.text)
+            let response = try await box.session.translate(request.text)
             finish(requestID: request.id, result: .success(response.targetText))
         } catch {
             finish(requestID: request.id, result: .failure(error))
@@ -124,6 +124,11 @@ private final class AppleTranslationBridgeModel: ObservableObject {
 }
 
 @available(macOS 15.0, *)
+struct SessionBox: @unchecked Sendable {
+    let session: TranslationSession
+}
+
+@available(macOS 15.0, *)
 private struct AppleTranslationBridgeView: View {
     @ObservedObject var model: AppleTranslationBridgeModel
 
@@ -131,7 +136,7 @@ private struct AppleTranslationBridgeView: View {
         Color.clear
             .allowsHitTesting(false)
             .translationTask(model.configuration) { session in
-                await model.performPendingTranslation(using: session)
+                await model.performPendingTranslation(using: SessionBox(session: session))
             }
     }
 }

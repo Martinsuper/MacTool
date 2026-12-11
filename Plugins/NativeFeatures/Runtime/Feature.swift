@@ -61,6 +61,7 @@ extension Feature {
   func manage(_ request: PluginManagementRequest) -> JSONValue {
     PluginManagementDescriptor.failure("该插件未接入宿主管理")
   }
+
   func performPrimaryAction() { openSettings() }
   var toolsMenuItem: NSMenuItem? { nil }
   func invokeToolAction(_ action: String) -> Bool { false }

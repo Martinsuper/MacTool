@@ -70,27 +70,23 @@ private final class T57FakeDirectoryBackend:
     }
 
     var events: [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         return eventsStorage
     }
 
     var activateCalls: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         return activateCallCountStorage
     }
 
     var activatedTargets: [LauncherLaunchTarget] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard3 = LockGuardBox(lock)
         return activatedTargetsStorage
     }
 
     func resetEvents() {
-        lock.lock()
+        let lockGuard28 = LockGuardBox(lock)
         eventsStorage = []
-        lock.unlock()
     }
 
     private func index(matching target: LauncherLaunchTarget) -> Int? {
@@ -103,30 +99,27 @@ private final class T57FakeDirectoryBackend:
     }
 
     func listApplications() async throws -> [LauncherApplicationEntry] {
-        lock.lock()
+        let lockGuard27 = LockGuardBox(lock)
         eventsStorage.append("list")
         let current = applications
-        lock.unlock()
         return current
     }
 
     func application(
         for target: LauncherLaunchTarget
     ) async throws -> LauncherApplicationEntry? {
-        lock.lock()
+        let lockGuard26 = LockGuardBox(lock)
         eventsStorage.append("query:\(target.kindName)=\(target.identifierValue)")
         let found = index(matching: target).map { applications[$0] }
-        lock.unlock()
         return found
     }
 
     func activate(target: LauncherLaunchTarget) async throws {
-        lock.lock()
+        let lockGuard25 = LockGuardBox(lock)
         eventsStorage.append("activate:\(target.kindName)=\(target.identifierValue)")
         activateCallCountStorage += 1
         activatedTargetsStorage.append(target)
         guard let targetIndex = index(matching: target) else {
-            lock.unlock()
             throw PluginError.dependencyUnavailable(
                 "fake backend 未找到目标：\(target.kindName)=\(target.identifierValue)"
             )
@@ -142,19 +135,16 @@ private final class T57FakeDirectoryBackend:
                 isRunning: true
             )
         } catch {
-            lock.unlock()
             throw error
         }
         applications[targetIndex] = updated
         frontmost = updated
-        lock.unlock()
     }
 
     func frontmostApplication() async throws -> LauncherApplicationEntry? {
-        lock.lock()
+        let lockGuard24 = LockGuardBox(lock)
         eventsStorage.append("frontmost")
         let result = frontmost
-        lock.unlock()
         return result
     }
 }
@@ -173,14 +163,12 @@ private final class T57FakePermission: InputEnhancerPermissionSeam, @unchecked S
     }
 
     var queryCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard4 = LockGuardBox(lock)
         return queries
     }
 
     func inputObserveStatus() async -> LifecyclePermissionStatus {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard5 = LockGuardBox(lock)
         queries += 1
         return status
     }
@@ -188,17 +176,15 @@ private final class T57FakePermission: InputEnhancerPermissionSeam, @unchecked S
     func setPermissionChangeHandler(
         _ handler: @escaping @Sendable (LifecyclePermissionStatus) -> Void
     ) {
-        lock.lock()
+        let lockGuard23 = LockGuardBox(lock)
         self.handler = handler
-        lock.unlock()
     }
 
     /// 更新状态并按需同步推送变化回调（模拟系统撤回 / 恢复授权）。
     func update(_ newStatus: LifecyclePermissionStatus, notify: Bool = false) {
-        lock.lock()
+        let lockGuard22 = LockGuardBox(lock)
         status = newStatus
         let currentHandler = handler
-        lock.unlock()
         if notify {
             currentHandler?(newStatus)
         }
@@ -218,37 +204,32 @@ private final class T57FakeDelivery: InputEnhancerEventDelivering, @unchecked Se
     }
 
     var subscribeCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard6 = LockGuardBox(lock)
         return subscribes
     }
 
     var unsubscribeCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard7 = LockGuardBox(lock)
         return unsubscribes
     }
 
     func subscribe(handler: @escaping @Sendable (InputEnhancerEvent) -> Void) throws {
-        lock.lock()
+        let lockGuard21 = LockGuardBox(lock)
         self.handler = handler
         subscribes += 1
-        lock.unlock()
         counter?.acquire(.subscription, identifier: "t57-input-subscription")
     }
 
     func unsubscribe() {
-        lock.lock()
+        let lockGuard20 = LockGuardBox(lock)
         unsubscribes += 1
-        lock.unlock()
         counter?.release(.subscription, identifier: "t57-input-subscription")
     }
 
     /// 手动推送一个事件（订阅中或退订后均可，用于迟到场景）。
     func push(_ event: InputEnhancerEvent) {
-        lock.lock()
+        let lockGuard19 = LockGuardBox(lock)
         let currentHandler = handler
-        lock.unlock()
         currentHandler?(event)
     }
 }
@@ -259,15 +240,13 @@ private final class T57OutputCollector: @unchecked Sendable {
     private var storage: [InputEnhancerEvent] = []
 
     var events: [InputEnhancerEvent] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard8 = LockGuardBox(lock)
         return storage
     }
 
     func append(_ outputs: [InputEnhancerEvent]) {
-        lock.lock()
+        let lockGuard18 = LockGuardBox(lock)
         storage.append(contentsOf: outputs)
-        lock.unlock()
     }
 }
 
@@ -286,24 +265,21 @@ private final class T57FakeObserver: ClipboardPanelObserving, @unchecked Sendabl
     }
 
     var subscribeCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard9 = LockGuardBox(lock)
         return subscribes
     }
 
     var cancelCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard10 = LockGuardBox(lock)
         return cancels
     }
 
     func subscribeToChanges(
         handler: @escaping @Sendable (ClipboardPanelSnapshot) -> Void
     ) throws -> ClipboardPanelSubscription {
-        lock.lock()
+        let lockGuard17 = LockGuardBox(lock)
         self.handler = handler
         subscribes += 1
-        lock.unlock()
         counter?.acquire(.subscription, identifier: "t57-clipboard-subscription")
         return ClipboardPanelSubscription(cancellation: { [weak self] in
             self?.noteCancelled()
@@ -311,16 +287,14 @@ private final class T57FakeObserver: ClipboardPanelObserving, @unchecked Sendabl
     }
 
     private func noteCancelled() {
-        lock.lock()
+        let lockGuard16 = LockGuardBox(lock)
         cancels += 1
-        lock.unlock()
         counter?.release(.subscription, identifier: "t57-clipboard-subscription")
     }
 
     func push(_ snapshot: ClipboardPanelSnapshot) {
-        lock.lock()
+        let lockGuard15 = LockGuardBox(lock)
         let currentHandler = handler
-        lock.unlock()
         currentHandler?(snapshot)
     }
 }
@@ -332,28 +306,24 @@ private final class T57FakeWriter: ClipboardPanelWriting, @unchecked Sendable {
     private var attempts = 0
 
     var writeCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard11 = LockGuardBox(lock)
         return writes.count
     }
 
     var attemptCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard12 = LockGuardBox(lock)
         return attempts
     }
 
     var lastWrittenFormats: [ClipboardFormatData]? {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard13 = LockGuardBox(lock)
         return writes.last
     }
 
     func writeFormats(_ formats: [ClipboardFormatData]) throws {
-        lock.lock()
+        let lockGuard14 = LockGuardBox(lock)
         attempts += 1
         writes.append(formats)
-        lock.unlock()
     }
 }
 
@@ -364,27 +334,23 @@ private final class T57FakePresenter: ClipboardPanelPresenting, @unchecked Senda
     private var dismissCount = 0
 
     var presentCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard14 = LockGuardBox(lock)
         return presentCount
     }
 
     var dismissCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard15 = LockGuardBox(lock)
         return dismissCount
     }
 
     func presentPanel() throws {
-        lock.lock()
+        let lockGuard13 = LockGuardBox(lock)
         presentCount += 1
-        lock.unlock()
     }
 
     func dismissPanel() throws {
-        lock.lock()
+        let lockGuard12 = LockGuardBox(lock)
         dismissCount += 1
-        lock.unlock()
     }
 
     func setCloseHandler(_ handler: @escaping @Sendable () -> Void) {
@@ -408,22 +374,19 @@ private final class T57ShotPermissionQuery:
     }
 
     var queryCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard16 = LockGuardBox(lock)
         return queryCountStorage
     }
 
     func setStatus(_ newStatus: LifecyclePermissionStatus) {
-        lock.lock()
+        let lockGuard11 = LockGuardBox(lock)
         status = newStatus
-        lock.unlock()
     }
 
     func screenCapturePermissionSnapshot() async -> PermissionStatusSnapshot {
-        lock.lock()
+        let lockGuard10 = LockGuardBox(lock)
         queryCountStorage += 1
         let current = status
-        lock.unlock()
         return PermissionStatusSnapshot(capabilityID: capabilityID, status: current)
     }
 }
@@ -441,14 +404,12 @@ private final class T57ShotEnumerator:
     }
 
     func listDisplays() async throws -> [ScreenshotDisplayInfo] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard17 = LockGuardBox(lock)
         return displays
     }
 
     func listWindows() async throws -> [ScreenshotWindowInfo] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard18 = LockGuardBox(lock)
         return windows
     }
 }
@@ -468,15 +429,12 @@ private final class T57ShotCapturer:
     }
 
     var callCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard19 = LockGuardBox(lock)
         return callCountStorage
     }
 
     func captureFrame(target: ScreenshotTarget) async throws -> ScreenshotFrameDescriptor {
-        lock.lock()
-        callCountStorage += 1
-        lock.unlock()
+        lock.withLock { callCountStorage += 1 }
         if let barrier {
             try await barrier.arriveAndWait(at: "capture-in-flight")
         }
@@ -501,32 +459,28 @@ private final class T57ShotOverlayPresenter:
     private var nextTokenNumber = 0
 
     var presentCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard20 = LockGuardBox(lock)
         return presentCallCountStorage
     }
 
     var closeCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard21 = LockGuardBox(lock)
         return closeCallCountStorage
     }
 
     func presentOverlay(
         target: ScreenshotTarget, size: ScreenshotSize
     ) async throws -> ScreenshotOverlayToken {
-        lock.lock()
+        let lockGuard8 = LockGuardBox(lock)
         presentCallCountStorage += 1
         nextTokenNumber += 1
         let rawValue = "overlay-\(nextTokenNumber)"
-        lock.unlock()
         return ScreenshotOverlayToken(rawValue: rawValue)
     }
 
     func closeOverlay(token: ScreenshotOverlayToken) async throws {
-        lock.lock()
+        let lockGuard7 = LockGuardBox(lock)
         closeCallCountStorage += 1
-        lock.unlock()
     }
 }
 
@@ -627,26 +581,23 @@ private final class T57FakeCodec: ScreenshotEditorCodec, @unchecked Sendable {
     private var inputsStorage: [ScreenshotEditorCodecInput] = []
 
     var inputs: [ScreenshotEditorCodecInput] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard22 = LockGuardBox(lock)
         return inputsStorage
     }
 
     func respond(data: Data, width: Int, height: Int) {
-        lock.lock()
+        let lockGuard6 = LockGuardBox(lock)
         outputData = data
         outputWidth = width
         outputHeight = height
-        lock.unlock()
     }
 
     func encode(_ input: ScreenshotEditorCodecInput) async throws -> ScreenshotEditorCodecOutput {
-        lock.lock()
+        let lockGuard5 = LockGuardBox(lock)
         inputsStorage.append(input)
         let data = outputData
         let width = outputWidth
         let height = outputHeight
-        lock.unlock()
         if Task.isCancelled { throw CancellationError() }
         return ScreenshotEditorCodecOutput(data: data, width: width, height: height)
     }
@@ -699,31 +650,27 @@ private final class T57FakeActivator: PluginPlatformActivator, @unchecked Sendab
     }
 
     var events: [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard23 = LockGuardBox(lock)
         return eventsStorage
     }
 
     func activate(pluginID: PluginID, manifest: PluginManifest) async throws {
-        lock.lock()
+        let lockGuard4 = LockGuardBox(lock)
         eventsStorage.append("activate:\(pluginID.rawValue)")
-        lock.unlock()
         counter.acquire(.task, identifier: pluginID.rawValue)
     }
 
     func deactivate(pluginID: PluginID, reason: DeactivationReason) async throws {
-        lock.lock()
+        let lockGuard3 = LockGuardBox(lock)
         eventsStorage.append("deactivate:\(pluginID.rawValue)")
-        lock.unlock()
         counter.release(.task, identifier: pluginID.rawValue)
     }
 
     func executeCommand(pluginID: PluginID, commandID: CommandID) async throws {
-        lock.lock()
+        let lockGuard2 = LockGuardBox(lock)
         eventsStorage.append(
             "execute:\(pluginID.rawValue):\(commandID.rawValue)"
         )
-        lock.unlock()
     }
 }
 
@@ -755,15 +702,13 @@ private final class T57RecordingDiagnostics: PluginPlatformDiagnosticsSink,
     private var recordedEvents: [PluginPlatformDiagnosticEvent] = []
 
     var events: [PluginPlatformDiagnosticEvent] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard24 = LockGuardBox(lock)
         return recordedEvents
     }
 
     func record(_ event: PluginPlatformDiagnosticEvent) {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         recordedEvents.append(event)
-        lock.unlock()
     }
 }
 
@@ -840,15 +785,13 @@ private final class T57CounterBox: @unchecked Sendable {
     private var launcherGen = 0
 
     func claimClipChange() -> Int64 {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard25 = LockGuardBox(lock)
         clipChange += 1
         return Int64(clipChange)
     }
 
     func claimLauncherGen() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard26 = LockGuardBox(lock)
         launcherGen += 1
         return launcherGen
     }

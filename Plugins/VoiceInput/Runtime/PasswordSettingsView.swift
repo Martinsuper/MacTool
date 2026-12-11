@@ -1,5 +1,5 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 import UniformTypeIdentifiers
 
 /// 设备密码填充设置页。遵循 macOS 系统设置惯例：分组表单、语义字号、原生控件，
@@ -87,7 +87,6 @@ struct PasswordSettingsView: View {
                         .font(.callout)
                     }
                 }
-
             }
             .formStyle(.grouped)
 

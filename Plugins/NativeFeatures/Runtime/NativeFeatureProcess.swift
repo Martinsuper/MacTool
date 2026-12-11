@@ -122,7 +122,7 @@ private final class NativeFeatureInstance: PluginModule, NativePlugin {
         guard !testMode, let feature else {
             return PluginManagementDescriptor(status: [
                 .init(key: "feature", label: "插件", value: kind.title),
-                .init(key: "mode", label: "模式", value: "测试模式"),
+                .init(key: "mode", label: "模式", value: "测试模式")
             ]).jsonValue
         }
         return feature.manage(request)

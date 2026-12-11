@@ -111,7 +111,7 @@ final class VoiceInputInstance: PluginModule, NativePlugin {
         return PluginManagementDescriptor(
             status: [
                 .init(key: "conflict", label: "运行状态",
-                      value: standaloneConflict ? "检测到独立 App 正在运行，插件未启动业务" : "插件未启动业务"),
+                      value: standaloneConflict ? "检测到独立 App 正在运行，插件未启动业务" : "插件未启动业务")
             ]
         ).jsonValue(message: standaloneConflict ? "请关掉独立 App 后重新启用插件，再在此管理设置。" : nil)
     }
@@ -126,7 +126,7 @@ final class VoiceInputInstance: PluginModule, NativePlugin {
             "active": .bool(active),
             "testMode": .bool(testMode),
             "processID": .number(.int(Int64(ProcessInfo.processInfo.processIdentifier))),
-            "conflict": .bool(standaloneConflict),
+            "conflict": .bool(standaloneConflict)
         ]
         if let state = appState {
             fields["phase"] = .string(state.primaryTitle)
@@ -216,9 +216,9 @@ private struct VoiceInputCommand: CommandHandler {
     init(_ action: @escaping @MainActor @Sendable (JSONValue) throws -> JSONValue) {
         self.action = action
     }
+
     func execute(_ input: JSONValue, context: any OperationContext) async throws -> JSONValue {
         try context.checkCancellation()
         return try await action(input)
     }
 }
-

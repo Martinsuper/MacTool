@@ -136,7 +136,7 @@ extension EditWindowController {
         let targetScreen = screen
         tearDown()
         onComplete(nil)
-        UploadManager.shared.upload(image: finalImage, on: targetScreen)
+        MainActor.assumeIsolated { UploadManager.shared.upload(image: finalImage, on: targetScreen) }
     }
 
     /// Text-recognition action: exits the selection/editor, then opens the OCR

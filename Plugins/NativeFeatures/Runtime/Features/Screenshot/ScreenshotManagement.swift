@@ -31,10 +31,10 @@ extension ScreenshotController {
                       value: ScreenshotOCR(rawValue: UserDefaults.standard.string(forKey: "ocr.provider") ?? "")
                         .map(\.label) ?? "Apple Vision"),
                 .init(key: "uploader", label: "默认上传服务",
-                      value: SCDefaults.defaultUploadProviderKind?.displayName ?? "未配置"),
+                      value: SCDefaults.defaultUploadProviderKind?.displayName ?? "未配置")
             ],
             actions: [
-                .init(key: "clearUploadHistory", title: "清除上传历史", destructive: true, needsConfirmation: true),
+                .init(key: "clearUploadHistory", title: "清除上传历史", destructive: true, needsConfirmation: true)
             ],
             hotkeys: [captureHotkeyItem()],
             lists: [uploadHistoryList()]
@@ -58,13 +58,13 @@ extension ScreenshotController {
             fields: [
                 .init(key: "fileName", title: "文件名", kind: .string, readonly: true),
                 .init(key: "provider", title: "服务商", kind: .string, readonly: true),
-                .init(key: "url", title: "链接", kind: .string, readonly: true),
+                .init(key: "url", title: "链接", kind: .string, readonly: true)
             ],
             items: UploadHistory.shared.records.map { record in
                 PluginManagementItem(id: record.id.uuidString, values: [
                     "fileName": .string(record.fileName),
                     "provider": .string(record.providerLabel),
-                    "url": .string(record.url),
+                    "url": .string(record.url)
                 ])
             },
             canDelete: true, summaryKeys: ["fileName", "provider", "url"], emptyText: "还没有上传记录",

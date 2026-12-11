@@ -139,8 +139,7 @@ private final class EditorFakeImporter:
     }
 
     var callCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         return callCountStorage
     }
 
@@ -150,31 +149,30 @@ private final class EditorFakeImporter:
         descriptor: ScreenshotFrameDescriptor,
         steps: [Int64] = []
     ) {
-        lock.lock()
+        let lockGuard10 = LockGuardBox(lock)
         responseData = data
         responseDescriptor = descriptor
         progressSteps = steps
-        lock.unlock()
     }
 
     /// 注入（或清除）结构化失败。
     func fail(with error: PluginError?) {
-        lock.lock()
+        let lockGuard9 = LockGuardBox(lock)
         failure = error
-        lock.unlock()
     }
 
     func importFrame(
         _ request: ScreenshotEditorImportRequest,
         progress: @escaping ScreenshotEditorImportProgressHandler
     ) async throws -> ScreenshotEditorImportedFrame {
-        lock.lock()
-        callCountStorage += 1
-        let injected = failure
-        let data = responseData
-        let descriptor = responseDescriptor
-        let steps = progressSteps
-        lock.unlock()
+        let snapshot = lock.withLock { () -> (injected: PluginError?, data: Data, descriptor: ScreenshotFrameDescriptor?, steps: [Int64]) in
+            callCountStorage += 1
+            return (failure, responseData, responseDescriptor, progressSteps)
+        }
+        let injected = snapshot.injected
+        let data = snapshot.data
+        let descriptor = snapshot.descriptor
+        let steps = snapshot.steps
         if let injected { throw injected }
         let total = Int64(data.count)
         for step in steps {
@@ -206,32 +204,28 @@ private final class EditorFakeThumbnail:
     private var callCountStorage = 0
 
     var callCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         return callCountStorage
     }
 
     func respond(with preview: ScreenshotEditorPreviewInfo?) {
-        lock.lock()
+        let lockGuard7 = LockGuardBox(lock)
         configured = preview
-        lock.unlock()
     }
 
     func fail(with error: PluginError?) {
-        lock.lock()
+        let lockGuard6 = LockGuardBox(lock)
         failure = error
-        lock.unlock()
     }
 
     func makePreview(
         source: ScreenshotFrameDescriptor,
         maxPixelDimension: Int
     ) async throws -> ScreenshotEditorPreviewInfo {
-        lock.lock()
+        let lockGuard5 = LockGuardBox(lock)
         callCountStorage += 1
         let injected = failure
         let preview = configured
-        lock.unlock()
         if let injected { throw injected }
         if Task.isCancelled { throw CancellationError() }
         if let preview { return preview }
@@ -259,33 +253,31 @@ private final class EditorFakeCodec: ScreenshotEditorCodec, @unchecked Sendable 
     }
 
     var inputs: [ScreenshotEditorCodecInput] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard3 = LockGuardBox(lock)
         return inputsStorage
     }
 
     func respond(data: Data, width: Int, height: Int) {
-        lock.lock()
+        let lockGuard4 = LockGuardBox(lock)
         outputData = data
         outputWidth = width
         outputHeight = height
-        lock.unlock()
     }
 
     func fail(with error: PluginError?) {
-        lock.lock()
+        let lockGuard3 = LockGuardBox(lock)
         failure = error
-        lock.unlock()
     }
 
     func encode(_ input: ScreenshotEditorCodecInput) async throws -> ScreenshotEditorCodecOutput {
-        lock.lock()
-        inputsStorage.append(input)
-        let injected = failure
-        let data = outputData
-        let width = outputWidth
-        let height = outputHeight
-        lock.unlock()
+        let snapshot = lock.withLock { () -> (injected: PluginError?, data: Data, width: Int, height: Int) in
+            inputsStorage.append(input)
+            return (failure, outputData, outputWidth, outputHeight)
+        }
+        let injected = snapshot.injected
+        let data = snapshot.data
+        let width = snapshot.width
+        let height = snapshot.height
         if let barrier {
             try await barrier.arriveAndWait(at: barrierPhase)
         }
@@ -301,15 +293,13 @@ private final class EditorProgressCollector: @unchecked Sendable {
     private var valuesStorage: [Int64] = []
 
     var values: [Int64] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard4 = LockGuardBox(lock)
         return valuesStorage
     }
 
     func report(_ progress: ScreenshotEditorImportProgress) {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         valuesStorage.append(progress.bytesReceived)
-        lock.unlock()
     }
 }
 
@@ -1044,9 +1034,10 @@ final class ScreenshotEditorTests: XCTestCase {
         let request = try ScreenshotEditorImportRequest(
             sourceIdentifier: "gated-1", expectedByteCount: 1000)
         let sessionID = record.sessionID
-        let importTask = Task {
+        let recordVersion = record.version
+        let importTask = Task { @MainActor in
             try await coordinator.importFrame(
-                sessionID: sessionID, expectedVersion: record.version,
+                sessionID: sessionID, expectedVersion: recordVersion,
                 request: request, progress: { _ in })
         }
         try await barrier.waitForArrivals(1, at: "import-in-flight")

@@ -649,14 +649,17 @@ public actor ComplianceChannelSession: ExternalPluginSessionProtocol {
     public func setInboundRequestHandler(
         _ method: String, _ handler: ExternalInboundRequestHandler?
     ) async {
-        let wrapped: RPCRequestHandler? = handler.map { inbound in
-            { request in
+        let wrapped: RPCRequestHandler?
+        if let handler {
+            wrapped = { request in
                 do {
-                    return try await inbound(request.params)
+                    return try await handler(request.params)
                 } catch let pluginError as PluginError {
                     throw try Self.rpcFailure(from: pluginError)
                 }
             }
+        } else {
+            wrapped = nil
         }
         await channel.setRequestHandler(method, wrapped)
     }

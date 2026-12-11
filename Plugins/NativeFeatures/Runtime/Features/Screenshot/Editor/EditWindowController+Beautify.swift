@@ -161,12 +161,17 @@ extension EditWindowController {
             in: hostSelectionView.bounds
         )
 
-        let view = BeautifySubToolbar(
-            frame: subRect,
-            presets: toolbarPresets,
-            screen: screen,
-            initialShadowSize: currentBeautifyShadowSize
-        )
+        let screenBox = ScreenBox(screen: screen)
+        let shadowSize = currentBeautifyShadowSize
+        let view = MainActor.assumeIsolated {
+            // screenBox 内为非可选 screen 的盒子拷贝，此处强制解包安全。
+            BeautifySubToolbar(
+                frame: subRect,
+                presets: toolbarPresets,
+                screen: screenBox.screen!,
+                initialShadowSize: shadowSize
+            )
+        }
         view.currentPresetID = preset.id
         view.onPresetSelected = { [weak self] selected in
             self?.dismissBeautifyPresetPopover()
@@ -205,12 +210,16 @@ extension EditWindowController {
         let pickerSize = BeautifyPresetPickerView.preferredSize(
             itemCount: pickerPresets.count
         )
-        let picker = BeautifyPresetPickerView(
-            frame: NSRect(origin: .zero, size: pickerSize),
-            presets: pickerPresets,
-            screen: screen,
-            selectedPresetID: currentBeautifyPreset?.id
-        )
+        let pickerScreenBox = ScreenBox(screen: screen)
+        let selectedPresetID = currentBeautifyPreset?.id
+        let picker = MainActor.assumeIsolated {
+            BeautifyPresetPickerView(
+                frame: NSRect(origin: .zero, size: pickerSize),
+                presets: pickerPresets,
+                screen: pickerScreenBox.screen!,
+                selectedPresetID: selectedPresetID
+            )
+        }
         picker.onPresetSelected = { [weak self, weak subToolbar] preset in
             self?.promoteBeautifyPresetToToolbar(preset, subToolbar: subToolbar)
             self?.applyBeautifyPreset(preset)

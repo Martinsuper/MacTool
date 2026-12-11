@@ -300,6 +300,11 @@ private struct T32Snapshot {
 
 // MARK: - 测试集
 
+/// @unchecked Sendable 盒子：让非 Sendable 测试对象跨入 Task 闭包（测试串行执行）。
+private struct SendableBox<Value>: @unchecked Sendable {
+    let value: Value
+}
+
 final class PluginInstallTransactionTests: XCTestCase {
     private let hostArchitecture = "macos-arm64"
 
@@ -1204,26 +1209,34 @@ final class PluginInstallTransactionTests: XCTestCase {
         let secondCompleted = T32CompletionFlag()
 
         // 首安装进入信任裁决并挂起（持有插件锁）。
+        let backendBox = SendableBox(value: packageV1.backend)
+        let transactionBox = SendableBox(value: transaction)
+        let manifestV1Box = SendableBox(value: manifestV1)
+        let firstIntegrity = packageV1.integrityManifest
+        let hostArch = hostArchitecture
         let firstTask = Task {
-            try await transaction.install(
-                candidateManifest: manifestV1,
-                integrityManifest: packageV1.integrityManifest,
-                fileSystem: packageV1.backend,
+            try await transactionBox.value.install(
+                candidateManifest: manifestV1Box.value,
+                integrityManifest: firstIntegrity,
+                fileSystem: backendBox.value,
                 mode: .development,
-                hostArchitecture: hostArchitecture
+                hostArchitecture: hostArch
             )
         }
         try await barrier.waitForArrivals(1, at: "trust")
 
         // 第二安装启动后应被插件锁挡住，直到首安装收敛。
+        let manifestV2Box = SendableBox(value: manifestV2)
+        let secondBackendBox = SendableBox(value: packageV2.backend)
+        let secondIntegrity = packageV2.integrityManifest
         let secondTask = Task {
             barrier.arrive(at: "second-started")
-            let outcome = try await transaction.install(
-                candidateManifest: manifestV2,
-                integrityManifest: packageV2.integrityManifest,
-                fileSystem: packageV2.backend,
+            let outcome = try await transactionBox.value.install(
+                candidateManifest: manifestV2Box.value,
+                integrityManifest: secondIntegrity,
+                fileSystem: secondBackendBox.value,
                 mode: .development,
-                hostArchitecture: hostArchitecture
+                hostArchitecture: hostArch
             )
             secondCompleted.markCompleted()
             return outcome

@@ -5,9 +5,11 @@ protocol VoiceConnection: AnyObject {
     func writeCMD(_ data: Data) async throws
     func shutdown()
 }
+
 extension VoiceConnection {
     var deviceIdentifier: String? { nil }
 }
+
 struct VoiceCallbacks {
     var event: (Data) -> Void
     var audio: (Data) -> Void

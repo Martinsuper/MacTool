@@ -440,22 +440,22 @@ final class AppState: ObservableObject {
                       fractionLabels: quotaFractionLabels(for: quotaMonitor.antigravity), iconLabel: "Gemini"),
                 .init(key: "quotaOpenCodeGo", label: "OpenCode Go 额度", value: quotaValueText(for: quotaMonitor.opencodeGo),
                       fraction: quotaFraction(for: quotaMonitor.opencodeGo), fractions: quotaFractions(for: quotaMonitor.opencodeGo),
-                      fractionLabels: quotaFractionLabels(for: quotaMonitor.opencodeGo), iconLabel: "OpenCode"),
+                      fractionLabels: quotaFractionLabels(for: quotaMonitor.opencodeGo), iconLabel: "OpenCode")
             ],
             actions: [
                 .init(key: "reconnect", title: "重新连接设备"),
-                .init(key: "openSettings", title: "打开插件设置…"),
+                .init(key: "openSettings", title: "打开插件设置…")
             ],
             lists: [
                 PluginManagementList(
                     key: "defaultHotkey", title: "默认快捷键",
                     fields: [
                         .init(key: "hotkeyKey", title: "快捷键", kind: .keySpec, required: true),
-                        modeField,
+                        modeField
                     ],
                     items: [PluginManagementItem(id: "default", values: [
                         "hotkeyKey": .string(config.hotkeyKey),
-                        "hotkeyMode": .string(config.hotkeyMode),
+                        "hotkeyMode": .string(config.hotkeyMode)
                     ])],
                     canUpdate: true, summaryKeys: ["hotkeyKey", "hotkeyMode"]
                 ),
@@ -468,7 +468,7 @@ final class AppState: ObservableObject {
                         modeField,
                         .init(key: "stopHotkeyKey", title: "停止快捷键（点击模式）", kind: .keySpec,
                               visibleWhen: .init(field: "hotkeyMode", equals: .string("tap"))),
-                        sourceField,
+                        sourceField
                     ],
                     items: config.appShortcuts.map { shortcut in
                         PluginManagementItem(id: shortcut.bundleID, values: [
@@ -477,13 +477,13 @@ final class AppState: ObservableObject {
                             "hotkeyKey": .string(shortcut.hotkeyKey),
                             "hotkeyMode": .string(shortcut.hotkeyMode),
                             "stopHotkeyKey": shortcut.stopHotkeyKey.map { .string($0) } ?? .null,
-                            "inputSource": .string(shortcut.inputSource.rawValue),
+                            "inputSource": .string(shortcut.inputSource.rawValue)
                         ])
                     },
                     canCreate: true, canUpdate: true, canDelete: true,
                     createTitle: "添加应用快捷键", summaryKeys: ["name", "hotkeyKey"],
                     emptyText: "暂无应用快捷键"
-                ),
+                )
             ]
         )
     }
@@ -511,7 +511,7 @@ final class AppState: ObservableObject {
         let layers = [
             layer(snapshot.pools.compactMap(\.fiveHour).map(\.remainingPercent)),
             layer(snapshot.pools.compactMap(\.sevenDay).map(\.remainingPercent)),
-            layer(snapshot.pools.compactMap(\.thirtyDay).map(\.remainingPercent)),
+            layer(snapshot.pools.compactMap(\.thirtyDay).map(\.remainingPercent))
         ]
         return layers.contains(where: { $0 >= 0 }) ? layers : nil
     }

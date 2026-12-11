@@ -155,6 +155,7 @@ enum FixedImageCropRenderer {
     }
 }
 
+@MainActor
 class EditWindowController { // swiftlint:disable:this type_body_length
     var canvasView: EditCanvasView?
     var beautifyContainerView: BeautifyContainerView?

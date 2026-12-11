@@ -8,7 +8,6 @@ import Carbon
 import QuartzCore
 import UniformTypeIdentifiers
 
-
 // MARK: - Beautify Sub-toolbar
 
 class BeautifySubToolbar: NSView {

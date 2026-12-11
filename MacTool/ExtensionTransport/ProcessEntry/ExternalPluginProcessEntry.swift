@@ -95,7 +95,10 @@ final class EOFSignallingTransport: RPCFrameTransport, @unchecked Sendable {
 
 /// 外部插件进程入口：装配描述、实例工厂与双向 RPC 通道，
 /// 按冻结协议完成握手、激活、业务分派、取消、停用与 EOF 退出。
-public actor ExternalPluginProcessEntry {
+/// 会话状态机：插件实例由 MainActor 工厂创建且模块/插件均为 MainActor 类型，
+/// 故会话本身 @MainActor 隔离（与原 actor 串行语义一致），避免实例跨隔离域传递。
+@MainActor
+public final class ExternalPluginProcessEntry {
     /// 诊断日志处理器（@Sendable 同步回调；默认写 stderr，绝不进 stdout）。
     public typealias LogHandler = @Sendable (String) -> Void
 
@@ -308,7 +311,7 @@ public actor ExternalPluginProcessEntry {
     }
 
     /// 通道已随入口销毁时的结构化失败（弱引用处理器兜底）。
-    private static var channelGoneFailure: RPCRequestFailure {
+    nonisolated private static var channelGoneFailure: RPCRequestFailure {
         ProcessRPCErrorConversion.standardFailure(
             .internalError, message: "进程入口已关闭"
         )
@@ -429,13 +432,11 @@ public actor ExternalPluginProcessEntry {
         activationCleanupDone = false
         let scope = ProcessPluginScope()
         activatingScope = scope
-        let registrar = await MainActor.run {
-            ProcessStagingRegistrar(descriptor: descriptor)
-        }
+        let registrar = ProcessStagingRegistrar(descriptor: descriptor)
         var instance: ExternalPluginInstance?
 
         do {
-            let created = try await makeInstance()
+            let created = try makeInstance()
             instance = created
             activatingInstance = created
             if activationStopRequested {
@@ -443,12 +444,8 @@ public actor ExternalPluginProcessEntry {
                     "激活已被停用意图取消", operationID: nil
                 )
             }
-            try await MainActor.run {
-                try created.module.register(in: registrar)
-            }
-            let bindings = try await MainActor.run {
-                try registrar.commit()
-            }
+            try created.module.register(in: registrar)
+            let bindings = try registrar.commit()
             if activationStopRequested {
                 throw PluginError.cancelled(
                     "激活已被停用意图取消", operationID: nil
@@ -481,7 +478,7 @@ public actor ExternalPluginProcessEntry {
         } catch {
             // 部分激活失败回滚：撤销暂存绑定 → deactivate(.activationFailed)
             // → 关闭作用域（回收令牌/任务）→ 回到未激活态 Ready。
-            await MainActor.run { registrar.rollback() }
+            registrar.rollback()
             if !activationCleanupDone {
                 if let instance {
                     await instance.plugin.deactivate(reason: .activationFailed)

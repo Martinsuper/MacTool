@@ -33,8 +33,7 @@ final class FakeApplicationPermissionProvider: PermissionStatusProvider, @unchec
     }
 
     func currentStatus(for capabilityID: CapabilityID) -> LifecyclePermissionStatus {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         return statuses[capabilityID] ?? .notDetermined
     }
 
@@ -42,9 +41,8 @@ final class FakeApplicationPermissionProvider: PermissionStatusProvider, @unchec
         _ handler: @escaping @Sendable (PermissionStatusSnapshot) -> Void
     ) -> PermissionStatusObservation {
         let id = UUID()
-        lock.lock()
+        let lockGuard7 = LockGuardBox(lock)
         observers.append((id: id, handler: handler))
-        lock.unlock()
         return PermissionStatusObservation { [weak self] in
             self?.removeObserver(id)
         }
@@ -52,18 +50,16 @@ final class FakeApplicationPermissionProvider: PermissionStatusProvider, @unchec
 
     /// 更新状态并同步推送（模拟系统撤回或授予）。
     func update(_ status: LifecyclePermissionStatus, for capabilityID: CapabilityID) {
-        lock.lock()
+        let lockGuard6 = LockGuardBox(lock)
         statuses[capabilityID] = status
         let handlers = observers.map { $0.handler }
-        lock.unlock()
         let snapshot = PermissionStatusSnapshot(capabilityID: capabilityID, status: status)
         for handler in handlers { handler(snapshot) }
     }
 
     private func removeObserver(_ id: UUID) {
-        lock.lock()
+        let lockGuard5 = LockGuardBox(lock)
         observers.removeAll { $0.id == id }
-        lock.unlock()
     }
 }
 
@@ -98,85 +94,73 @@ final class RecordingApplicationDirectoryBackend: ApplicationDirectoryBackend, @
 
     /// 枚举调用次数（含失败尝试）。
     var listCalls: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         return listCallCount
     }
 
     /// 按目标查询调用次数（含失败尝试）。
     var queryCalls: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard3 = LockGuardBox(lock)
         return queryCallCount
     }
 
     /// 激活调用次数（含失败尝试）。
     var activateCalls: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard4 = LockGuardBox(lock)
         return activateCallCount
     }
 
     /// 前台查询调用次数（含失败尝试）。
     var frontmostCalls: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard5 = LockGuardBox(lock)
         return frontmostCallCount
     }
 
     /// 全部后端调用次数。
     var totalCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard6 = LockGuardBox(lock)
         return listCallCount + queryCallCount + activateCallCount + frontmostCallCount
     }
 
     /// 实际被查询的目标（按调用序）。
     var queriedTargets: [ApplicationActivationTarget] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard7 = LockGuardBox(lock)
         return queriedTargetsStorage
     }
 
     /// 实际被激活的目标（按调用序）。
     var activatedTargets: [ApplicationActivationTarget] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard8 = LockGuardBox(lock)
         return activatedTargetsStorage
     }
 
     /// 当前内存应用表（不计数的测试窥视口）。
     func peekApplications() -> [ApplicationInfo] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard9 = LockGuardBox(lock)
         return applications
     }
 
     /// 替换内存应用表（不计数的测试设置口）。
     func setApplications(_ applications: [ApplicationInfo]) {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard10 = LockGuardBox(lock)
         self.applications = applications
     }
 
     /// 注入/清除 PluginError 失败。
     func fail(with error: PluginError?) {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard11 = LockGuardBox(lock)
         failureMode = error.map(FailureMode.plugin) ?? .none
     }
 
     /// 注入非 PluginError 的原始错误失败（服务应收敛为 dependencyUnavailable）。
     func failWithRawError() {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard12 = LockGuardBox(lock)
         failureMode = .raw
     }
 
     /// 标记：下次激活该目标时应用先消失（模拟激活后复查未命中）。
     func markDisappearing(_ target: ApplicationActivationTarget) {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard13 = LockGuardBox(lock)
         disappearingKeys.insert(Self.key(for: target))
     }
 
@@ -208,11 +192,10 @@ final class RecordingApplicationDirectoryBackend: ApplicationDirectoryBackend, @
     }
 
     func listApplications() async throws -> [ApplicationInfo] {
-        lock.lock()
+        let lockGuard4 = LockGuardBox(lock)
         listCallCount += 1
         let failure = failureToThrow()
         let current = applications
-        lock.unlock()
         if let failure { throw failure }
         return current
     }
@@ -220,34 +203,30 @@ final class RecordingApplicationDirectoryBackend: ApplicationDirectoryBackend, @
     func application(
         for target: ApplicationActivationTarget
     ) async throws -> ApplicationInfo? {
-        lock.lock()
+        let lockGuard3 = LockGuardBox(lock)
         queryCallCount += 1
         queriedTargetsStorage.append(target)
         let failure = failureToThrow()
         let found = index(matching: target).map { applications[$0] }
-        lock.unlock()
         if let failure { throw failure }
         return found
     }
 
     func activate(target: ApplicationActivationTarget) async throws {
-        lock.lock()
+        let lockGuard2 = LockGuardBox(lock)
         activateCallCount += 1
         activatedTargetsStorage.append(target)
         let failure = failureToThrow()
         if let failure {
-            lock.unlock()
             throw failure
         }
         guard let targetIndex = index(matching: target) else {
-            lock.unlock()
             throw PluginError.dependencyUnavailable(
                 "fake backend 未找到目标：\(target.kindName)=\(target.identifierValue)"
             )
         }
         if disappearingKeys.remove(Self.key(for: target)) != nil {
             applications.remove(at: targetIndex)
-            lock.unlock()
             return
         }
         for index in applications.indices {
@@ -269,15 +248,13 @@ final class RecordingApplicationDirectoryBackend: ApplicationDirectoryBackend, @
             isRunning: true,
             isForeground: true
         )
-        lock.unlock()
     }
 
     func frontmostApplication() async throws -> ApplicationInfo? {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         frontmostCallCount += 1
         let failure = failureToThrow()
         let frontmost = applications.first { $0.isForeground }
-        lock.unlock()
         if let failure { throw failure }
         return frontmost
     }

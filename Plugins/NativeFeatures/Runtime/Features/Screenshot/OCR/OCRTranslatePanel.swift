@@ -931,7 +931,8 @@ private final class TranslationResultView: NSView {
     private var isCollapsed = false
     private let onLayoutChange: () -> Void
     private var pendingDelta = ""
-    private var pendingFlushWorkItem: DispatchWorkItem?
+    // 仅主线程调度/取消（deinit 取消亦在主线程释放路径上），故 nonisolated(unsafe)。
+    nonisolated(unsafe) private var pendingFlushWorkItem: DispatchWorkItem?
 
     init(
         kind: TranslationProviderKind,

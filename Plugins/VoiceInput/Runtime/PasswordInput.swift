@@ -1,7 +1,7 @@
+import AppKit
+import ApplicationServices
 import Foundation
 import Security
-import ApplicationServices
-import AppKit
 
 enum PasswordScope: String, Codable, CaseIterable, Identifiable {
     case application, website, administrator
@@ -96,7 +96,11 @@ struct PasswordInputConfig: Codable, Equatable {
 
 enum PasswordInputError: LocalizedError {
     case message(String)
-    var errorDescription: String? { switch self { case .message(let message): return message } }
+    var errorDescription: String? {
+        switch self {
+        case .message(let message): return message
+        }
+    }
 }
 
 protocol PasswordSecretStore {
@@ -110,6 +114,7 @@ struct PasswordKeychain: PasswordSecretStore {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
          kSecAttrAccount as String: id]
     }
+
     func read(id: String) throws -> String {
         try read(id: id, allowUserInteraction: false)
     }
@@ -141,6 +146,7 @@ struct PasswordKeychain: PasswordSecretStore {
         }
         return password
     }
+
     func save(id: String, password: String) throws {
         Self.lock.lock(); defer { Self.lock.unlock() }
         guard !password.isEmpty, password.utf8.count <= 4096,
@@ -158,6 +164,7 @@ struct PasswordKeychain: PasswordSecretStore {
             throw PasswordInputError.message("钥匙串保存失败（\(status)），请使用打包后的应用")
         }
     }
+
     func delete(id: String) throws {
         Self.lock.lock(); defer { Self.lock.unlock() }
         let status = SecItemDelete(query(id) as CFDictionary)
@@ -168,7 +175,7 @@ struct PasswordKeychain: PasswordSecretStore {
 
     /// Exercises this signed executable's own ACL without accessing user secrets.
     static func selfTest() -> Int32 {
-        Self.lock.lock(); defer { Self.lock.unlock() }
+        lock.lock(); defer { Self.lock.unlock() }
         let store = PasswordKeychain(service: "com.mactool.plugin.credentials.com.folo.voiceinput.self-test." + UUID().uuidString)
         let id = UUID().uuidString
         do {
@@ -228,6 +235,7 @@ final class PasswordInput: PasswordInputHandling {
          clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.store = store; self.focus = focus; self.clock = clock
     }
+
     @discardableResult
     func trigger(config: PasswordInputConfig, deviceID: String?) throws -> Bool {
         guard config.enabled else { throw PasswordInputError.message("请先在设置中启用设备密码填充") }
@@ -270,10 +278,13 @@ private final class AXPasswordField: PasswordField {
         guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
         return value
     }
+
     private static func axElement(_ value: CFTypeRef?) -> AXUIElement? {
         guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
+        // 类型已由上方 CFGetTypeID 校验，此处 unsafeBitCast 等价且免 force_cast。
+        return unsafeBitCast(value, to: AXUIElement.self)
     }
+
     static func capture() throws -> AXPasswordField {
         guard AXIsProcessTrusted(), CGPreflightPostEventAccess(),
               let session = CGSessionCopyCurrentDictionary() as? [String: Any],
@@ -313,10 +324,12 @@ private final class AXPasswordField: PasswordField {
         }
         return AXPasswordField(element: element, context: context)
     }
+
     func isCurrent() -> Bool {
         guard let current = try? Self.capture() else { return false }
         return current.context == context && CFEqual(current.element, element)
     }
+
     func fill(_ password: String) throws {
         var settable: DarwinBoolean = false
         guard isCurrent(),
@@ -328,6 +341,7 @@ private final class AXPasswordField: PasswordField {
             throw PasswordInputError.message("系统拒绝填充此密码框，请手动输入")
         }
     }
+
     func submit() throws {
         guard isCurrent(),
               let down = CGEvent(keyboardEventSource: nil, virtualKey: 36, keyDown: true),

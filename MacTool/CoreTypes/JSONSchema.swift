@@ -386,7 +386,7 @@ extension JSONSchema {
         if let visibleWhen {
             object["x-visibleWhen"] = .object([
                 "field": .string(visibleWhen.field),
-                "equals": visibleWhen.equals,
+                "equals": visibleWhen.equals
             ])
         }
         return .object(object)

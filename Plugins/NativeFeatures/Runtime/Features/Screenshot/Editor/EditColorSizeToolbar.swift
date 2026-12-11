@@ -8,7 +8,6 @@ import Carbon
 import QuartzCore
 import UniformTypeIdentifiers
 
-
 // MARK: - Color + Size Sub-toolbar
 
 enum ShapeStrokePreviewShape {

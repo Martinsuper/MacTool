@@ -25,9 +25,9 @@ extension PluginManagementSupport {
         return .object([
             "key": .object([
                 "type": .string(chord.key.kind.rawValue),
-                "code": intJSON(Int(chord.key.code)),
+                "code": intJSON(Int(chord.key.code))
             ]),
-            "modifiers": .number(.int(Int64(clamping: chord.modifiers))),
+            "modifiers": .number(.int(Int64(clamping: chord.modifiers)))
         ])
     }
 }

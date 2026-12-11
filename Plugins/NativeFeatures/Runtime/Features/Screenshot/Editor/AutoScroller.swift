@@ -12,7 +12,29 @@ import ApplicationServices
 /// The loop posts one fixed scroll step, waits for the screen to settle, asks
 /// the caller to capture a frame, and repeats. When several consecutive frames
 /// report no new content, the page has bottomed out and the loop finishes.
-final class AutoScroller {
+/// 跨隔离域回调盒子：闭包实际只在主队列执行，盒子仅为满足发送检查。
+struct CallbackBox<Value>: @unchecked Sendable {
+    let call: (Value) -> Void
+}
+
+/// NSScreen 盒子：不可变屏幕描述对象，以 Sendable 形式跨入主线程区域使用。
+struct ScreenBox: @unchecked Sendable {
+    let screen: NSScreen?
+}
+
+/// 通用值盒子：把非 Sendable 值以 Sendable 形式跨入回调/任务（解包后在本区域使用）。
+struct ValueBox<Value>: @unchecked Sendable {
+    let value: Value
+}
+
+/// 弱引用盒子：以 Sendable 形式把对象引用带入主队列回调（读取时可能已释放则为 nil）。
+struct WeakBox<Value: AnyObject>: @unchecked Sendable {
+    weak var value: Value?
+}
+
+/// 状态约定：`cancelledFlag` 由 lock 保护；其余可变状态仅在内部队列或主线程
+/// 访问（removeInputBlockerOnMain 保证），故按 @unchecked Sendable 处理。
+final class AutoScroller: @unchecked Sendable {
     /// What a single capture step revealed, reported back by the caller.
     enum StepResult {
         /// The step revealed fresh content — keep scrolling.
@@ -123,7 +145,8 @@ final class AutoScroller {
 
             if stallCount >= stallThreshold {
                 if !cancelled {
-                    DispatchQueue.main.async { onFinished() }
+                    let boxed = CallbackBox(call: onFinished)
+                    DispatchQueue.main.async { boxed.call(()) }
                 }
                 return
             }
@@ -220,9 +243,9 @@ final class AutoScroller {
             lock.unlock()
 
             if !wasCancelled {
-                let onKeyPressed = onKeyPressed
+                let boxed = onKeyPressed.map { CallbackBox(call: $0) }
                 DispatchQueue.main.async {
-                    onKeyPressed?()
+                    boxed?.call(())
                 }
             }
             return nil

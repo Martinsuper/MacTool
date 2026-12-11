@@ -191,9 +191,9 @@ final class CodexQuotaProbe: CodexQuotaProbing, @unchecked Sendable {
         guard let data = try? handle.readToEnd(), !data.isEmpty else { return nil }
         if truncated, let newlineIdx = data.firstIndex(of: 0x0A) {
             let tail = data[data.index(after: newlineIdx)...]
-            return String(decoding: tail, as: UTF8.self)
+            return String(bytes: tail, encoding: .utf8) ?? ""
         }
-        return String(decoding: data, as: UTF8.self)
+        return String(bytes: data, encoding: .utf8) ?? ""
     }
 
     static func parseSessionJSONLLine(_ line: String, fallbackDate: Date, now: Date = Date()) -> ProviderQuotaSnapshot? {

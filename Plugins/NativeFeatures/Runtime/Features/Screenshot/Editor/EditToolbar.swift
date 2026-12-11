@@ -8,7 +8,6 @@ import Carbon
 import QuartzCore
 import UniformTypeIdentifiers
 
-
 final class ClosureMenuItem: NSMenuItem {
     private let handler: () -> Void
 

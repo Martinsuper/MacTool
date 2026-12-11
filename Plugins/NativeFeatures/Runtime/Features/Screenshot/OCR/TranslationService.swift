@@ -81,9 +81,11 @@ enum TranslationService {
                 return
             }
 
+            struct ProviderBox: @unchecked Sendable { let provider: AppleTranslationSessionProviding }
+            let providerBox = ProviderBox(provider: provider)
             let work = Task { @MainActor in
                 do {
-                    let translated = try await provider.translate(text: text, target: target)
+                    let translated = try await providerBox.provider.translate(text: text, target: target)
                     if !translated.isEmpty {
                         continuation.yield(translated)
                     }

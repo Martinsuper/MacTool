@@ -43,7 +43,11 @@ final class ClipboardPanelFlowTests: XCTestCase {
         element("clipboard-show-full-history", app).click()
         XCTAssertTrue(element("clipboard-full-history-title", app).waitForExistence(timeout: 3), app.debugDescription)
         element("clipboard-entry-fixture-0", app).click()
-        XCUIElement.perform(withKeyModifiers: .command) { element("clipboard-entry-fixture-1", app).click() }
+        struct AppBox: @unchecked Sendable { let app: XCUIApplication }
+        let appBox = AppBox(app: app)
+        XCUIElement.perform(withKeyModifiers: .command) {
+            appBox.app.descendants(matching: .any).matching(identifier: "clipboard-entry-fixture-1").firstMatch.click()
+        }
         XCTAssertEqual(app.descendants(matching: .outlineRow).matching(NSPredicate(format: "selected == true")).count, 2, app.debugDescription)
         element("clipboard-entry-fixture-2", app).hover()
         XCTAssertTrue(preview("正文-2\n完整预览内容", app).waitForExistence(timeout: 3), app.debugDescription)

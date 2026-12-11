@@ -5,6 +5,8 @@ import AppKit
 
 /// Coordinates the active upload: shows the floating progress chip, runs the
 /// provider upload, copies the URL on success, surfaces a toast either way.
+/// 全部 UI 状态在主线程，类级 @MainActor 与调用方（编辑器）一致。
+@MainActor
 final class UploadManager {
     static let shared = UploadManager()
 

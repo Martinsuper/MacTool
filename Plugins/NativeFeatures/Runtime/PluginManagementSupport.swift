@@ -49,7 +49,7 @@ enum PluginManagementSupport {
         guard let hotkey else { return .null }
         return .object([
             "key": intJSON(Int(hotkey.key)),
-            "modifiers": intJSON(Int(hotkey.modifiers)),
+            "modifiers": intJSON(Int(hotkey.modifiers))
         ])
     }
 }

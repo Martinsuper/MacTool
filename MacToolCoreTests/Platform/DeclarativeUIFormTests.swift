@@ -47,58 +47,50 @@ private final class T41FakeSettingsSaver: DeclarativeSettingsSaving,
 
     /// 当前存储 revision。
     var currentRevision: Int64 {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         return storedRevision
     }
 
     /// save 调用次数。
     var saveCallCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         return saveCallCountStorage
     }
 
     /// 历史期望 revision（按序）。
     var expectedRevisions: [Int64] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard3 = LockGuardBox(lock)
         return expectedRevisionsStorage
     }
 
     /// 历史已写入对象（按序）。
     var savedValuesHistory: [[String: JSONValue]] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard4 = LockGuardBox(lock)
         return savedValuesStorage
     }
 
     /// 注入下一次保存错误（nil 清除）。
     func setInjectedError(_ error: Error?) {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard5 = LockGuardBox(lock)
         injectedError = error
     }
 
     /// 模拟并发外部写入：整份替换并递增 revision。
     func simulateExternalWrite(values: [String: JSONValue]) {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard6 = LockGuardBox(lock)
         storedValues = values
         storedRevision += 1
     }
 
     func loadSnapshot() async throws -> SettingsSnapshot {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard7 = LockGuardBox(lock)
         return try SettingsSnapshot(
             route: route, revision: storedRevision, values: .object(storedValues)
         )
     }
 
     func save(expectedRevision: Int64, values: JSONValue) async throws -> Int64 {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard8 = LockGuardBox(lock)
         saveCallCountStorage += 1
         expectedRevisionsStorage.append(expectedRevision)
         if let injectedError {
@@ -552,7 +544,7 @@ final class DeclarativeUIFormTests: XCTestCase {
                         ("type", .string("string")),
                         ("x-widget", .string("textarea"))
                     ))
-                ),
+                )
             ]
             if let rootDensity {
                 schemaObject["x-density"] = .string(rootDensity)
@@ -605,7 +597,7 @@ final class DeclarativeUIFormTests: XCTestCase {
         XCTAssertEqual(groups.map { $0.fields.map(\.name) }, [
             ["toggle", "dependent"],
             ["grouped1", "grouped2"],
-            ["mode", "level", "note"],
+            ["mode", "level", "note"]
         ])
         assertNoLeaks(counter)
     }

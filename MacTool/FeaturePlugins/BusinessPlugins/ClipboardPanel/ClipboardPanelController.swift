@@ -324,13 +324,13 @@ public final class ClipboardPanelController: @unchecked Sendable {
                 details: .object(["entryID": .string(entryID.rawValue)])
             )
         }
-        lock.lock()
-        if isFavorite {
-            favoriteIDs.insert(entryID)
-        } else {
-            favoriteIDs.remove(entryID)
+        lock.withLock {
+            if isFavorite {
+                favoriteIDs.insert(entryID)
+            } else {
+                favoriteIDs.remove(entryID)
+            }
         }
-        lock.unlock()
     }
 
     // MARK: - 生命周期与采集
@@ -396,19 +396,20 @@ public final class ClipboardPanelController: @unchecked Sendable {
     /// 失效，等待在途记录任务收敛（过期记录只丢弃不写入）；
     /// 存储数据与收藏标记保留不清空。重复停用幂等无副作用。
     public func deactivate() async {
-        lock.lock()
-        let current = subscription
-        let wasVisible = panelVisibleFlag
-        let wasActive = activeFlag
-        subscription = nil
-        collectingFlag = false
-        activeFlag = false
-        panelVisibleFlag = false
-        lastChangeCountValue = nil
-        if wasActive || current != nil || wasVisible {
-            generationValue += 1
+        let (current, wasVisible) = lock.withLock { () -> (ClipboardPanelSubscription?, Bool) in
+            let current = subscription
+            let wasVisible = panelVisibleFlag
+            let wasActive = activeFlag
+            subscription = nil
+            collectingFlag = false
+            activeFlag = false
+            panelVisibleFlag = false
+            lastChangeCountValue = nil
+            if wasActive || current != nil || wasVisible {
+                generationValue += 1
+            }
+            return (current, wasVisible)
         }
-        lock.unlock()
 
         current?.cancel()
         if wasVisible {
@@ -421,10 +422,11 @@ public final class ClipboardPanelController: @unchecked Sendable {
     /// 等待全部在途记录任务收敛（确定性屏障，供测试手动推送后调用）。
     public func flushPendingRecordings() async {
         while true {
-            lock.lock()
-            let tasks = pendingRecordings
-            pendingRecordings.removeAll()
-            lock.unlock()
+            let tasks = lock.withLock { () -> [Task<Void, Never>] in
+                let tasks = pendingRecordings
+                pendingRecordings.removeAll()
+                return tasks
+            }
             if tasks.isEmpty { return }
             for task in tasks {
                 await task.value
@@ -491,9 +493,7 @@ public final class ClipboardPanelController: @unchecked Sendable {
     ) async throws -> [ClipboardPanelEntrySummary] {
         let entries = try await store.search(text: query)
         try ensureCurrentGeneration(generation, operationID: operationID)
-        lock.lock()
-        let favorites = favoriteIDs
-        lock.unlock()
+        let favorites = lock.withLock { favoriteIDs }
         let summaries = entries.map {
             ClipboardPanelEntrySummary.make(
                 entry: $0, isFavorite: favorites.contains($0.id)
@@ -520,9 +520,7 @@ public final class ClipboardPanelController: @unchecked Sendable {
     public func preparePaste(
         entryID: ClipboardEntryID, operationID: OperationID? = nil
     ) async throws -> ClipboardPanelPreparedPaste {
-        lock.lock()
-        let generation = generationValue
-        lock.unlock()
+        let generation = lock.withLock { generationValue }
         guard let entry = try await store.entry(id: entryID) else {
             throw PluginError.invalidState(
                 "剪贴板条目不存在：\(entryID.rawValue)",
@@ -616,29 +614,29 @@ public final class ClipboardPanelController: @unchecked Sendable {
     private func recordSnapshot(
         _ snapshot: ClipboardPanelSnapshot, generation: Int64
     ) async {
-        lock.lock()
-        let valid = generationValue == generation && activeFlag && collectingFlag
-        if !valid {
-            droppedLateCount += 1
-            lock.unlock()
-            return
+        let valid = lock.withLock { () -> Bool in
+            let valid = generationValue == generation && activeFlag && collectingFlag
+            if !valid {
+                droppedLateCount += 1
+            }
+            return valid
         }
-        lock.unlock()
+        guard valid else { return }
 
         do {
             let result = try await store.record(formats: snapshot.formats)
-            lock.lock()
-            recordedCount += 1
-            if !result.isNewEntry {
-                duplicateContentCount += 1
+            lock.withLock {
+                recordedCount += 1
+                if !result.isNewEntry {
+                    duplicateContentCount += 1
+                }
             }
-            lock.unlock()
         } catch {
-            lock.lock()
-            failedRecordingCountTotal += 1
-            lastFailureKindValue =
-                (error as? PluginError)?.kind?.rawValue ?? "unknown"
-            lock.unlock()
+            let failureKind = (error as? PluginError)?.kind?.rawValue ?? "unknown"
+            lock.withLock {
+                failedRecordingCountTotal += 1
+                lastFailureKindValue = failureKind
+            }
         }
     }
 

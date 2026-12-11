@@ -31,31 +31,28 @@ private final class FinderFakeActions: LongShotFinderFileActions, @unchecked Sen
     }
 
     func fail(path: String, with error: PluginError) {
-        lock.lock()
+        let lockGuard2 = LockGuardBox(lock)
         failures[path] = error
-        lock.unlock()
     }
 
     func failGenerically(path: String) {
-        lock.lock()
+        let lockGuard1 = LockGuardBox(lock)
         genericFailurePaths.insert(path)
-        lock.unlock()
     }
 
     private func perform(
         file: LongShotFinderFileReference, action: String
     ) async throws {
-        lock.lock()
+        lock.withLock {
         callsStorage.append("\(file.relativePath)|\(action)")
-        lock.unlock()
+        }
         if let barrier, file.relativePath == gatedPath {
             try await barrier.arriveAndWait(at: "finder-in-flight")
         }
         if Task.isCancelled { throw CancellationError() }
-        lock.lock()
-        let injected = failures[file.relativePath]
-        let isGeneric = genericFailurePaths.contains(file.relativePath)
-        lock.unlock()
+        let (injected, isGeneric) = lock.withLock {
+            (failures[file.relativePath], genericFailurePaths.contains(file.relativePath))
+        }
         if let injected { throw injected }
         if isGeneric { throw InjectedGenericError() }
     }

@@ -30,6 +30,7 @@ final class VoiceInputPlatformTests: XCTestCase {
             NoopDeadlineHandle()
         }
     }
+
     private struct NoopDeadlineHandle: OperationDeadlineHandle {
         func cancel() {}
     }
@@ -125,7 +126,7 @@ final class VoiceInputPlatformTests: XCTestCase {
             "grantedCapabilities": ["input.post", "bluetooth.access", "audio.output", "keychain.write"],
             "pluginID": pluginID,
             "schemaVersion": 1,
-            "updatedAtMilliseconds": Int64(1_700_000_000_000),
+            "updatedAtMilliseconds": Int64(1_700_000_000_000)
         ]
         let payload: [String: Any] = ["records": [record], "schemaVersion": 1]
         let data = try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])

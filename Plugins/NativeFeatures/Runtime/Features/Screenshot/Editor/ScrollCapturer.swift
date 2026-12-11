@@ -6,7 +6,9 @@
 import AppKit
 import Vision
 
-final class ScrollCapturer {
+/// 帧状态仅在 captureQueue 上访问；onPreviewUpdated 由持有者在主线程设置、
+/// 主队列回调读取，故按 @unchecked Sendable 处理（既有队列 confinement 不变）。
+final class ScrollCapturer: @unchecked Sendable {
     private struct ImageFormat {
         let bitsPerComponent: Int
         let bitsPerPixel: Int
@@ -93,6 +95,7 @@ final class ScrollCapturer {
     }
 
     func stopAndStitch(completion: @escaping (NSImage?) -> Void) {
+        let boxedCompletion = CallbackBox(call: completion)
         captureQueue.async {
             var result: NSImage?
 
@@ -102,7 +105,7 @@ final class ScrollCapturer {
             guard !self.frames.isEmpty else {
                 result = nil
                 DispatchQueue.main.async {
-                    completion(result)
+                    boxedCompletion.call(result)
                 }
                 return
             }
@@ -110,7 +113,7 @@ final class ScrollCapturer {
             if self.frames.count == 1 {
                 result = self.frames[0].image
                 DispatchQueue.main.async {
-                    completion(result)
+                    boxedCompletion.call(result)
                 }
                 return
             }
@@ -118,7 +121,7 @@ final class ScrollCapturer {
             result = self.stitchAcceptedFrames()
 
             DispatchQueue.main.async {
-                completion(result)
+                boxedCompletion.call(result)
             }
         }
     }

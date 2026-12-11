@@ -1,7 +1,7 @@
-import Foundation
+import AppKit
 import AVFoundation
 import CoreAudio
-import AppKit
+import Foundation
 
 /// Only the sink's serial queue calls the output. No microphone input is opened.
 protocol AudioOutput: AnyObject {
@@ -40,14 +40,17 @@ final class EngineAudioOutput: AudioOutput, @unchecked Sendable {
             self.flagsLock.lock(); self.sleeping = false; self.invalidated = true; self.flagsLock.unlock()
         })
     }
+
     deinit {
         if let engineObserver { NotificationCenter.default.removeObserver(engineObserver) }
         for token in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(token) }
     }
+
     var isRunning: Bool {
         flagsLock.lock(); let valid = !invalidated && !sleeping; flagsLock.unlock()
         return valid && engine.isRunning && player.isPlaying
     }
+
     func start(matching name: String) throws {
         flagsLock.lock(); let asleep = sleeping; flagsLock.unlock()
         guard !asleep else { throw SinkError.bindFailed("电脑休眠中") }
@@ -67,6 +70,7 @@ final class EngineAudioOutput: AudioOutput, @unchecked Sendable {
         try engine.start(); player.play()
         try validate()
     }
+
     func validate() throws {
         var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyDeviceIsAlive,
             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
@@ -80,6 +84,7 @@ final class EngineAudioOutput: AudioOutput, @unchecked Sendable {
             try assertBinding()
         }
     }
+
     private func currentDeviceID() -> AudioDeviceID? {
         guard let unit = engine.outputNode.audioUnit else { return nil }
         var value = AudioDeviceID(0); var size = UInt32(MemoryLayout<AudioDeviceID>.size)
@@ -87,6 +92,7 @@ final class EngineAudioOutput: AudioOutput, @unchecked Sendable {
                                    kAudioUnitScope_Global, 0, &value, &size) == noErr else { return nil }
         return value
     }
+
     private func assertBinding() throws {
         guard let unit = engine.outputNode.audioUnit else {
             throw SinkError.bindFailed("输出节点无 audioUnit")
@@ -100,6 +106,7 @@ final class EngineAudioOutput: AudioOutput, @unchecked Sendable {
         }
         Log.line("[audio] 检测到输出被改绑，已恢复 → \(route)")
     }
+
     func schedule(_ samples: [Int16], completion: @escaping @Sendable () -> Void) throws {
         guard !samples.isEmpty else { completion(); return }
         guard isRunning, let buffer = AVAudioPCMBuffer(pcmFormat: format,
@@ -113,15 +120,18 @@ final class EngineAudioOutput: AudioOutput, @unchecked Sendable {
         }
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in completion() }
     }
+
     func abortPlayback() {
         player.stop()
         if engine.isRunning { player.play() }
     }
+
     func shutdown() {
         if let token = engineObserver { NotificationCenter.default.removeObserver(token); engineObserver = nil }
         player.stop(); engine.stop(); engine.reset()
         device = 0
     }
+
     private func selectOutputDevice(substr: String) throws -> AudioDeviceID {
         var deviceID = try findOutputDevice(substr: substr.lowercased())
         guard let unit = engine.outputNode.audioUnit else {
@@ -170,7 +180,7 @@ final class EngineAudioOutput: AudioOutput, @unchecked Sendable {
             mSelector: kAudioDevicePropertyDeviceNameCFString,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain)
-        var name: Unmanaged<CFString>? = nil
+        var name: Unmanaged<CFString>?
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         guard AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &name) == noErr else { return nil }
         return name?.takeRetainedValue() as String?
@@ -193,7 +203,6 @@ final class EngineAudioOutput: AudioOutput, @unchecked Sendable {
             raw.bindMemory(to: AudioBufferList.self, capacity: 1))
         return list.reduce(0) { $0 + Int($1.mNumberChannels) }
     }
-
 }
 
 enum SinkError: Error, CustomStringConvertible {

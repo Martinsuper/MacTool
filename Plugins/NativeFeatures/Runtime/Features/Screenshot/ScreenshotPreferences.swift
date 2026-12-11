@@ -455,8 +455,11 @@ private struct AppleScreenshotTranslator: View {
         }
         .translationTask(configuration) { session in
             do {
-                let response = try await session.translate(text)
-                translation = response.targetText
+                let box = SessionBox(session: session)
+                let translatedText = try await Task { @MainActor in
+                    try await box.session.translate(text).targetText
+                }.value
+                translation = translatedText
             } catch is CancellationError {
             } catch let failure {
                 error = failure.localizedDescription

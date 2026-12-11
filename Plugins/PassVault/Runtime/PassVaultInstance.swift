@@ -107,12 +107,12 @@ final class PassVaultInstance: PluginModule, NativePlugin {
         PluginManagementDescriptor(
             status: [
                 .init(key: "vault", label: "保险库",
-                      value: needsSetup ? "尚未创建" : (bridge != nil ? "已打开" : "未打开")),
+                      value: needsSetup ? "尚未创建" : (bridge != nil ? "已打开" : "未打开"))
             ],
             actions: [
                 .init(key: "unlock", title: "解锁保险库"),
                 .init(key: "lock", title: "锁定保险库", needsConfirmation: true),
-                .init(key: "syncNow", title: "立即同步"),
+                .init(key: "syncNow", title: "立即同步")
             ]
         )
     }

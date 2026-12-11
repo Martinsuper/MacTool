@@ -2,6 +2,7 @@
 //  Adapted from capcap (https://github.com/realskyrin/capcap) — MIT License
 //  Copyright (c) 2026 realskyrin
 import Foundation
+import os
 
 /// Resolves UI strings from the per-language `.lproj` bundles shipped inside
 /// `capcap.app/Contents/Resources/`.
@@ -16,10 +17,11 @@ enum Localizer {
     private static let missing = "\u{0}capcap.l10n.missing\u{0}"
 
     /// (language, resolved bundle) — recomputed only when the language changes.
-    private static var cache: (lang: AppLanguage, bundle: Bundle)?
+    /// 文案查询可能发生在任意线程，缓存以公平锁保护读写。
+    private static let cacheLock = OSAllocatedUnfairLock<(lang: AppLanguage, bundle: Bundle)?>(initialState: nil)
 
     private static func bundle(for lang: AppLanguage) -> Bundle {
-        if let cache, cache.lang == lang { return cache.bundle }
+        if let cached = cacheLock.withLock({ $0 }), cached.lang == lang { return cached.bundle }
         let resolved: Bundle
         if let path = Bundle.main.path(forResource: lang.lprojName, ofType: "lproj"),
            let lproj = Bundle(path: path) {
@@ -30,7 +32,7 @@ enum Localizer {
             // Running unbundled (e.g. `swift run`) — no .lproj on disk.
             resolved = .main
         }
-        cache = (lang, resolved)
+        cacheLock.withLock { $0 = (lang, resolved) }
         return resolved
     }
 

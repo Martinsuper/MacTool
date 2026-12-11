@@ -662,7 +662,7 @@ private final class LoopbackSelfSignedDelegate: NSObject, URLSessionDelegate, @u
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let host = challenge.protectionSpace.host
         if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
-           (host == "127.0.0.1" || host == "localhost" || host == "::1"),
+           host == "127.0.0.1" || host == "localhost" || host == "::1",
            let trust = challenge.protectionSpace.serverTrust {
             completionHandler(.useCredential, URLCredential(trust: trust))
             return

@@ -10,6 +10,7 @@ import QuartzCore
 
 /// Retains one already-committed full-screen surface per display so a capture
 /// trigger never has to wait for WindowServer to allocate a cold surface.
+@MainActor
 final class OverlayPanelPool {
     private struct PanelLease {
         let displayID: CGDirectDisplayID

@@ -163,15 +163,13 @@ private final class T56RecordingDiagnostics: PluginPlatformDiagnosticsSink,
     private var recordedEvents: [PluginPlatformDiagnosticEvent] = []
 
     var events: [PluginPlatformDiagnosticEvent] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard1 = LockGuardBox(lock)
         return recordedEvents
     }
 
     func record(_ event: PluginPlatformDiagnosticEvent) {
-        lock.lock()
+        let lockGuard108 = LockGuardBox(lock)
         recordedEvents.append(event)
-        lock.unlock()
     }
 
     func contains(stage: PluginPlatformDiagnosticStage, pluginID: String? = nil) -> Bool {
@@ -195,8 +193,7 @@ private final class T56CountingOperationObserver:
     }
 
     func committedSnapshots() -> [OperationTerminalSnapshot] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard2 = LockGuardBox(lock)
         return committed
     }
 
@@ -209,9 +206,8 @@ private final class T56CountingOperationObserver:
     }
 
     func operationDidCommitTerminal(_ snapshot: OperationTerminalSnapshot) {
-        lock.lock()
+        let lockGuard107 = LockGuardBox(lock)
         committed.append(snapshot)
-        lock.unlock()
         counter.release(.task, identifier: snapshot.operationID.rawValue)
     }
 }
@@ -263,8 +259,7 @@ private final class T56OperationIDGenerator: @unchecked Sendable {
     private var count = 0
 
     func next() throws -> OperationID {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard3 = LockGuardBox(lock)
         count += 1
         return try OperationID("op-\(count)")
     }
@@ -336,20 +331,17 @@ private final class T56FakeHealthChecker:
 
     var healthy: Bool {
         get {
-            lock.lock()
-            defer { lock.unlock() }
+            let lockGuard4 = LockGuardBox(lock)
             return healthyStorage
         }
         set {
-            lock.lock()
-            defer { lock.unlock() }
+            let lockGuard5 = LockGuardBox(lock)
             healthyStorage = newValue
         }
     }
 
     var callCount: Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard6 = LockGuardBox(lock)
         return callCountStorage
     }
 
@@ -358,10 +350,9 @@ private final class T56FakeHealthChecker:
         manifest: PluginManifest,
         record: ManagedPluginRecord
     ) async throws {
-        lock.lock()
+        let lockGuard106 = LockGuardBox(lock)
         callCountStorage += 1
         let currentHealthy = healthyStorage
-        lock.unlock()
         if !currentHealthy {
             throw PluginError.invalidState("更新后健康检查失败，拒绝提交")
         }
@@ -376,21 +367,18 @@ private final class T56CrashCheckpointDouble:
 
     var target: PluginUpdateCrashCheckpoint? {
         get {
-            lock.lock()
-            defer { lock.unlock() }
+            let lockGuard7 = LockGuardBox(lock)
             return targetStorage
         }
         set {
-            lock.lock()
-            defer { lock.unlock() }
+            let lockGuard8 = LockGuardBox(lock)
             targetStorage = newValue
         }
     }
 
     func reachedUpdateCheckpoint(_ checkpoint: PluginUpdateCrashCheckpoint) throws {
-        lock.lock()
+        let lockGuard105 = LockGuardBox(lock)
         let currentTarget = targetStorage
-        lock.unlock()
         if currentTarget == checkpoint {
             throw PluginUpdateCrashSignal(checkpoint: checkpoint)
         }
@@ -404,15 +392,13 @@ private final class T56RecordingCredentialPurge:
     private var callsStorage: [String] = []
 
     var calls: [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard9 = LockGuardBox(lock)
         return callsStorage
     }
 
     func purgeCredentials(for pluginID: PluginID) async throws {
-        lock.lock()
+        let lockGuard104 = LockGuardBox(lock)
         callsStorage.append(pluginID.rawValue)
-        lock.unlock()
     }
 }
 
@@ -423,15 +409,13 @@ private final class T56RecordingSettingsPurge:
     private var callsStorage: [String] = []
 
     var calls: [String] {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard10 = LockGuardBox(lock)
         return callsStorage
     }
 
     func purgeSettings(for pluginID: PluginID) async throws {
-        lock.lock()
+        let lockGuard103 = LockGuardBox(lock)
         callsStorage.append(pluginID.rawValue)
-        lock.unlock()
     }
 }
 
@@ -441,21 +425,18 @@ private final class T56ExternalAdapterBox: @unchecked Sendable {
     private var stored: TextToolsExternalSessionAdapter?
 
     func store(_ adapter: TextToolsExternalSessionAdapter) {
-        lock.lock()
+        let lockGuard102 = LockGuardBox(lock)
         stored = adapter
-        lock.unlock()
     }
 
     func load() -> TextToolsExternalSessionAdapter? {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard11 = LockGuardBox(lock)
         return stored
     }
 
     func clear() {
-        lock.lock()
+        let lockGuard101 = LockGuardBox(lock)
         stored = nil
-        lock.unlock()
     }
 }
 
@@ -465,8 +446,7 @@ private final class T56ExternalSessionSequence: @unchecked Sendable {
     private var count = 0
 
     func next() -> Int {
-        lock.lock()
-        defer { lock.unlock() }
+        let lockGuard12 = LockGuardBox(lock)
         count += 1
         return count
     }

@@ -469,14 +469,17 @@ public actor TextToolsExternalSessionAdapter: ExternalPluginSessionProtocol {
     public func setInboundRequestHandler(
         _ method: String, _ handler: ExternalInboundRequestHandler?
     ) async {
-        let wrapped: RPCRequestHandler? = handler.map { handler in
-            { request in
+        let wrapped: RPCRequestHandler?
+        if let handler {
+            wrapped = { request in
                 do {
                     return try await handler(request.params)
                 } catch let pluginError as PluginError {
                     throw try Self.rpcFailure(from: pluginError)
                 }
             }
+        } else {
+            wrapped = nil
         }
         await channel.setRequestHandler(method, wrapped)
     }
@@ -573,8 +576,9 @@ private final class TextToolsExternalOutputBox: @unchecked Sendable {
 /// 直接启动（不经 shell）到 `TemporaryPluginStorage` 中的副本。
 public enum TextToolsExternalProcessBuilder {
     private static let lock = NSLock()
-    private static var cachedBinaryURL: URL?
-    private static var sharedBuildDirectory: URL?
+    // 缓存读写均经 lock 保护。
+    nonisolated(unsafe) private static var cachedBinaryURL: URL?
+    nonisolated(unsafe) private static var sharedBuildDirectory: URL?
 
     /// 子进程入口源码（嵌入字符串写入临时工程；本测试目标不出现
     /// 顶层 `@main`，避免与 MacToolPlatformTests 链接冲突）。

@@ -49,7 +49,6 @@ enum VoiceInputPluginMain {
         }
         app.run()
     }
-
 }
 
 /// TCC 归属说明（阶段二实测定性）：宿主以 Foundation.Process 直接 exec 入口时，

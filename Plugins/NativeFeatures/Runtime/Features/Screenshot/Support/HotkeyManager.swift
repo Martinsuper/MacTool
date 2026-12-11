@@ -7,8 +7,10 @@ import Carbon
 //  Copyright (c) 2026 realskyrin
 import Cocoa
 
+@MainActor
 final class HotkeyManager { // swiftlint:disable:this type_body_length
-    static let shared = HotkeyManager()
+    // 纯配置读取（current*Hotkey）可任意线程调用，单例引用故 nonisolated(unsafe)。
+    nonisolated(unsafe) static let shared = HotkeyManager()
 
     private(set) var isRecording: Bool = false
 
@@ -70,32 +72,11 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
     private static let finderUploadHotKeyID: UInt32 = 17
     private static let quickPinHotKeyID: UInt32 = 18
 
-    private init() {}
+    nonisolated private init() {}
 
-    deinit {
-        unregister()
-        unregisterCountdown()
-        unregisterQuickPin()
-        unregisterSelectedImagePin()
-        unregisterClipboardImagePin()
-        unregisterClipboardTextPin()
-        unregisterSelectedImageEdit()
-        unregisterClipboardImageEdit()
-        unregisterTextRecognition()
-        unregisterCopyImageText()
-        unregisterScreenshotTranslation()
-        unregisterRecord()
-        unregisterImageMerge()
-        unregisterFinderUpload()
-        unregisterFullScreenScreenshot()
-        unregisterColorPicker()
-        unregisterHistoryPanel()
-        unregisterHistoryPreview()
-        if let handler = eventHandlerRef {
-            RemoveEventHandler(handler)
-            eventHandlerRef = nil
-        }
-    }
+    // 无 deinit 清理：本类为 private init 的进程级单例（shared），生命周期
+    // 与进程一致；Carbon 热键在进程退出时由系统回收，显式注销无实际触发场景，
+    // 且 @MainActor 隔离下 deinit 无法安全调用隔离方法。
 
     // MARK: - Registration
 
@@ -581,7 +562,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
 
     /// Returns the (keyCode, modifiers) for the countdown variant — user hotkey + ⌥.
     /// Returns nil if no custom hotkey is set or the saved hotkey already contains ⌥.
-    func currentCountdownHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentCountdownHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard let (kc, mods) = currentHotkey() else { return nil }
         if mods & UInt32(optionKey) != 0 { return nil }
         return (kc, mods | UInt32(optionKey))
@@ -622,7 +603,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
     // MARK: - Stored hotkey accessors
 
     /// Returns (keyCode, carbonModifiers) for the saved hotkey, or nil if none/invalid.
-    func currentHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomScreenshotHotkey else { return nil }
         let kc = UInt32(SCDefaults.screenshotHotkeyKeyCode)
         let mods = UInt32(SCDefaults.screenshotHotkeyModifiers)
@@ -637,7 +618,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
         return modifierString(mods) + keyString(kc)
     }
 
-    func currentQuickPinHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentQuickPinHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomQuickPinHotkey else { return nil }
         let kc = UInt32(SCDefaults.quickPinHotkeyKeyCode)
         let mods = UInt32(SCDefaults.quickPinHotkeyModifiers)
@@ -652,7 +633,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
 
     /// Returns (keyCode, carbonModifiers) for the saved selected-image pin
     /// hotkey, or nil.
-    func currentSelectedImagePinHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentSelectedImagePinHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomSelectedImagePinHotkey else { return nil }
         let kc = UInt32(SCDefaults.selectedImagePinHotkeyKeyCode)
         let mods = UInt32(SCDefaults.selectedImagePinHotkeyModifiers)
@@ -670,7 +651,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
 
     /// Returns (keyCode, carbonModifiers) for the saved clipboard-image pin
     /// hotkey, or nil.
-    func currentClipboardImagePinHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentClipboardImagePinHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomClipboardImagePinHotkey else { return nil }
         let kc = UInt32(SCDefaults.clipboardImagePinHotkeyKeyCode)
         let mods = UInt32(SCDefaults.clipboardImagePinHotkeyModifiers)
@@ -688,7 +669,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
 
     /// Returns (keyCode, carbonModifiers) for the saved clipboard-text pin
     /// hotkey, or nil.
-    func currentClipboardTextPinHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentClipboardTextPinHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomClipboardTextPinHotkey else { return nil }
         let kc = UInt32(SCDefaults.clipboardTextPinHotkeyKeyCode)
         let mods = UInt32(SCDefaults.clipboardTextPinHotkeyModifiers)
@@ -706,7 +687,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
 
     /// Returns (keyCode, carbonModifiers) for the saved selected-image edit
     /// hotkey, or nil when the user hasn't bound one.
-    func currentSelectedImageEditHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentSelectedImageEditHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomSelectedImageEditHotkey else { return nil }
         let kc = UInt32(SCDefaults.selectedImageEditHotkeyKeyCode)
         let mods = UInt32(SCDefaults.selectedImageEditHotkeyModifiers)
@@ -722,7 +703,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
 
     /// Returns (keyCode, carbonModifiers) for the saved clipboard-image edit
     /// hotkey, or nil when the user hasn't bound one.
-    func currentClipboardImageEditHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentClipboardImageEditHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomClipboardImageEditHotkey else { return nil }
         let kc = UInt32(SCDefaults.clipboardImageEditHotkeyKeyCode)
         let mods = UInt32(SCDefaults.clipboardImageEditHotkeyModifiers)
@@ -738,7 +719,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
 
     /// Returns (keyCode, carbonModifiers) for the saved text-recognition
     /// hotkey, or nil when the user hasn't bound one.
-    func currentTextRecognitionHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentTextRecognitionHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomTextRecognitionHotkey else { return nil }
         let kc = UInt32(SCDefaults.textRecognitionHotkeyKeyCode)
         let mods = UInt32(SCDefaults.textRecognitionHotkeyModifiers)
@@ -754,7 +735,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
 
     /// Returns (keyCode, carbonModifiers) for the saved copy-image-text
     /// hotkey, or nil when the user hasn't bound one.
-    func currentCopyImageTextHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentCopyImageTextHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomCopyImageTextHotkey else { return nil }
         let kc = UInt32(SCDefaults.copyImageTextHotkeyKeyCode)
         let mods = UInt32(SCDefaults.copyImageTextHotkeyModifiers)
@@ -770,7 +751,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
 
     /// Returns (keyCode, carbonModifiers) for the saved screenshot-translation
     /// hotkey, or nil when the user hasn't bound one.
-    func currentScreenshotTranslationHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentScreenshotTranslationHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomScreenshotTranslationHotkey else { return nil }
         let kc = UInt32(SCDefaults.screenshotTranslationHotkeyKeyCode)
         let mods = UInt32(SCDefaults.screenshotTranslationHotkeyModifiers)
@@ -785,7 +766,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
     }
 
     /// Returns (keyCode, carbonModifiers) for the saved recording hotkey.
-    func currentRecordHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentRecordHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomRecordHotkey else { return nil }
         let kc = UInt32(SCDefaults.recordHotkeyKeyCode)
         let mods = UInt32(SCDefaults.recordHotkeyModifiers)
@@ -800,7 +781,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
     }
 
     /// Returns (keyCode, carbonModifiers) for the saved image-merge hotkey.
-    func currentImageMergeHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentImageMergeHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomImageMergeHotkey else { return nil }
         let kc = UInt32(SCDefaults.imageMergeHotkeyKeyCode)
         let mods = UInt32(SCDefaults.imageMergeHotkeyModifiers)
@@ -815,7 +796,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
     }
 
     /// Returns (keyCode, carbonModifiers) for the file upload hotkey.
-    func currentFinderUploadHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentFinderUploadHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomFinderUploadHotkey else { return nil }
         let kc = UInt32(SCDefaults.finderUploadHotkeyKeyCode)
         let mods = UInt32(SCDefaults.finderUploadHotkeyModifiers)
@@ -830,7 +811,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
 
     /// Returns (keyCode, carbonModifiers) for the saved full-screen screenshot
     /// hotkey.
-    func currentFullScreenScreenshotHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentFullScreenScreenshotHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomFullScreenScreenshotHotkey else { return nil }
         let kc = UInt32(SCDefaults.fullScreenScreenshotHotkeyKeyCode)
         let mods = UInt32(SCDefaults.fullScreenScreenshotHotkeyModifiers)
@@ -845,7 +826,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
     }
 
     /// Returns (keyCode, carbonModifiers) for the saved color-picker hotkey.
-    func currentColorPickerHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentColorPickerHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomColorPickerHotkey else { return nil }
         let kc = UInt32(SCDefaults.colorPickerHotkeyKeyCode)
         let mods = UInt32(SCDefaults.colorPickerHotkeyModifiers)
@@ -860,7 +841,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
     }
 
     /// Returns (keyCode, carbonModifiers) for the saved history panel hotkey.
-    func currentHistoryPanelHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentHistoryPanelHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomHistoryPanelHotkey else { return nil }
         let kc = UInt32(SCDefaults.historyPanelHotkeyKeyCode)
         let mods = UInt32(SCDefaults.historyPanelHotkeyModifiers)
@@ -880,7 +861,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
     /// Bare (no-modifier) values are allowed here — the clipboard hotkey is
     /// matched locally against keyDown events inside the editor, not registered
     /// as a global Carbon hotkey, so it won't intercept ordinary typing.
-    func currentClipboardHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
+    nonisolated func currentClipboardHotkey() -> (keyCode: UInt32, modifiers: UInt32)? {
         guard SCDefaults.hasCustomClipboardHotkey else { return nil }
         let kc = UInt32(SCDefaults.clipboardHotkeyKeyCode)
         let mods = UInt32(SCDefaults.clipboardHotkeyModifiers)
@@ -896,14 +877,14 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
     /// Returns true when the given keyDown event matches the user's
     /// copy-to-clipboard hotkey. Returns false when no custom hotkey is set —
     /// the default (double-tap ⌘) is detected via `KeyMonitor`, not keyDown.
-    static func eventMatchesClipboardHotkey(_ event: NSEvent) -> Bool {
+    nonisolated static func eventMatchesClipboardHotkey(_ event: NSEvent) -> Bool {
         guard let (kc, m) = HotkeyManager.shared.currentClipboardHotkey() else { return false }
         return matches(event: event, keyCode: kc, modifiers: m)
     }
 
     /// Returns (keyCode, carbonModifiers) for the save-to-file hotkey. Falls
     /// back to ⌘S when the user hasn't bound a custom one.
-    func currentFileSaveHotkey() -> (keyCode: UInt32, modifiers: UInt32) {
+    nonisolated func currentFileSaveHotkey() -> (keyCode: UInt32, modifiers: UInt32) {
         if SCDefaults.hasCustomFileSaveHotkey {
             return (UInt32(SCDefaults.fileSaveHotkeyKeyCode),
                     UInt32(SCDefaults.fileSaveHotkeyModifiers))
@@ -919,12 +900,12 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
 
     /// Returns true when the given keyDown event matches the save-to-file
     /// hotkey (custom or the ⌘S default).
-    static func eventMatchesFileSaveHotkey(_ event: NSEvent) -> Bool {
+    nonisolated static func eventMatchesFileSaveHotkey(_ event: NSEvent) -> Bool {
         let (kc, m) = HotkeyManager.shared.currentFileSaveHotkey()
         return matches(event: event, keyCode: kc, modifiers: m)
     }
 
-    func currentPreviousHistoryImageHotkey() -> (keyCode: UInt32, modifiers: UInt32) {
+    nonisolated func currentPreviousHistoryImageHotkey() -> (keyCode: UInt32, modifiers: UInt32) {
         if SCDefaults.hasCustomPreviousHistoryImageHotkey {
             return (UInt32(SCDefaults.previousHistoryImageHotkeyKeyCode),
                     UInt32(SCDefaults.previousHistoryImageHotkeyModifiers))
@@ -937,12 +918,12 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
         return modifierString(mods) + keyString(kc)
     }
 
-    static func eventMatchesPreviousHistoryImageHotkey(_ event: NSEvent) -> Bool {
+    nonisolated static func eventMatchesPreviousHistoryImageHotkey(_ event: NSEvent) -> Bool {
         let (kc, m) = HotkeyManager.shared.currentPreviousHistoryImageHotkey()
         return matches(event: event, keyCode: kc, modifiers: m)
     }
 
-    func currentNextHistoryImageHotkey() -> (keyCode: UInt32, modifiers: UInt32) {
+    nonisolated func currentNextHistoryImageHotkey() -> (keyCode: UInt32, modifiers: UInt32) {
         if SCDefaults.hasCustomNextHistoryImageHotkey {
             return (UInt32(SCDefaults.nextHistoryImageHotkeyKeyCode),
                     UInt32(SCDefaults.nextHistoryImageHotkeyModifiers))
@@ -955,12 +936,12 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
         return modifierString(mods) + keyString(kc)
     }
 
-    static func eventMatchesNextHistoryImageHotkey(_ event: NSEvent) -> Bool {
+    nonisolated static func eventMatchesNextHistoryImageHotkey(_ event: NSEvent) -> Bool {
         let (kc, m) = HotkeyManager.shared.currentNextHistoryImageHotkey()
         return matches(event: event, keyCode: kc, modifiers: m)
     }
 
-    static func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
+    nonisolated static func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
         let activeMask: NSEvent.ModifierFlags = [.command, .shift, .option, .control]
         let mods = flags.intersection(activeMask)
         var carbonMods: UInt32 = 0
@@ -971,7 +952,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
         return carbonMods
     }
 
-    private static func matches(event: NSEvent, keyCode: UInt32, modifiers: UInt32) -> Bool {
+    nonisolated static func matches(event: NSEvent, keyCode: UInt32, modifiers: UInt32) -> Bool {
         UInt32(event.keyCode) == keyCode
             && carbonModifiers(from: event.modifierFlags) == modifiers
     }
@@ -1011,9 +992,9 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
     /// Assigning the screenshot hotkey also redefines the derived countdown
     /// hotkey (screenshot + ⌥), so for that slot the ⌥ variant is checked
     /// against other global hotkeys as well.
-    func hotkeyConflictMessage(forKeyCode keyCode: UInt32,
-                               modifiers: UInt32,
-                               assigningTo slot: HotkeySlot? = nil) -> String? {
+    nonisolated func hotkeyConflictMessage(forKeyCode keyCode: UInt32,
+                                           modifiers: UInt32,
+                                           assigningTo slot: HotkeySlot? = nil) -> String? {
         if slot != .screenshot {
             if let (kc, m) = currentHotkey(), kc == keyCode, m == modifiers {
                 return L10n.shortcutConflictScreenshot
@@ -1314,7 +1295,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
 
     // MARK: - Keycode helpers
 
-    static func isFunctionKey(_ keyCode: UInt32) -> Bool {
+    nonisolated static func isFunctionKey(_ keyCode: UInt32) -> Bool {
         let codes: Set<UInt32> = [
             UInt32(kVK_F1), UInt32(kVK_F2), UInt32(kVK_F3), UInt32(kVK_F4),
             UInt32(kVK_F5), UInt32(kVK_F6), UInt32(kVK_F7), UInt32(kVK_F8),
@@ -1325,7 +1306,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
         return codes.contains(keyCode)
     }
 
-    static func modifierString(_ m: UInt32) -> String {
+    nonisolated static func modifierString(_ m: UInt32) -> String {
         var s = ""
         if m & UInt32(controlKey) != 0 { s += "\u{2303}" }
         if m & UInt32(optionKey) != 0 { s += "\u{2325}" }
@@ -1334,7 +1315,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
         return s
     }
 
-    static func keyString(_ keyCode: UInt32) -> String {
+    nonisolated static func keyString(_ keyCode: UInt32) -> String {
         if let mapped = keyMap[keyCode] { return mapped }
         return "Key \(keyCode)"
     }
@@ -1459,7 +1440,7 @@ final class HotkeyManager { // swiftlint:disable:this type_body_length
         UInt32(kVK_PageUp): "\u{F72C}", UInt32(kVK_PageDown): "\u{F72D}"
     ]
 
-    private static let keyMap: [UInt32: String] = [
+    nonisolated(unsafe) private static let keyMap: [UInt32: String] = [
         UInt32(kVK_ANSI_A): "A", UInt32(kVK_ANSI_B): "B", UInt32(kVK_ANSI_C): "C",
         UInt32(kVK_ANSI_D): "D", UInt32(kVK_ANSI_E): "E", UInt32(kVK_ANSI_F): "F",
         UInt32(kVK_ANSI_G): "G", UInt32(kVK_ANSI_H): "H", UInt32(kVK_ANSI_I): "I",

@@ -30,11 +30,11 @@ final class PluginMenuBuilderTests: XCTestCase {
             sections: [
                 PluginMenuSection(location: "native-alpha", entries: [
                     try entry(plugin: alpha, command: alpha + ".open", title: "开始 Alpha…", location: "native-alpha"),
-                    try entry(plugin: alpha, command: alpha + ".editor", title: "Alpha 编辑器…", location: "native-alpha"),
+                    try entry(plugin: alpha, command: alpha + ".editor", title: "Alpha 编辑器…", location: "native-alpha")
                 ]),
                 PluginMenuSection(location: "tools", entries: [
-                    try entry(plugin: beta, command: beta + ".open", title: "打开 Beta", location: "tools"),
-                ]),
+                    try entry(plugin: beta, command: beta + ".open", title: "打开 Beta", location: "tools")
+                ])
             ],
             diagnostics: PluginMenuDiagnostics()
         )
@@ -44,7 +44,7 @@ final class PluginMenuBuilderTests: XCTestCase {
         XCTAssertEqual(groups.map { $0.pluginID.rawValue }, [alpha, beta])
         XCTAssertEqual(groups.map { $0.entries.map(\.title) }, [
             ["开始 Alpha…", "Alpha 编辑器…"],
-            ["打开 Beta"],
+            ["打开 Beta"]
         ])
     }
 
@@ -55,11 +55,11 @@ final class PluginMenuBuilderTests: XCTestCase {
             sections: [
                 PluginMenuSection(location: "tools", entries: [
                     try entry(plugin: alpha, command: alpha + ".open", title: "打开 Alpha", location: "tools"),
-                    try entry(plugin: beta, command: beta + ".open", title: "打开 Beta", location: "tools"),
+                    try entry(plugin: beta, command: beta + ".open", title: "打开 Beta", location: "tools")
                 ]),
                 PluginMenuSection(location: "widgets", entries: [
-                    try entry(plugin: alpha, command: alpha + ".settings", title: "Alpha 设置…", location: "widgets"),
-                ]),
+                    try entry(plugin: alpha, command: alpha + ".settings", title: "Alpha 设置…", location: "widgets")
+                ])
             ],
             diagnostics: PluginMenuDiagnostics()
         )
@@ -315,7 +315,7 @@ final class PluginMenuBuilderTests: XCTestCase {
             .init(key: "quotaGPT", label: "GPT 额度", value: "剩余 42%", fraction: 0.42,
                   fractions: [0.8, 0.42, -1], fractionLabels: ["5 小时", "7 天", "30 天"]),
             .init(key: "quotaGo", label: "OpenCode Go 额度", value: "剩余 62%",
-                  fractions: [0.62, 0.88]),
+                  fractions: [0.62, 0.88])
         ])
         let items = PluginMenuBuilder.makeStatusDetailItems(displayName: "语音输入", descriptor: descriptor)
         // 单条自定义视图项承载全部分组；无分层行（quota 总览行）不入明细。
@@ -327,12 +327,12 @@ final class PluginMenuBuilderTests: XCTestCase {
         XCTAssertEqual(view?.sections, [
             StatusDetailMenuView.Section(title: "GPT 额度", layers: [
                 .init(label: "5 小时", fraction: 0.8),
-                .init(label: "7 天", fraction: 0.42),
+                .init(label: "7 天", fraction: 0.42)
             ]),
             StatusDetailMenuView.Section(title: "OpenCode Go 额度", layers: [
                 .init(label: "第1层", fraction: 0.62),
-                .init(label: "第2层", fraction: 0.88),
-            ]),
+                .init(label: "第2层", fraction: 0.88)
+            ])
         ])
         // 无描述/无分层行时不渲染明细段。
         XCTAssertTrue(PluginMenuBuilder.makeStatusDetailItems(displayName: "x", descriptor: nil).isEmpty)

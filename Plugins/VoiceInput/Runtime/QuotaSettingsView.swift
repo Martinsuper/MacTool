@@ -224,4 +224,3 @@ struct MenuBarQuotaCard: View {
         .frame(maxWidth: .infinity)
     }
 }
-

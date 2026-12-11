@@ -65,6 +65,7 @@ targets:
     platform: macOS
     settings:
       base:
+        SWIFT_VERSION: '6'
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolUITests
         GENERATE_INFOPLIST_FILE: true
         TEST_TARGET_NAME: MacToolNativeFeatureTestHost
@@ -77,6 +78,7 @@ targets:
     platform: macOS
     settings:
       base:
+        SWIFT_VERSION: '6'
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolCoreTests
         GENERATE_INFOPLIST_FILE: true
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/MacTool.app/Contents/MacOS/MacTool"
@@ -133,6 +135,9 @@ targets:
   ProviderPlugins:
     type: library.static
     platform: macOS
+    settings:
+      base:
+        SWIFT_VERSION: '6'
     sources:
     - path: MacTool/ProviderPlugins
     dependencies:
@@ -140,6 +145,9 @@ targets:
   FeaturePlugins:
     type: library.static
     platform: macOS
+    settings:
+      base:
+        SWIFT_VERSION: '6'
     sources:
     - path: MacTool/FeaturePlugins
     dependencies:
@@ -164,13 +172,14 @@ targets:
     - path: MacTool/PlatformServices
     dependencies:
     - target: PluginSDK
-  # 仍为 Swift 5 语言模式：其余平台库已迁 Swift 6；本库
-  # ExternalPluginProcessEntry 存在跨 actor 发送非 Sendable 实例的
-  # 区域隔离问题（makeInstance 工厂在 actor 上下文间传递），待以
-  # MainActor 化装配流程专项迁移，迁移前保持全局 Swift 5 模式。
+  # 已迁 Swift 6：会话容器由 actor 改为 @MainActor 类（实例工厂本就
+  # 在 MainActor 上创建），消除跨隔离域传递非 Sendable 实例的问题。
   ExtensionTransport:
     type: library.static
     platform: macOS
+    settings:
+      base:
+        SWIFT_VERSION: '6'
     sources:
     - path: MacTool/ExtensionTransport
     dependencies:
@@ -180,6 +189,7 @@ targets:
     platform: macOS
     settings:
       base:
+        SWIFT_VERSION: '6'
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolPlatformTests
         GENERATE_INFOPLIST_FILE: true
     sources:
@@ -203,6 +213,7 @@ targets:
     platform: macOS
     settings:
       base:
+        SWIFT_VERSION: '6'
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolDevHost
         GENERATE_INFOPLIST_FILE: true
         INFOPLIST_KEY_LSUIElement: true
@@ -223,6 +234,7 @@ targets:
     platform: macOS
     settings:
       base:
+        SWIFT_VERSION: '6'
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolPluginTool
         GENERATE_INFOPLIST_FILE: true
         INFOPLIST_KEY_LSUIElement: true
@@ -244,6 +256,7 @@ targets:
     platform: macOS
     settings:
       base:
+        SWIFT_VERSION: '6'
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolPluginToolTests
         GENERATE_INFOPLIST_FILE: true
     sources:
@@ -280,6 +293,9 @@ targets:
   NativeFeatureContracts:
     type: library.static
     platform: macOS
+    settings:
+      base:
+        SWIFT_VERSION: '6'
     sources:
     - path: Plugins/NativeFeatures/Contracts
     dependencies:
@@ -294,6 +310,7 @@ targets:
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_UI_TEST_HOST"
+        SWIFT_VERSION: '6'
     sources:
     - path: Plugins/NativeFeatures/Runtime
       excludes:
@@ -309,6 +326,7 @@ targets:
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_CLIPBOARD"
+        SWIFT_VERSION: '6'
     sources:
     - path: Plugins/NativeFeatures/Runtime
       excludes:
@@ -324,6 +342,7 @@ targets:
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_SCREENSHOT"
+        SWIFT_VERSION: '6'
     sources:
     - path: Plugins/NativeFeatures/Runtime
       excludes:
@@ -339,6 +358,7 @@ targets:
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_LAUNCHER"
+        SWIFT_VERSION: '6'
     sources:
     - path: Plugins/NativeFeatures/Runtime
       excludes:
@@ -354,6 +374,7 @@ targets:
     settings:
       base:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_SCROLL"
+        SWIFT_VERSION: '6'
     sources:
     - path: Plugins/NativeFeatures/Runtime
       excludes:
@@ -381,6 +402,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.clipboard
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_CLIPBOARD"
+        SWIFT_VERSION: '6'
         MARKETING_VERSION: 2.0.3
         CURRENT_PROJECT_VERSION: '1'
     entitlements:
@@ -390,6 +412,7 @@ targets:
     sources:
     - path: Plugins/NativeFeatures/Runner
     - path: MacTool/App/Assets.xcassets
+    - path: MacTool/App/Localizable.xcstrings
     dependencies:
     - target: NativeFeatureClipboardRuntime
     - target: NativeFeatureContracts
@@ -416,6 +439,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.screenshot
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_SCREENSHOT"
+        SWIFT_VERSION: '6'
         MARKETING_VERSION: 2.0.3
         CURRENT_PROJECT_VERSION: '1'
     entitlements:
@@ -425,6 +449,7 @@ targets:
     sources:
     - path: Plugins/NativeFeatures/Runner
     - path: MacTool/App/Assets.xcassets
+    - path: MacTool/App/Localizable.xcstrings
     - path: Plugins/NativeFeatures/Runtime/Features/Screenshot/Resources
       buildPhase: resources
     dependencies:
@@ -453,6 +478,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.launcher
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_LAUNCHER"
+        SWIFT_VERSION: '6'
         MARKETING_VERSION: 2.0.3
         CURRENT_PROJECT_VERSION: '1'
     entitlements:
@@ -462,6 +488,7 @@ targets:
     sources:
     - path: Plugins/NativeFeatures/Runner
     - path: MacTool/App/Assets.xcassets
+    - path: MacTool/App/Localizable.xcstrings
     dependencies:
     - target: NativeFeatureLauncherRuntime
     - target: NativeFeatureContracts
@@ -488,6 +515,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.scroll
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_SCROLL"
+        SWIFT_VERSION: '6'
         MARKETING_VERSION: 2.0.3
         CURRENT_PROJECT_VERSION: '1'
     entitlements:
@@ -497,6 +525,7 @@ targets:
     sources:
     - path: Plugins/NativeFeatures/Runner
     - path: MacTool/App/Assets.xcassets
+    - path: MacTool/App/Localizable.xcstrings
     dependencies:
     - target: NativeFeatureScrollRuntime
     - target: NativeFeatureContracts
@@ -521,6 +550,7 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
     settings:
       base:
+        SWIFT_VERSION: '6'
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.passvault
         MARKETING_VERSION: 1.0.7
         CURRENT_PROJECT_VERSION: '1'
@@ -538,6 +568,7 @@ targets:
     - path: Plugins/PassVault/Contracts
     - path: Plugins/PassVault/Bridge
     - path: MacTool/App/Assets.xcassets
+    - path: MacTool/App/Localizable.xcstrings
     # 包内 pwb 助手（mcp/cli），由 Scripts/build-passvault-plugin.sh 构建后放入 Lib/；
     # 干净检出中不存在该构建产物，optional 使宿主构建的 xcodegen 生成不失败。
     - path: Plugins/PassVault/Lib/pwb
@@ -563,6 +594,7 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
     settings:
       base:
+        SWIFT_VERSION: '6'
         PRODUCT_BUNDLE_IDENTIFIER: com.folo.voiceinput
         MARKETING_VERSION: 1.0.0
         CURRENT_PROJECT_VERSION: '1'
@@ -593,6 +625,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.native-test-host
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_UI_TEST_HOST"
+        SWIFT_VERSION: '6'
         MARKETING_VERSION: 2.0.3
         CURRENT_PROJECT_VERSION: '1'
     entitlements:
@@ -602,6 +635,7 @@ targets:
     sources:
     - path: Plugins/NativeFeatures/Runner
     - path: MacTool/App/Assets.xcassets
+    - path: MacTool/App/Localizable.xcstrings
     - path: Plugins/NativeFeatures/Runtime/Features/Screenshot/Resources
       buildPhase: resources
     dependencies:
@@ -619,6 +653,7 @@ targets:
     - path: MacToolNativeFeatureTests
     settings:
       base:
+        SWIFT_VERSION: '6'
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.NativeFeatureRuntimeTests
         GENERATE_INFOPLIST_FILE: true
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/MacToolNativeFeatureTestHost.app/Contents/MacOS/MacToolNativeFeatureTestHost"
@@ -630,6 +665,7 @@ targets:
     platform: macOS
     settings:
       base:
+        SWIFT_VERSION: '6'
         PRODUCT_BUNDLE_IDENTIFIER: com.folo.voiceinput.platformtests
         GENERATE_INFOPLIST_FILE: true
     sources:
