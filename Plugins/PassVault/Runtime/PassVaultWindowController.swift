@@ -31,6 +31,10 @@ final class PassVaultWindowController {
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered, defer: false)
             createdWindow.title = "密码库"
+            // 编程式窗口默认 isReleasedWhenClosed=true：用户点红色关闭后窗口被释放，
+            // 再次打开时复用已释放对象在 objc_retain 处崩溃（实测信号 11，
+            // 宿主菜单表现为第一次点击无反应、插件进程重启后第二次才打开）。
+            createdWindow.isReleasedWhenClosed = false
             createdWindow.contentMinSize = NSSize(width: 760, height: 480)
             // 必须以子控制器方式嵌入：直接把 hosting.view 设为 contentView
             // 会使 SwiftUI 在释放顺序上过度释放（停用关窗时崩溃，实测信号 11）。
