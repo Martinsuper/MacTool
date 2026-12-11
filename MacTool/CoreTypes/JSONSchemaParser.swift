@@ -17,7 +17,8 @@ extension JSONSchema {
         "type", "enum", "const", "minLength", "maxLength", "pattern",
         "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
         "multipleOf", "items", "minItems", "maxItems", "uniqueItems",
-        "properties", "required", "additionalProperties", "default"
+        "properties", "required", "additionalProperties", "default",
+        "title", "description", "x-fieldOrder", "x-enumTitles"
     ]
 
     /// 由 JSONValue 构造 schema；结构非法即抛错，`$ref` 与未知关键字
@@ -71,7 +72,11 @@ extension JSONSchema {
             properties: try parseProperties(object, path: path, depth: depth),
             required: try parseRequired(object, path: path),
             additionalProperties: try tryBool("additionalProperties", in: object, path: path),
-            defaultValue: object["default"]
+            defaultValue: object["default"],
+            title: try tryString("title", in: object, path: path),
+            description: try tryString("description", in: object, path: path),
+            fieldOrder: try parseFieldOrder(object, path: path),
+            enumTitles: try parseEnumTitles(object, path: path)
         )
         try checkCrossLimits(schema, path: path)
         return schema
@@ -198,6 +203,73 @@ extension JSONSchema {
             keys.append(key)
         }
         return keys
+    }
+
+    private static func tryString(
+        _ key: String, in object: [String: JSONValue], path: JSONPath
+    ) throws -> String? {
+        guard let value = object[key] else { return nil }
+        guard case .string(let raw) = value else {
+            throw JSONSchemaParseFailure(
+                path: path.appending(key: key),
+                reason: .invalidValue(expected: "\(key) 必须是字符串")
+            )
+        }
+        return raw
+    }
+
+    /// `x-fieldOrder`：非空、互不重复的字符串数组（字段展示顺序元数据）。
+    private static func parseFieldOrder(
+        _ object: [String: JSONValue], path: JSONPath
+    ) throws -> [String]? {
+        guard let value = object["x-fieldOrder"] else { return nil }
+        guard case .array(let entries) = value, !entries.isEmpty else {
+            throw JSONSchemaParseFailure(
+                path: path.appending(key: "x-fieldOrder"),
+                reason: .invalidValue(expected: "x-fieldOrder 必须是非空字符串数组")
+            )
+        }
+        var keys: [String] = []
+        for entry in entries {
+            guard case .string(let key) = entry, !key.isEmpty else {
+                throw JSONSchemaParseFailure(
+                    path: path.appending(key: "x-fieldOrder"),
+                    reason: .invalidValue(expected: "x-fieldOrder 必须是非空字符串数组")
+                )
+            }
+            if keys.contains(key) {
+                throw JSONSchemaParseFailure(
+                    path: path.appending(key: "x-fieldOrder"),
+                    reason: .invalidValue(expected: "x-fieldOrder 不得重复")
+                )
+            }
+            keys.append(key)
+        }
+        return keys
+    }
+
+    /// `x-enumTitles`：字符串到字符串的对象（枚举展示标题元数据）。
+    private static func parseEnumTitles(
+        _ object: [String: JSONValue], path: JSONPath
+    ) throws -> [String: String]? {
+        guard let value = object["x-enumTitles"] else { return nil }
+        guard case .object(let entries) = value else {
+            throw JSONSchemaParseFailure(
+                path: path.appending(key: "x-enumTitles"),
+                reason: .invalidValue(expected: "x-enumTitles 必须是字符串到字符串的对象")
+            )
+        }
+        var titles: [String: String] = [:]
+        for (key, entry) in entries {
+            guard case .string(let title) = entry else {
+                throw JSONSchemaParseFailure(
+                    path: path.appending(key: "x-enumTitles").appending(key: key),
+                    reason: .invalidValue(expected: "x-enumTitles 的值必须是字符串")
+                )
+            }
+            titles[key] = title
+        }
+        return titles
     }
 
     private static func parseChild(

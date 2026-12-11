@@ -154,6 +154,14 @@ public final class JSONSchema: Sendable, Codable, Hashable {
     public let additionalProperties: Bool?
     /// `default` 元数据：仅保留与读取；校验器绝不自动注入。
     public let defaultValue: JSONValue?
+    /// `title` 元数据：表单展示标题（仅元数据，校验不使用）。
+    public let title: String?
+    /// `description` 元数据：表单展示说明（仅元数据，校验不使用）。
+    public let description: String?
+    /// `x-fieldOrder` 扩展：字段展示顺序（根 schema 元数据，校验不使用）。
+    public let fieldOrder: [String]?
+    /// `x-enumTitles` 扩展：枚举值字符串 → 展示标题（仅元数据，校验不使用）。
+    public let enumTitles: [String: String]?
 
     /// 以子集字段构造；全部可选，缺省即不施加对应约束。
     public init(
@@ -175,7 +183,11 @@ public final class JSONSchema: Sendable, Codable, Hashable {
         properties: [String: JSONSchema]? = nil,
         required: [String]? = nil,
         additionalProperties: Bool? = nil,
-        defaultValue: JSONValue? = nil
+        defaultValue: JSONValue? = nil,
+        title: String? = nil,
+        description: String? = nil,
+        fieldOrder: [String]? = nil,
+        enumTitles: [String: String]? = nil
     ) {
         self.types = types
         self.enum = allowedValues
@@ -196,6 +208,10 @@ public final class JSONSchema: Sendable, Codable, Hashable {
         self.required = required
         self.additionalProperties = additionalProperties
         self.defaultValue = defaultValue
+        self.title = title
+        self.description = description
+        self.fieldOrder = fieldOrder
+        self.enumTitles = enumTitles
     }
 
     /// 结构相等：由 JSON 表示唯一决定（表示对所有子集字段单射），
@@ -245,7 +261,11 @@ public final class JSONSchema: Sendable, Codable, Hashable {
             properties: source.properties,
             required: source.required,
             additionalProperties: source.additionalProperties,
-            defaultValue: source.defaultValue
+            defaultValue: source.defaultValue,
+            title: source.title,
+            description: source.description,
+            fieldOrder: source.fieldOrder,
+            enumTitles: source.enumTitles
         )
     }
 
@@ -290,6 +310,12 @@ extension JSONSchema {
         }
         if let additionalProperties { object["additionalProperties"] = .bool(additionalProperties) }
         if let defaultValue { object["default"] = defaultValue }
+        if let title { object["title"] = .string(title) }
+        if let description { object["description"] = .string(description) }
+        if let fieldOrder { object["x-fieldOrder"] = .array(fieldOrder.map { .string($0) }) }
+        if let enumTitles {
+            object["x-enumTitles"] = .object(enumTitles.mapValues { .string($0) })
+        }
         return .object(object)
     }
 }

@@ -56,28 +56,49 @@ public enum NativeFeatureCatalog {
     /// 各字段 default 与插件 boot 注册缺省一致（checkInterval 取运行期
     /// 注册缺省 0.15 而非设置页 @AppStorage 展示缺省 0.5）。
     private static func clipboardSettingsContribution() throws -> JSONValue {
-        func prop(_ type: String, _ defaultValue: JSONValue, minimum: JSONValue? = nil, maximum: JSONValue? = nil) -> JSONValue {
-            var object: [String: JSONValue] = ["type": .string(type), "default": defaultValue]
+        func prop(
+            _ type: String, title: String, _ defaultValue: JSONValue,
+            description: String? = nil, minimum: JSONValue? = nil, maximum: JSONValue? = nil
+        ) -> JSONValue {
+            var object: [String: JSONValue] = [
+                "type": .string(type), "default": defaultValue, "title": .string(title)
+            ]
+            if let description { object["description"] = .string(description) }
             if let minimum { object["minimum"] = minimum }
             if let maximum { object["maximum"] = maximum }
             return .object(object)
         }
         let properties: [String: JSONValue] = [
-            "pauseRecording": prop("boolean", .bool(false)),
-            "pasteByDefault": prop("boolean", .bool(false)),
-            "pasteSequenceInterval": prop("number", .number(try JSONNumber(0.6)), minimum: .number(try JSONNumber(0.1)), maximum: .number(try JSONNumber(5.0))),
-            "checkInterval": prop("number", .number(try JSONNumber(0.15)), minimum: .number(try JSONNumber(0.1)), maximum: .number(try JSONNumber(10.0))),
-            "historySize": prop("integer", .number(.int(200)), minimum: .number(.int(1)), maximum: .number(.int(5000))),
-            "retentionDays": prop("integer", .number(.int(30)), minimum: .number(.int(0)), maximum: .number(.int(365))),
-            "clearOnQuit": prop("boolean", .bool(false)),
-            "clearSystemClipboard": prop("boolean", .bool(false)),
-            "onlyRecordListedApps": prop("boolean", .bool(false)),
+            "pauseRecording": prop("boolean", title: "暂停记录剪贴板", .bool(false),
+                description: "开启后不再记录新的剪贴板内容。"),
+            "pasteByDefault": prop("boolean", title: "选择后自动粘贴", .bool(false),
+                description: "选择记录后粘贴到前一个应用。"),
+            "pasteSequenceInterval": prop("number", title: "依次粘贴间隔（秒）", .number(try JSONNumber(0.6)),
+                minimum: .number(try JSONNumber(0.1)), maximum: .number(try JSONNumber(5.0))),
+            "checkInterval": prop("number", title: "空闲检查间隔（秒）", .number(try JSONNumber(0.15)),
+                description: "复制后会自动短时加速检查，长时间空闲则回到该间隔。",
+                minimum: .number(try JSONNumber(0.1)), maximum: .number(try JSONNumber(10.0))),
+            "onlyRecordListedApps": prop("boolean", title: "仅记录列表中的应用", .bool(false),
+                description: "开启后只记录在插件窗口规则页所列应用的内容。"),
+            "historySize": prop("integer", title: "最近记录上限（条）", .number(.int(200)),
+                minimum: .number(.int(1)), maximum: .number(.int(5000))),
+            "retentionDays": prop("integer", title: "保留天数", .number(.int(30)),
+                description: "0 表示按容量保留，不按天数清理。",
+                minimum: .number(.int(0)), maximum: .number(.int(365))),
+            "clearOnQuit": prop("boolean", title: "退出时清理未固定历史", .bool(false)),
+            "clearSystemClipboard": prop("boolean", title: "清理时清空系统剪贴板", .bool(false)),
             "popupPosition": .object([
                 "type": .string("string"),
+                "title": .string("唤出位置"),
                 "enum": .array([.string("cursor"), .string("center")]),
+                "x-enumTitles": .object([
+                    "cursor": .string("指针附近"),
+                    "center": .string("屏幕中央")
+                ]),
                 "default": .string("cursor")
             ]),
-            "compactCount": prop("integer", .number(.int(25)), minimum: .number(.int(5)), maximum: .number(.int(80)))
+            "compactCount": prop("integer", title: "紧凑面板显示条数", .number(.int(25)),
+                minimum: .number(.int(5)), maximum: .number(.int(80)))
         ]
         return .object([
             "route": .string(clipboardSettingsRouteRaw),
@@ -85,6 +106,11 @@ public enum NativeFeatureCatalog {
             "schema": .object([
                 "type": .string("object"),
                 "additionalProperties": .bool(false),
+                "x-fieldOrder": .array([
+                    "pauseRecording", "pasteByDefault", "pasteSequenceInterval", "checkInterval",
+                    "onlyRecordListedApps", "historySize", "retentionDays", "clearOnQuit",
+                    "clearSystemClipboard", "popupPosition", "compactCount"
+                ].map { .string($0) }),
                 "properties": .object(properties)
             ])
         ])

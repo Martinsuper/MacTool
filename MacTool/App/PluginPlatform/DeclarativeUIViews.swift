@@ -173,22 +173,18 @@ struct DeclarativeSettingsFormView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(form.title).font(.headline)
-            if let category = form.lastErrorCategory {
-                Text("操作失败（类别 \(category.rawValue)）")
-                    .foregroundStyle(.red)
-                    .font(.caption)
-            }
             ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 14) {
                     ForEach(form.fields) { field in
                         fieldRow(field)
                     }
                 }
             }
-            HStack {
+            HStack(spacing: 8) {
+                statusText
                 Spacer()
                 Button("保存") { submit() }
-                    .disabled(form.isSubmitting)
+                    .disabled(form.isSubmitting || !form.isDirty)
             }
         }
         .padding(12)
@@ -198,26 +194,63 @@ struct DeclarativeSettingsFormView: View {
                 await MainActor.run { refreshTick += 1 }
             }
         }
+        // 自动保存：编辑去抖 600ms 后提交（校验失败/上次保存失败时不重试，
+        // 待下一次编辑再触发；手动「保存」按钮仍可用）。
+        .task(id: refreshTick) {
+            guard refreshTick > 0, form.isDirty,
+                  form.fieldErrors.isEmpty, form.lastErrorCategory == nil
+            else { return }
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            guard !Task.isCancelled, form.isDirty else { return }
+            _ = await form.submit()
+            refreshTick += 1
+        }
     }
 
-    /// 单字段行：字段名（必填星）+ 逐字段错误（类别令牌）+ 控件。
+    /// 页脚状态：保存中 / 失败类别（含）。未保存 / 已保存四态互斥呈现。
+    @ViewBuilder private var statusText: some View {
+        if form.isSubmitting {
+            Text("保存中…")
+                .font(.caption).foregroundStyle(.secondary)
+        } else if let category = form.lastErrorCategory {
+            Text("保存失败（类别 \(category.rawValue)）")
+                .font(.caption).foregroundStyle(.red)
+        } else if form.isDirty {
+            Text("有未保存更改")
+                .font(.caption).foregroundStyle(.secondary)
+        } else {
+            Text("已保存")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    /// 单字段行：左标题（必填星/说明/逐字段错误）+ 右控件（系统设置页式排布）。
     @ViewBuilder
     private func fieldRow(_ field: DeclarativeSettingsField) -> some View {
         // 视图构建器需读取状态以订阅刷新（保留显式绑定形态）。
         // swiftlint:disable:next redundant_discardable_let
         let _ = refreshTick
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 4) {
-                Text(field.name)
-                if field.isRequired {
-                    Text("*").foregroundStyle(.red)
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(field.displayTitle)
+                    if field.isRequired {
+                        Text("*").foregroundStyle(.red)
+                    }
+                    if let token = form.fieldErrors[field.name] {
+                        Text(token.rawValue)
+                            .foregroundStyle(.red)
+                            .font(.caption)
+                    }
                 }
-                if let token = form.fieldErrors[field.name] {
-                    Text(token.rawValue)
-                        .foregroundStyle(.red)
+                if let description = field.description {
+                    Text(description)
                         .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            Spacer(minLength: 16)
             DeclarativeSettingsFieldEditorView(
                 field: field,
                 form: form,
@@ -349,24 +382,87 @@ private struct DeclarativeSettingsFieldEditorView: View {
     private var editor: some View {
         switch field.kind {
         case .boolean:
-            Toggle(field.name, isOn: $boolValue)
+            Toggle("", isOn: $boolValue)
+                .toggleStyle(.switch)
                 .labelsHidden()
         case .enumeration:
-            Picker(field.name, selection: $enumValue) {
+            Picker("", selection: $enumValue) {
                 ForEach(
                     Array((field.enumValues ?? []).enumerated()),
                     id: \.offset
                 ) { entry in
-                    Text(Self.label(for: entry.element))
+                    Text(enumTitle(for: entry.element))
                         .tag(entry.element)
                 }
             }
             .labelsHidden()
-        case .string, .integer, .number, .array, .object, .unconstrained:
-            TextField(field.name, text: $textValue)
+            .frame(width: 170)
+        case .integer, .number:
+            if let minimum = field.minimum, let maximum = field.maximum {
+                HStack(spacing: 6) {
+                    TextField("", text: $textValue)
+                        .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 76)
+                    Stepper("", onIncrement: { bump(by: 1) }, onDecrement: { bump(by: -1) })
+                        .labelsHidden()
+                }
+                .accessibilityElement(children: .contain)
+            } else {
+                TextField("", text: $textValue)
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 140)
+            }
+        case .string:
+            TextField("", text: $textValue)
                 .textFieldStyle(.roundedBorder)
-                .labelsHidden()
+                .frame(width: 220)
+        case .array, .object, .unconstrained:
+            TextField("", text: $textValue)
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 280)
         }
+    }
+
+    /// 枚举选项标题：x-enumTitles 映射优先，缺失回退标量文本。
+    private func enumTitle(for value: JSONValue) -> String {
+        if case .string(let raw) = value, let title = field.enumTitles?[raw] {
+            return title
+        }
+        return Self.label(for: value)
+    }
+
+    /// 步进器步长：整数 1；数值按量程取 0.1/0.05。
+    private var numericStep: Double {
+        guard field.kind == .number,
+              let minimum = field.minimum, let maximum = field.maximum
+        else { return 1 }
+        return (maximum - minimum) > 2 ? 0.1 : 0.05
+    }
+
+    /// 步进当前文本数值（解析失败以缺省/下限为基），钳制到 schema 量程后回写文本（经 onChange 提交草稿）。
+    private func bump(by direction: Int) {
+        guard let minimum = field.minimum, let maximum = field.maximum else { return }
+        let fallback: Double
+        if case .number(let number) = field.defaultValue {
+            fallback = number.doubleValue
+        } else {
+            fallback = minimum
+        }
+        let current = Double(textValue) ?? fallback
+        let raw = current + numericStep * Double(direction)
+        let stepped = field.kind == .integer ? raw.rounded() : (raw * 100).rounded() / 100
+        let clamped = min(maximum, max(minimum, stepped))
+        textValue = formatNumber(clamped)
+    }
+
+    /// 数值文本规范化：整数值去小数点；其余保留两位（量程步进均为两位内）。
+    private func formatNumber(_ value: Double) -> String {
+        if field.kind == .integer || value == value.rounded() {
+            return String(Int(value.rounded()))
+        }
+        return String((value * 100).rounded() / 100)
     }
 
     /// 文本回写：按字段种类解析（解析失败保留文本原样，校验阶段

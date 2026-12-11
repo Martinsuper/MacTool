@@ -178,6 +178,54 @@ final class PluginMenuBuilderTests: XCTestCase {
         XCTAssertTrue(issues.isEmpty, "清单校验失败：\(issues)")
     }
 
+    func testJSONSchemaDisplayMetadataRoundTrip() throws {
+        let text = """
+        {"type":"object","x-fieldOrder":["b","a"],"properties":{
+          "a":{"type":"string","title":"甲","description":"说明甲"},
+          "b":{"type":"string","enum":["x","y"],"x-enumTitles":{"x":"选项一","y":"选项二"}}
+        }}
+        """
+        let schema = try JSONSchema.parse(text)
+        XCTAssertEqual(schema.fieldOrder, ["b", "a"])
+        XCTAssertEqual(schema.properties?["a"]?.title, "甲")
+        XCTAssertEqual(schema.properties?["a"]?.description, "说明甲")
+        XCTAssertEqual(schema.properties?["b"]?.enumTitles, ["x": "选项一", "y": "选项二"])
+        // 表示往返：解析编码后结构相等且元信息不丢失。
+        XCTAssertEqual(try JSONSchema.parse(schema.jsonRepresentation), schema)
+
+        // 非法形态拒绝：x-fieldOrder 重复、x-enumTitles 值非字符串。
+        XCTAssertThrowsError(try JSONSchema.parse(#"{"x-fieldOrder":["a","a"]}"#))
+        XCTAssertThrowsError(try JSONSchema.parse(#"{"x-enumTitles":{"x":1}}"#))
+    }
+
+    @MainActor
+    func testFormFieldsUseTitlesOrderAndEnumTitles() throws {
+        let schema = try JSONSchema.parse("""
+        {"type":"object","x-fieldOrder":["pause","mode"],"properties":{
+          "mode":{"type":"string","title":"模式","enum":["cursor","center"],"x-enumTitles":{"cursor":"指针附近","center":"屏幕中央"}},
+          "pause":{"type":"boolean","title":"暂停记录","description":"开启后停止记录"}
+        }}
+        """)
+        let contribution = try SettingsContribution(json: .object([
+            "route": .string("com.example.demo.general"),
+            "title": .string("通用"),
+            "schema": schema.jsonRepresentation
+        ]), path: .root)
+        let form = DeclarativeSettingsFormModel(contribution: contribution)
+        XCTAssertEqual(form.fields.map(\.name), ["pause", "mode"])
+        XCTAssertEqual(form.fields.map(\.displayTitle), ["暂停记录", "模式"])
+        XCTAssertEqual(form.fields.first?.description, "开启后停止记录")
+        XCTAssertEqual(form.fields.last?.enumTitles, ["cursor": "指针附近", "center": "屏幕中央"])
+        // 无 title 时回退字段名（既有声明式插件行为不变）。
+        let plainContribution = try SettingsContribution(json: .object([
+            "route": .string("com.example.demo.plain"),
+            "title": .string("纯"),
+            "schema": try JSONSchema.parse(#"{"type":"object","properties":{"plainKey":{"type":"boolean"}}}"#).jsonRepresentation
+        ]), path: .root)
+        let plain = DeclarativeSettingsFormModel(contribution: plainContribution)
+        XCTAssertEqual(plain.fields.first?.displayTitle, "plainKey")
+    }
+
     func testClipboardManifestDeclaresSettingsContribution() throws {
         let manifest = try NativeFeatureCatalog.manifest(for: .clipboard)
         XCTAssertEqual(manifest.contributions.settings.map(\.route), [NativeFeatureCatalog.clipboardSettingsRouteRaw])

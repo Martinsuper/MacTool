@@ -179,12 +179,45 @@ final class JSONSchemaTests: XCTestCase {
     // MARK: 未知关键字显式拒绝
 
     func testUnknownKeywordsAreRejectedNotSilentlyIgnored() {
-        for key in ["allOf", "anyOf", "oneOf", "not", "if", "prefixItems", "$defs", "format", "title"] {
+        for key in ["allOf", "anyOf", "oneOf", "not", "if", "prefixItems", "$defs", "format"] {
             parseFails(
                 #"{"type": "string", ""# + key + #"": 1}"#,
                 expected: JSONSchemaParseFailure(path: path(key), reason: .unknownKey(key))
             )
         }
+    }
+
+    /// 展示元数据键（title/description/x-fieldOrder/x-enumTitles）合法接收并往返保留；
+    /// 类型与重复错误显式拒绝。
+    func testDisplayMetadataKeywordsAcceptedAndRoundTrip() throws {
+        let schema = try JSONSchema.parse(
+            #"{"type":"object","x-fieldOrder":["b","a"],"properties":{"a":{"type":"string","title":"甲","description":"说明"},"b":{"type":"string","enum":["x"],"x-enumTitles":{"x":"选项"}}}}"#
+        )
+        XCTAssertEqual(schema.fieldOrder, ["b", "a"])
+        XCTAssertEqual(schema.properties?["a"]?.title, "甲")
+        XCTAssertEqual(schema.properties?["a"]?.description, "说明")
+        XCTAssertEqual(schema.properties?["b"]?.enumTitles, ["x": "选项"])
+        XCTAssertEqual(try JSONSchema.parse(schema.jsonRepresentation), schema)
+        parseFails(
+            #"{"title":1}"#,
+            expected: JSONSchemaParseFailure(
+                path: path("title"), reason: .invalidValue(expected: "title 必须是字符串")
+            )
+        )
+        parseFails(
+            #"{"x-fieldOrder":["a","a"]}"#,
+            expected: JSONSchemaParseFailure(
+                path: path("x-fieldOrder"),
+                reason: .invalidValue(expected: "x-fieldOrder 不得重复")
+            )
+        )
+        parseFails(
+            #"{"x-enumTitles":{"x":1}}"#,
+            expected: JSONSchemaParseFailure(
+                path: path("x-enumTitles", "x"),
+                reason: .invalidValue(expected: "x-enumTitles 的值必须是字符串")
+            )
+        )
     }
 
     // MARK: 约束取值校验

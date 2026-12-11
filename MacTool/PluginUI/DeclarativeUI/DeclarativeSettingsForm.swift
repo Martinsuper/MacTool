@@ -4,8 +4,9 @@
 //
 // 声明式设置表单模型（T41）：
 // - 由 SettingsContribution（route/title/schema）与当前值生成字段
-//   模型：按 schema properties 键名排序；字段种类由 schema 类型
-//   与 enum 推导（字符串/布尔/整数/数值/枚举/数组/对象/任意）；
+//   模型：顺序由 schema x-fieldOrder 决定（未列入者按名排序追加）；
+//   字段种类由 schema 类型与 enum 推导（字符串/布尔/整数/数值/枚举/
+//   数组/对象/任意），title/description/x-enumTitles 仅作展示元数据；
 //   当前值优先于 schema defaultValue 成为草稿初值；
 // - 草稿校验经同一 schema 的 validate 产出逐字段错误映射（字段名
 //   → 类别令牌）；提交仅包含 schema 内属性的已净化对象（未知键
@@ -78,6 +79,12 @@ public struct DeclarativeSettingsField: Sendable, Hashable, Identifiable {
     public let minimum: Double?
     /// 数值上限（maximum 的双精度视图；非数值字段为 nil）。
     public let maximum: Double?
+    /// 展示标题（schema title 元数据；nil 时回退字段名）。
+    public let title: String?
+    /// 展示说明（schema description 元数据；nil 时不显示说明行）。
+    public let description: String?
+    /// 枚举展示标题映射（x-enumTitles；键为枚举值字符串形态）。
+    public let enumTitles: [String: String]?
 
     /// 公开构造（纯组装）。
     public init(
@@ -87,7 +94,10 @@ public struct DeclarativeSettingsField: Sendable, Hashable, Identifiable {
         enumValues: [JSONValue]? = nil,
         defaultValue: JSONValue? = nil,
         minimum: Double? = nil,
-        maximum: Double? = nil
+        maximum: Double? = nil,
+        title: String? = nil,
+        description: String? = nil,
+        enumTitles: [String: String]? = nil
     ) {
         self.name = name
         self.kind = kind
@@ -96,7 +106,13 @@ public struct DeclarativeSettingsField: Sendable, Hashable, Identifiable {
         self.defaultValue = defaultValue
         self.minimum = minimum
         self.maximum = maximum
+        self.title = title
+        self.description = description
+        self.enumTitles = enumTitles
     }
+
+    /// 展示标题：schema title 优先，缺失回退字段名。
+    public var displayTitle: String { title ?? name }
 }
 
 // MARK: - 错误类别令牌
@@ -220,7 +236,7 @@ public final class DeclarativeSettingsFormModel {
     public let route: String
     /// 设置标题。
     public let title: String
-    /// 字段列表（按 schema 属性名排序）。
+    /// 字段列表（x-fieldOrder 优先，其余按属性名排序）。
     public let fields: [DeclarativeSettingsField]
 
     /// 草稿值（键可含 schema 外键，提交时净化并计数）。
@@ -257,7 +273,15 @@ public final class DeclarativeSettingsFormModel {
         self.baselineRevision = baselineRevision
         let requiredNames = Set(contribution.schema.required ?? [])
         let properties = contribution.schema.properties ?? [:]
-        self.fields = properties.keys.sorted().compactMap { name -> DeclarativeSettingsField? in
+        // 字段顺序：根 schema 的 x-fieldOrder 优先（未列入者按名排序追加），缺失时按名排序。
+        var orderedNames: [String] = []
+        var seenNames: Set<String> = []
+        for name in contribution.schema.fieldOrder ?? []
+            where properties[name] != nil && seenNames.insert(name).inserted {
+            orderedNames.append(name)
+        }
+        orderedNames.append(contentsOf: properties.keys.sorted().filter { seenNames.insert($0).inserted })
+        self.fields = orderedNames.compactMap { name -> DeclarativeSettingsField? in
             guard let subSchema = properties[name] else { return nil }
             return DeclarativeSettingsField(
                 name: name,
@@ -266,7 +290,10 @@ public final class DeclarativeSettingsFormModel {
                 enumValues: subSchema.enum,
                 defaultValue: subSchema.defaultValue,
                 minimum: subSchema.minimum?.doubleValue,
-                maximum: subSchema.maximum?.doubleValue
+                maximum: subSchema.maximum?.doubleValue,
+                title: subSchema.title,
+                description: subSchema.description,
+                enumTitles: subSchema.enumTitles
             )
         }
         var currentObject: [String: JSONValue] = [:]
