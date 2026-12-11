@@ -404,6 +404,47 @@ targets:
     - target: PluginSDK
     - target: ServiceContracts
     - target: CoreTypes
+  MacToolPassVaultPlugin:
+    type: application
+    platform: macOS
+    info:
+      path: Plugins/PassVault/Generated/MacToolPassVaultPlugin-Info.plist
+      properties:
+        CFBundleName: MacToolPassVaultPlugin
+        CFBundleDisplayName: MacToolPassVaultPlugin
+        LSUIElement: true
+        MacToolFeatureID: passvault
+        NSAppleEventsUsageDescription: 此插件按你的操作访问 Finder 所选文件。
+        NSPrincipalClass: NSApplication
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.passvault
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: '1'
+        SWIFT_OBJC_BRIDGING_HEADER: Plugins/PassVault/Bridge/pv_ffi.h
+        # Rust 静态库由 Scripts/build-passvault-plugin.sh 先行构建并放入 Lib/（不进仓库）
+        LIBRARY_SEARCH_PATHS: "$(SRCROOT)/Plugins/PassVault/Lib"
+        OTHER_LDFLAGS: "-lpv_ffi -framework Security -framework LocalAuthentication -framework SystemConfiguration -framework AppKit"
+    entitlements:
+      path: Plugins/PassVault/Generated/MacToolPassVaultPlugin.entitlements
+      properties:
+        com.apple.security.automation.apple-events: true
+    sources:
+    - path: Plugins/PassVault/Runner
+    - path: Plugins/PassVault/Runtime
+    - path: Plugins/PassVault/Contracts
+    - path: Plugins/PassVault/Bridge
+    - path: MacTool/App/Assets.xcassets
+    # 包内 pwb 助手（mcp/cli），由 Scripts/build-passvault-plugin.sh 构建后放入 Lib/
+    - path: Plugins/PassVault/Lib/pwb
+      buildPhase: resources
+    dependencies:
+    - target: ExtensionTransport
+    - target: PluginSDK
+    - target: ServiceContracts
+    - target: CoreTypes
   MacToolNativeFeatureTestHost:
     type: application
     platform: macOS
@@ -502,6 +543,10 @@ schemes:
     build:
       targets:
         MacToolInputPlugin: all
+  MacToolPassVaultPlugin:
+    build:
+      targets:
+        MacToolPassVaultPlugin: all
   MacToolNativeFeatureTestHost:
     build:
       targets:

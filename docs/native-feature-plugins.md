@@ -8,6 +8,7 @@ MacTool 本体只运行插件平台、管理界面及菜单栏。没有默认业
 | screenshot.mactool-plugin.zip | com.mactool.feature.screenshot | 截图、编辑、OCR、翻译、长截图、钉图和上传 |
 | launcher.mactool-plugin.zip | com.mactool.feature.launcher | 应用管理与快捷启动 |
 | scroll.mactool-plugin.zip | com.mactool.feature.scroll | 鼠标、按键与滚动增强 |
+| passvault.mactool-plugin.zip | com.mactool.feature.passvault | 密码库：条目管理、口令审批投放（剪贴板）、审计、多设备同步与远程批准；Rust 核心进程内链接，包内含 pwb 助手供 agent MCP 接入 |
 
 ## 安装与使用
 
@@ -28,6 +29,8 @@ Scripts/build-native-plugins.sh --release
 ```
 
 产物位于 `dist/native-plugins/`。脚本构建四个独立应用，校验 arm64 和 x86_64 二进制、生成 manifest 与双架构 integrity 清单、验证并打 ZIP。目标目录已有产物时会拒绝覆盖，请选择新的 `--output`。宿主仍使用 `build-and-run.sh` 构建。功能插件版本独立于宿主，目前为 2.0.0。
+
+密码库插件用 `Scripts/build-passvault-plugin.sh --release` 单独构建：先在同级 `passvault` 仓库（`PASSVAULT_DIR` 可覆盖）构建 `pv-ffi` 静态库与 `pwb` 助手（arm64 + x86_64，固定 `MACOSX_DEPLOYMENT_TARGET=14.0`），再构建 Swift 插件并打成 `dist/passvault-plugin/passvault.mactool-plugin.zip`。插件数据位于 `MacTool-Data/plugins/com.mactool.feature.passvault/`；旧版独立保险库数据在首次激活时复制迁移（不移动源文件），DEK 钥匙串服务名与独立版相同。
 
 ## 代码与数据边界
 

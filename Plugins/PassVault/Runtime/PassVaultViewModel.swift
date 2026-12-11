@@ -1,0 +1,758 @@
+import Foundation
+import PluginSDK
+
+/// 窗口分段页签；selectedTab 在 ViewModel 上公开，供窗口控制器从外部选中“设置”。
+enum PassVaultTab: String, CaseIterable, Identifiable {
+    case vault
+    case audit
+    case pending
+    case sync
+    case settings
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .vault: return "保险库"
+        case .audit: return "审计"
+        case .pending: return "待确认"
+        case .sync: return "同步"
+        case .settings: return "设置"
+        }
+    }
+}
+
+// MARK: - DTO（字段对齐 pv-ipc protocol.rs、pv-core models.rs 与 pv-service 实际载荷）
+
+/// item_list 元数据行（ItemMeta：id/title/url/username/tags，其余字段忽略）。
+struct ItemMetaDTO: Decodable, Identifiable, Hashable {
+    let id: Int64
+    let title: String
+    let username: String?
+    let url: String?
+    let tags: [String]
+
+    private enum CodingKeys: String, CodingKey { case id, title, username, url, tags }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(Int64.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        username = try container.decodeIfPresent(String.self, forKey: .username)
+        url = try container.decodeIfPresent(String.self, forKey: .url)
+        tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
+    }
+}
+
+/// item_get 详情（VaultItem：id/title/url/username/notes/tags/fields，字段仅名与敏感标记）。
+struct ItemDetailDTO: Decodable, Hashable {
+    let id: Int64
+    let title: String
+    let url: String?
+    let username: String?
+    let notes: String?
+    let tags: [String]
+    let fields: [FieldDTO]
+
+    private enum CodingKeys: String, CodingKey { case id, title, url, username, notes, tags, fields }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(Int64.self, forKey: .id)
+        title = try container.decode(String.self, forKey: .title)
+        url = try container.decodeIfPresent(String.self, forKey: .url)
+        username = try container.decodeIfPresent(String.self, forKey: .username)
+        notes = try container.decodeIfPresent(String.self, forKey: .notes)
+        tags = try container.decodeIfPresent([String].self, forKey: .tags) ?? []
+        fields = try container.decodeIfPresent([FieldDTO].self, forKey: .fields) ?? []
+    }
+}
+
+/// 条目字段元数据（VaultField：id/name/sensitive）。
+struct FieldDTO: Decodable, Hashable, Identifiable {
+    let id: Int64
+    let name: String
+    let sensitive: Bool
+}
+
+/// 审计行（pv-service audit_tail 载荷：ts/actor/action/subject/detail）。
+struct AuditRowDTO: Decodable, Hashable {
+    let ts: Int64
+    let actor: String
+    let action: String
+    let subject: String
+    let detail: String
+}
+
+/// 待确认请求（PendingRequestInfo：id/caller/reason/age_secs/expires_secs/attempts）。
+struct PendingDTO: Decodable, Identifiable, Hashable {
+    let id: String
+    let caller: String
+    let reason: String
+    let ageSecs: Int64
+    let expiresSecs: Int64
+    let attempts: Int64
+
+    private enum CodingKeys: String, CodingKey {
+        case id, caller, reason, attempts
+        case ageSecs = "age_secs"
+        case expiresSecs = "expires_secs"
+    }
+}
+
+/// pending_list 载荷（{requests:[…]}）。
+struct PendingListDTO: Decodable {
+    let requests: [PendingDTO]
+}
+
+/// 同步设备（PeerInfo：device_id/name/fingerprint/is_self）。
+struct PeerDTO: Decodable, Identifiable, Hashable {
+    let deviceID: String
+    let name: String
+    let fingerprint: String
+    let isSelf: Bool
+
+    var id: String { deviceID }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, fingerprint
+        case deviceID = "device_id"
+        case isSelf = "is_self"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        deviceID = try container.decode(String.self, forKey: .deviceID)
+        name = try container.decode(String.self, forKey: .name)
+        fingerprint = try container.decodeIfPresent(String.self, forKey: .fingerprint) ?? ""
+        isSelf = try container.decodeIfPresent(Bool.self, forKey: .isSelf) ?? false
+    }
+}
+
+/// 待授权加入请求（JoinRequest：device_id/name/pubkey/fingerprint/created_at）。
+struct PendingJoinDTO: Decodable, Identifiable, Hashable {
+    let deviceID: String
+    let name: String
+    let pubkey: String?
+    let fingerprint: String
+    let createdAt: Int64?
+
+    var id: String { deviceID }
+
+    private enum CodingKeys: String, CodingKey {
+        case name, pubkey, fingerprint
+        case deviceID = "device_id"
+        case createdAt = "created_at"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        deviceID = try container.decode(String.self, forKey: .deviceID)
+        name = try container.decode(String.self, forKey: .name)
+        pubkey = try container.decodeIfPresent(String.self, forKey: .pubkey)
+        fingerprint = try container.decodeIfPresent(String.self, forKey: .fingerprint) ?? ""
+        createdAt = try container.decodeIfPresent(Int64.self, forKey: .createdAt)
+    }
+}
+
+/// sync_devices 载荷（{peers:[…], pending_joins:[…]}）。
+struct SyncDevicesDTO: Decodable {
+    let peers: [PeerDTO]
+    let pendingJoins: [PendingJoinDTO]
+
+    private enum CodingKeys: String, CodingKey {
+        case peers
+        case pendingJoins = "pending_joins"
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        peers = try container.decodeIfPresent([PeerDTO].self, forKey: .peers) ?? []
+        pendingJoins = try container.decodeIfPresent([PendingJoinDTO].self, forKey: .pendingJoins) ?? []
+    }
+}
+
+extension JSONValue {
+    /// 同步状态等口袋字段的展示文本（字符串原样，数字/布尔转文本，对象紧凑编码）。
+    var pvDisplayString: String {
+        switch self {
+        case .null:
+            return "—"
+        case .bool(let value):
+            return value ? "true" : "false"
+        case .string(let value):
+            return value
+        case .number(let number):
+            switch number {
+            case .int(let value): return String(value)
+            case .double(let value): return String(value)
+            }
+        case .array, .object:
+            return StrictJSON.encodeString(self)
+        }
+    }
+}
+
+/// 主窗口状态与命令：全部经 PassVaultInstance.performForUI 调守护进程，
+/// 建库/入网格为静态桥接调用（于后台任务执行后经 openBridgeAfterSetup 开桥）。
+@MainActor
+final class PassVaultViewModel: ObservableObject {
+    private weak var instance: PassVaultInstance?
+
+    /// 当前分段；可被窗口控制器设置为 settings。
+    @Published var selectedTab: PassVaultTab = .vault
+    /// 保险库搜索词（回车时触发 search）。
+    @Published var query: String = ""
+
+    @Published private(set) var needsSetup: Bool
+    @Published private(set) var locked = false
+    @Published private(set) var items: [ItemMetaDTO] = []
+    @Published var selectedID: Int64?
+    @Published private(set) var detail: ItemDetailDTO?
+    @Published private(set) var auditRows: [AuditRowDTO] = []
+    @Published private(set) var pendingList: [PendingDTO] = []
+    /// sync_status 整包口袋字典（enabled/vault_id/… 按 key 取值）。
+    @Published private(set) var syncStatus: [String: JSONValue] = [:]
+    @Published private(set) var syncPeers: [PeerDTO] = []
+    @Published private(set) var syncPendingJoins: [PendingJoinDTO] = []
+    @Published var message: String?
+    @Published private(set) var messageIsError = false
+    @Published private(set) var busy = false
+    @Published private(set) var joinProgress: [String] = []
+
+    init(instance: PassVaultInstance) {
+        self.instance = instance
+        needsSetup = instance.uiNeedsSetup
+    }
+
+    var syncEnabled: Bool { syncStatus["enabled"] == .bool(true) }
+    var vaultPathText: String { instance?.uiVaultPath ?? "" }
+    var socketPathText: String { instance?.uiSocketPath ?? "" }
+
+    // MARK: - 内部工具
+
+    private func setError(_ text: String) {
+        message = text
+        messageIsError = true
+    }
+
+    private func setSuccess(_ text: String) {
+        message = text
+        messageIsError = false
+    }
+
+    /// 失败文本含 locked 时置锁定态并收起详情；返回是否识别为锁定。
+    @discardableResult
+    private func noteLocked(_ text: String) -> Bool {
+        guard text.lowercased().contains("locked") else { return false }
+        locked = true
+        detail = nil
+        return true
+    }
+
+    /// call 的结果：失败为描述字符串（类内部形态，不对外暴露 Result）。
+    private enum CallOutcome {
+        case success(JSONValue)
+        case failure(String)
+    }
+
+    private func call(_ method: String, params: JSONValue) async -> CallOutcome {
+        guard let instance else { return .failure("插件实例已释放") }
+        switch await instance.performForUI(method: method, params: params) {
+        case .success(let value):
+            return .success(value)
+        case .failure(let error):
+            noteLocked(error.message)
+            return .failure(error.message)
+        }
+    }
+
+    /// JSONValue 已解析为结构值，往返一次 JSON 编解码后用 Codable DTO 解码。
+    private func decode<T: Decodable>(_ type: T.Type, from value: JSONValue) -> T? {
+        try? JSONDecoder().decode(type, from: Data(StrictJSON.encode(value)))
+    }
+
+    /// 可空文本：空/纯空白转 JSON null（item_update 的 None 语义），其余去首尾空白。
+    private func optionalText(_ text: String?) -> JSONValue {
+        guard let text else { return .null }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? .null : .string(trimmed)
+    }
+
+    /// 标签文本：逗号拆分、逐项 trim、去空项。
+    static func parseTags(_ text: String) -> [String] {
+        text.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    private func intField(_ key: String, in value: JSONValue) -> Int64 {
+        if case .number(.int(let number)) = value[key] ?? .null {
+            return number
+        }
+        return 0
+    }
+
+    // MARK: - 列表/详情拉取（内部，不单独开关 busy）
+
+    private func fetchListLocked() async {
+        let params: JSONValue = .object(["query": .string(query)])
+        switch await call("item_list", params: params) {
+        case .success(let result):
+            if let decoded = decode([ItemMetaDTO].self, from: result) {
+                items = decoded
+            } else if case .array = result {
+                items = []
+            } else {
+                setError("解析条目列表失败")
+            }
+        case .failure(let text):
+            if !locked { setError(text) }
+        }
+    }
+
+    private func fetchDetailLocked(id: Int64) async {
+        let params: JSONValue = .object(["id_or_title": .string(String(id))])
+        switch await call("item_get", params: params) {
+        case .success(let result):
+            if let decoded = decode(ItemDetailDTO.self, from: result) {
+                detail = decoded
+            } else {
+                setError("解析条目详情失败")
+            }
+        case .failure(let text):
+            if !locked { setError(text) }
+        }
+    }
+
+    /// 状态→（未锁时按当前 query 拉列表→选中拉详情）；selectID 非空时优先选中该项。
+    private func refreshLocked(selectID preferredID: Int64? = nil) async {
+        guard !needsSetup else { return }
+        switch await call("status", params: .object([:])) {
+        case .success(let result):
+            if result["locked"] == .bool(true) {
+                locked = true
+                items = []
+                detail = nil
+                selectedID = nil
+                return
+            }
+            locked = false
+        case .failure(let text):
+            if !locked { setError(text) }
+            return
+        }
+        await fetchListLocked()
+        guard !locked else { return }
+        let target = preferredID.flatMap { id in items.first { $0.id == id } } ?? items.first
+        if let target {
+            selectedID = target.id
+            await fetchDetailLocked(id: target.id)
+        } else {
+            selectedID = nil
+            detail = nil
+        }
+    }
+
+    // MARK: - 公开命令
+
+    /// 刷新：待设置时直接返回；否则同步锁定态、列表与选中详情。
+    func refresh() async {
+        guard !needsSetup else { return }
+        busy = true
+        defer { busy = false }
+        await refreshLocked()
+    }
+
+    func search(query: String) async {
+        self.query = query
+        guard !needsSetup else { return }
+        busy = true
+        defer { busy = false }
+        await refreshLocked()
+    }
+
+    func select(id: Int64?) async {
+        selectedID = id
+        guard let id else {
+            detail = nil
+            return
+        }
+        busy = true
+        defer { busy = false }
+        await fetchDetailLocked(id: id)
+    }
+
+    /// 复制字段口令到剪贴板（resolve 的唯一披露路径，15 秒后自动清除）。
+    func copyField(name: String) async {
+        guard let id = detail?.id ?? selectedID else {
+            setError("尚未选中条目")
+            return
+        }
+        busy = true
+        defer { busy = false }
+        let params: JSONValue = .object([
+            "ref": .string("pv://\(id)#\(name)"),
+            "destination": .string("clipboard"),
+            "ttl": .number(.int(15)),
+            "caller": .string("mactool-plugin/ui")
+        ])
+        switch await call("resolve", params: params) {
+        case .success:
+            setSuccess("已复制，15 秒后自动清除")
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    func lock() async {
+        busy = true
+        defer { busy = false }
+        let params: JSONValue = .object(["caller": .string("mactool-plugin/ui")])
+        switch await call("lock", params: params) {
+        case .success:
+            setSuccess("已锁定")
+            await refreshLocked()
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    /// 解锁（守护进程侧弹 Touch ID）。
+    func unlock() async {
+        busy = true
+        defer { busy = false }
+        let params: JSONValue = .object(["caller": .string("mactool-plugin/ui")])
+        switch await call("unlock", params: params) {
+        case .success:
+            setSuccess("已解锁")
+            locked = false
+            await refreshLocked()
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    /// 新增条目；tags 由逗号文本拆分，fields 由 (名, 值) 构造（空名行丢弃）。
+    func addItem(title: String, username: String?, url: String?, notes: String?,
+                 tagsText: String, fields: [(name: String, value: String)]) async {
+        busy = true
+        defer { busy = false }
+        let fieldValues: [JSONValue] = fields.compactMap { field in
+            let name = field.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return nil }
+            return JSONValue.object(["name": .string(name), "value": .string(field.value)])
+        }
+        let params: JSONValue = .object([
+            "title": .string(title.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "url": optionalText(url),
+            "username": optionalText(username),
+            "notes": optionalText(notes),
+            "tags": .array(Self.parseTags(tagsText).map { JSONValue.string($0) }),
+            "fields": .array(fieldValues)
+        ])
+        switch await call("item_add", params: params) {
+        case .success(let result):
+            setSuccess("已新增条目")
+            let newID = intField("id", in: result)
+            await refreshLocked(selectID: newID != 0 ? newID : nil)
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    /// 编辑元数据（Option 字段空值传 null）。
+    func updateItem(title: String, url: String?, username: String?, notes: String?, tagsText: String) async {
+        guard let id = detail?.id ?? selectedID else {
+            setError("尚未选中条目")
+            return
+        }
+        busy = true
+        defer { busy = false }
+        let params: JSONValue = .object([
+            "id_or_title": .string(String(id)),
+            "title": .string(title.trimmingCharacters(in: .whitespacesAndNewlines)),
+            "url": optionalText(url),
+            "username": optionalText(username),
+            "notes": optionalText(notes),
+            "tags": .array(Self.parseTags(tagsText).map { JSONValue.string($0) })
+        ])
+        switch await call("item_update", params: params) {
+        case .success:
+            setSuccess("已保存修改")
+            await refreshLocked(selectID: id)
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    /// 设置（新增或覆盖）单个字段值。
+    func setField(name: String, value: String) async {
+        guard let id = detail?.id ?? selectedID else {
+            setError("尚未选中条目")
+            return
+        }
+        busy = true
+        defer { busy = false }
+        let params: JSONValue = .object([
+            "id_or_title": .string(String(id)),
+            "name": .string(name),
+            "value": .string(value)
+        ])
+        switch await call("item_set_field", params: params) {
+        case .success:
+            setSuccess("已更新字段 \(name)")
+            await fetchDetailLocked(id: id)
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    func removeItem() async {
+        guard let id = detail?.id ?? selectedID else {
+            setError("尚未选中条目")
+            return
+        }
+        busy = true
+        defer { busy = false }
+        let params: JSONValue = .object(["id_or_title": .string(String(id))])
+        switch await call("item_remove", params: params) {
+        case .success:
+            setSuccess("已删除条目")
+            await refreshLocked()
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    /// 创建新保险库（静态建库于后台任务，随后开桥并刷新）。
+    func createVault() async {
+        guard let instance else {
+            setError("插件实例已释放")
+            return
+        }
+        busy = true
+        defer { busy = false }
+        let vaultPath = instance.uiVaultPath
+        let outcome: Result<Void, PassVaultUIError> = await Task.detached(priority: .userInitiated) {
+            do {
+                try PassVaultPaths.ensureDirectory()
+                try PassVaultBridge.createVault(path: vaultPath)
+                return .success(())
+            } catch let error as PassVaultBridgeError {
+                return .failure(PassVaultUIError(message: error.description))
+            } catch {
+                return .failure(PassVaultUIError(message: "\(error)"))
+            }
+        }.value
+        switch outcome {
+        case .failure(let error):
+            setError(error.message)
+        case .success:
+            do {
+                try instance.openBridgeAfterSetup()
+                needsSetup = false
+                setSuccess("保险库已创建")
+                await refreshLocked()
+            } catch let error as PassVaultBridgeError {
+                setError(error.description)
+            } catch {
+                setError("\(error)")
+            }
+        }
+    }
+
+    /// 以配对码加入同步网格（后台任务；进度行于返回后整批显示）。
+    func joinMesh(code: String, deviceName: String) async {
+        guard let instance else {
+            setError("插件实例已释放")
+            return
+        }
+        busy = true
+        defer { busy = false }
+        joinProgress = []
+        let vaultPath = instance.uiVaultPath
+        let outcome: Result<[String], PassVaultUIError> = await Task.detached(priority: .userInitiated) {
+            do {
+                let lines = try PassVaultBridge.joinMesh(
+                    vaultPath: vaultPath, code: code, deviceName: deviceName, timeoutSecs: 120)
+                return .success(lines)
+            } catch let error as PassVaultBridgeError {
+                return .failure(PassVaultUIError(message: error.description))
+            } catch {
+                return .failure(PassVaultUIError(message: "\(error)"))
+            }
+        }.value
+        switch outcome {
+        case .failure(let error):
+            setError(error.message)
+        case .success(let lines):
+            joinProgress = lines
+            do {
+                try instance.openBridgeAfterSetup()
+                needsSetup = false
+                setSuccess("已加入同步网格")
+                await refreshLocked()
+            } catch let error as PassVaultBridgeError {
+                setError(error.description)
+            } catch {
+                setError("\(error)")
+            }
+        }
+    }
+
+    func loadAudit() async {
+        guard !needsSetup else { return }
+        busy = true
+        defer { busy = false }
+        await loadAuditLocked()
+    }
+
+    private func loadAuditLocked() async {
+        let params: JSONValue = .object(["limit": .number(.int(100))])
+        switch await call("audit_tail", params: params) {
+        case .success(let result):
+            if let rows = decode([AuditRowDTO].self, from: result) {
+                auditRows = rows
+            } else {
+                setError("解析审计日志失败")
+            }
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    func loadPending() async {
+        guard !needsSetup else { return }
+        busy = true
+        defer { busy = false }
+        await loadPendingLocked()
+    }
+
+    private func loadPendingLocked() async {
+        switch await call("pending_list", params: .object([:])) {
+        case .success(let result):
+            if let decoded = decode(PendingListDTO.self, from: result) {
+                pendingList = decoded.requests
+            } else {
+                setError("解析待确认列表失败")
+            }
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    /// 以确认口令批准一条 SSH 会话的待确认请求。
+    func approvePending(id: String, passphrase: String) async {
+        busy = true
+        defer { busy = false }
+        let params: JSONValue = .object([
+            "request_id": .string(id),
+            "passphrase": .string(passphrase)
+        ])
+        switch await call("approve_headless", params: params) {
+        case .success:
+            setSuccess("已批准请求")
+            await loadPendingLocked()
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    func loadSync() async {
+        guard !needsSetup else { return }
+        busy = true
+        defer { busy = false }
+        await loadSyncLocked()
+    }
+
+    private func loadSyncLocked() async {
+        switch await call("sync_status", params: .object([:])) {
+        case .success(let result):
+            if case .object(let dict) = result {
+                syncStatus = dict
+            } else {
+                syncStatus = [:]
+            }
+        case .failure(let text):
+            if !locked { setError(text) }
+            return
+        }
+        guard syncEnabled else {
+            syncPeers = []
+            syncPendingJoins = []
+            return
+        }
+        switch await call("sync_devices", params: .object([:])) {
+        case .success(let result):
+            if let decoded = decode(SyncDevicesDTO.self, from: result) {
+                syncPeers = decoded.peers
+                syncPendingJoins = decoded.pendingJoins
+            }
+        case .failure(let text):
+            // 状态包本身也含 peers/pending_joins，回退解析之。
+            if let decoded = decode(SyncDevicesDTO.self, from: .object(syncStatus)) {
+                syncPeers = decoded.peers
+                syncPendingJoins = decoded.pendingJoins
+            } else if !locked {
+                setError(text)
+            }
+        }
+    }
+
+    /// 启用同步（relay 由视图按 kind 组装：fs 路径或 S3 五字段）。
+    func enableSync(deviceName: String, relay: JSONValue) async {
+        busy = true
+        defer { busy = false }
+        let params: JSONValue = .object([
+            "device_name": .string(deviceName),
+            "relay": relay,
+            "poll_secs": .number(.int(300))
+        ])
+        switch await call("sync_enable", params: params) {
+        case .success:
+            setSuccess("同步已启用")
+            await loadSyncLocked()
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    func authorizeDevice(deviceID: String) async {
+        busy = true
+        defer { busy = false }
+        let params: JSONValue = .object(["device_id": .string(deviceID)])
+        switch await call("sync_authorize", params: params) {
+        case .success:
+            setSuccess("已授权设备")
+            await loadSyncLocked()
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    func syncNow() async {
+        busy = true
+        defer { busy = false }
+        switch await call("sync_now", params: .object([:])) {
+        case .success(let result):
+            setSuccess("同步完成：拉取 \(intField("pulled_ops", in: result))，"
+                + "推送 \(intField("pushed_ops", in: result))，应用 \(intField("applied", in: result))")
+            await loadSyncLocked()
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    func disableSync() async {
+        busy = true
+        defer { busy = false }
+        switch await call("sync_disable", params: .object([:])) {
+        case .success:
+            setSuccess("同步已停用")
+            await loadSyncLocked()
+        case .failure(let text):
+            setError(text)
+        }
+    }
+}

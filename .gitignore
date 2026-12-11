@@ -34,3 +34,6 @@ xcuserdata/
 # Standalone native plugin artifacts and generated app metadata
 dist/
 Plugins/NativeFeatures/Generated/
+
+# PassVault Rust staticlib + pwb helper built by Scripts/build-passvault-plugin.sh
+Plugins/PassVault/Lib/
