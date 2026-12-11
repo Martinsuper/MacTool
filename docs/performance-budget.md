@@ -91,6 +91,15 @@
   的组装编排耗时（见第 1 节冷启动口径说明）。
 - 数值定标结论：B11 的 CPU/RSS 数值结论只能由父终端采样
   回填后给出；回填前本文件不声称任何 CPU/内存数值达标。
+- 基线采样（2026-12-11，Apple M4，macOS 27.2.1，
+  `Scripts/sample-runtime-footprint.sh` 2 次采样均值）：宿主
+  MacTool RSS ≈106.7MB、空闲 %CPU ≈0.00；插件
+  VoiceInputPlugin ≈61.0MB、MacToolClipboard ≈66.2MB、
+  MacToolLauncherP ≈38.1MB、MacToolPassVault ≈65.0MB、
+  MacToolScreensho ≈39.0MB、MacToolInputPlug ≈38.1MB，
+  空闲 %CPU 均 ≈0（VoiceInput 瞬时 1.00）。该批为升级前安装的
+  全量运行时构建；插件运行时隔离（仅含自身 Feature 代码）后
+  应在同一台机器复采再定阈值，本节仅登记基线，不据此宣称达标。
 - 缺陷处置：子终端自检未暴露真实泄漏/无界缺陷，生产代码
   无改动；若父终端运行暴露缺陷，按「最小修复 + 回归用例名」
   登记于本节下方后重新回填。

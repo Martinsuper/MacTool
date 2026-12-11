@@ -80,6 +80,8 @@ xcodebuild -project MacTool.xcodeproj -scheme MacTool -destination 'platform=mac
 
 只有可选的 Developer ID 发布路径需要在 GitHub 的 `production` 环境配置以下 secrets。可用 `./Scripts/release-readiness.sh` 只读检查密钥名称。免证书版不需要这些配置。发布检查清单、已知限制与最终任务索引见 [发布就绪报告](docs/release-readiness.md)。
 
+插件包签名（可选）：内置 Ed25519 真实签名/验签。`swift Scripts/generate-plugin-signing-key.swift` 生成密钥对，把私钥种子存入 `production` 的 `MACTOOL_PLUGIN_SIGNING_KEY_HEX`（打包时工具自动签名）、公钥存入 `MACTOOL_PLUGIN_PUBLIC_KEY_HEX`（构建宿主时注入 `MacToolPluginPublicKey`，宿主据此强制 release 模式拒绝未签名包）。两项都未配置时维持开发模式（完整性自洽、未签名仅记诊断），本地可用同名环境变量临时启用。
+
 - `MACTOOL_CERTIFICATE_B64` 和 `MACTOOL_CERTIFICATE_PASSWORD` 对应 Developer ID Application 的 PKCS#12 文件及密码。
 - `MACTOOL_NOTARY_KEY_B64`、`MACTOOL_NOTARY_KEY_ID` 和 `MACTOOL_NOTARY_ISSUER` 对应 App Store Connect 公证 API 密钥。
 

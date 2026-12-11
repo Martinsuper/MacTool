@@ -4,36 +4,57 @@ import XCTest
 
 @MainActor
 final class MenuLocalizationTests: XCTestCase {
-    func testSettingsPaneTitlesAndSidebarTitlesAreChinese() {
+    /// 标题经 String Catalog 本地化：解析结果应为中文源串或英文译文之一，
+    /// 且绝不把原始 key 泄漏为 UI 文案（与运行机器语言环境无关）。
+    func testSettingsPaneTitlesAndSidebarTitlesAreLocalized() {
+        let groupTitles: [SettingsPaneID.Group: (zh: String, en: String)] = [
+            .clipboard: ("剪贴板", "Clipboard"),
+            .input: ("鼠标与滚动", "Mouse & Scrolling"),
+            .quickAccess: ("快速启动", "Quick Launch"),
+            .general: ("通用", "General")
+        ]
         for group in SettingsPaneID.Group.allCases {
+            let expected = groupTitles[group]
             XCTAssertTrue(
-                containsChinese(group.title),
-                "Group \(group.rawValue) title should contain Chinese: \(group.title)"
+                [expected?.zh, expected?.en].contains(group.title),
+                "Group \(group.rawValue) title should be a localized string: \(group.title)"
             )
         }
 
+        let paneTitles: [SettingsPaneID: (zh: String, en: String)] = [
+            .appGeneral: ("概览", "Overview"),
+            .permissions: ("权限与系统", "Permissions & System"),
+            .clipboardGeneral: ("使用与快捷键", "Usage & Shortcuts"),
+            .clipboardStorage: ("存储", "Storage"),
+            .clipboardRules: ("规则", "Rules"),
+            .clipboardPins: ("固定项", "Pinned"),
+            .clipboardQuickPhrases: ("快捷短语", "Quick Phrases"),
+            .clipboardAppearance: ("外观", "Appearance"),
+            .input: ("滚动", "Scrolling"),
+            .buttons: ("鼠标按键", "Mouse Buttons"),
+            .launcher: ("应用列表", "App List"),
+            .launcherShortcuts: ("启动与快捷键", "Launch & Shortcuts"),
+            .screenshotGeneral: ("截图", "Screenshot"),
+            .about: ("关于", "About")
+        ]
         for pane in SettingsPaneID.allCases {
+            let expected = paneTitles[pane]
             XCTAssertTrue(
-                containsChinese(pane.title),
-                "Pane \(pane.rawValue) title should contain Chinese: \(pane.title)"
+                [expected?.zh, expected?.en].contains(pane.title),
+                "Pane \(pane.rawValue) title should be a localized string: \(pane.title)"
             )
+
+            let sidebarExpected: (zh: String, en: String)? = switch pane {
+            case .clipboardGeneral: ("剪贴板", "Clipboard")
+            case .input: ("鼠标与滚动", "Mouse & Scrolling")
+            case .launcher: ("启动器", "Launcher")
+            default: expected
+            }
             XCTAssertTrue(
-                containsChinese(pane.sidebarTitle),
-                "Pane \(pane.rawValue) sidebarTitle should contain Chinese: \(pane.sidebarTitle)"
+                [sidebarExpected?.zh, sidebarExpected?.en].contains(pane.sidebarTitle),
+                "Pane \(pane.rawValue) sidebarTitle should be a localized string: \(pane.sidebarTitle)"
             )
         }
-
-        XCTAssertEqual(SettingsPaneID.about.title, "关于")
-        XCTAssertEqual(SettingsPaneID.screenshotGeneral.title, "截图")
-        XCTAssertEqual(SettingsPaneID.clipboardStorage.title, "存储")
-        XCTAssertEqual(SettingsPaneID.clipboardRules.title, "规则")
-        XCTAssertEqual(SettingsPaneID.clipboardPins.title, "固定项")
-        XCTAssertEqual(SettingsPaneID.clipboardQuickPhrases.title, "快捷短语")
-        XCTAssertEqual(SettingsPaneID.clipboardAppearance.title, "外观")
-        XCTAssertEqual(SettingsPaneID.input.title, "滚动")
-        XCTAssertEqual(SettingsPaneID.buttons.title, "鼠标按键")
-        XCTAssertEqual(SettingsPaneID.launcher.title, "应用列表")
-        XCTAssertEqual(SettingsPaneID.launcherShortcuts.title, "启动与快捷键")
     }
 
     func testClassicScreenshotDefaultsToChineseMenus() {
@@ -54,11 +75,5 @@ final class MenuLocalizationTests: XCTestCase {
         XCTAssertEqual(L10n.insertImageFromClipboard, "从剪贴板插入")
         XCTAssertEqual(L10n.insertImageFromFile, "从本地文件插入")
         XCTAssertEqual(L10n.textFontSystemDefault, "系统默认")
-    }
-
-    private func containsChinese(_ text: String) -> Bool {
-        text.unicodeScalars.contains { scalar in
-            (0x4E00...0x9FFF).contains(scalar.value)
-        }
     }
 }

@@ -28,10 +28,10 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
 
     var title: String {
       switch self {
-      case .clipboard: return "剪贴板"
-      case .input: return "鼠标与滚动"
-      case .quickAccess: return "快速启动"
-      case .general: return "通用"
+      case .clipboard: return String(localized: "剪贴板")
+      case .input: return String(localized: "鼠标与滚动")
+      case .quickAccess: return String(localized: "快速启动")
+      case .general: return String(localized: "通用")
       }
     }
   }
@@ -51,20 +51,20 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
 
   var title: String {
     switch self {
-    case .appGeneral: return "概览"
-    case .permissions: return "权限与系统"
-    case .clipboardGeneral: return "使用与快捷键"
-    case .clipboardStorage: return "存储"
-    case .clipboardRules: return "规则"
-    case .clipboardPins: return "固定项"
-    case .clipboardQuickPhrases: return "快捷短语"
-    case .clipboardAppearance: return "外观"
-    case .input: return "滚动"
-    case .buttons: return "鼠标按键"
-    case .launcher: return "应用列表"
-    case .launcherShortcuts: return "启动与快捷键"
-    case .screenshotGeneral: return "截图"
-    case .about: return "关于"
+    case .appGeneral: return String(localized: "概览")
+    case .permissions: return String(localized: "权限与系统")
+    case .clipboardGeneral: return String(localized: "使用与快捷键")
+    case .clipboardStorage: return String(localized: "存储")
+    case .clipboardRules: return String(localized: "规则")
+    case .clipboardPins: return String(localized: "固定项")
+    case .clipboardQuickPhrases: return String(localized: "快捷短语")
+    case .clipboardAppearance: return String(localized: "外观")
+    case .input: return String(localized: "滚动")
+    case .buttons: return String(localized: "鼠标按键")
+    case .launcher: return String(localized: "应用列表")
+    case .launcherShortcuts: return String(localized: "启动与快捷键")
+    case .screenshotGeneral: return String(localized: "截图")
+    case .about: return String(localized: "关于")
     }
   }
 
@@ -107,9 +107,9 @@ enum SettingsPaneID: String, CaseIterable, Identifiable {
 
   var sidebarTitle: String {
     switch self {
-    case .clipboardGeneral: return "剪贴板"
-    case .input: return "鼠标与滚动"
-    case .launcher: return "启动器"
+    case .clipboardGeneral: return String(localized: "剪贴板")
+    case .input: return String(localized: "鼠标与滚动")
+    case .launcher: return String(localized: "启动器")
     default: return title
     }
   }

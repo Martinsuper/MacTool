@@ -37,3 +37,5 @@ Plugins/NativeFeatures/Generated/
 
 # PassVault Rust staticlib + pwb helper built by Scripts/build-passvault-plugin.sh
 Plugins/PassVault/Lib/
+
+DerivedData-x86_64/

@@ -17,10 +17,6 @@ for name in MACTOOL_CERTIFICATE_B64 MACTOOL_CERTIFICATE_PASSWORD MACTOOL_NOTARY_
     missing=$((missing + 1))
   fi
 done
-if [ "$missing" -ne 0 ]; then
-  echo "正式发布尚不可用：请在仓库 Settings → Environments → production 中配置以上 ${missing} 项。" >&2
-  exit 1
-fi
 # 插件发布者签名密钥对为可选项：配置后打包签名 + 宿主强制 release 验签；
 # 未配置时插件未签名、宿主开发模式（见 PackageSigning 与生成脚本）。
 for name in MACTOOL_PLUGIN_SIGNING_KEY_HEX MACTOOL_PLUGIN_PUBLIC_KEY_HEX; do
@@ -30,4 +26,8 @@ for name in MACTOOL_PLUGIN_SIGNING_KEY_HEX MACTOOL_PLUGIN_PUBLIC_KEY_HEX; do
     echo "未配置（可选）：$name —— 插件包将未签名，宿主保持开发模式"
   fi
 done
+if [ "$missing" -ne 0 ]; then
+  echo "正式发布尚不可用：请在仓库 Settings → Environments → production 中配置以上 ${missing} 项。" >&2
+  exit 1
+fi
 echo 'production 密钥名称检查通过；证书有效性和公证权限仍由发布流水线验证。'
