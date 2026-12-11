@@ -1,4 +1,5 @@
 import AppKit
+import PluginSDK
 
 @MainActor
 final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
@@ -7,6 +8,16 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   private var platform: ProductionPluginPlatform?
   private var menuBuilder: PluginMenuBuilder?
   private var activationObserver: NSObjectProtocol?
+  private var titleSlotConfigObserver: NSObjectProtocol?
+  /// 标题槽刷新循环任务（每 60 秒拉一次占用插件的 manage 状态；配置变更时重启）。
+  private var titleSlotTask: Task<Void, Never>?
+  /// 圆环当前展示比例（扫过动画起点）；nil 表示当前为默认拼图图标。
+  private var displayedRingFraction: Double?
+  /// 多圆环当前展示层值（每项一枚圆环的外→内层比例，仅现存层）；动画起点。
+  private var displayedRings: [[Double]] = []
+  /// 标题槽最近一次成功拉取的描述快照（宿主下拉明细复用同一份缓存，不重复请求）。
+  private var titleSlotCachedDescriptor: (pluginID: PluginID, descriptor: PluginManagementDescriptor)?
+  private var ringAnimationTask: Task<Void, Never>?
   private let terminationBarrier = PluginTerminationBarrier()
 
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -46,18 +57,45 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
           openPluginSettings: { [weak self] pluginID in
             guard let self, let platform = self.platform else { return }
             HostSettingsPageWindow.present(platform: platform, selectedPluginID: pluginID)
+          },
+          statusDetailProvider: { [weak self] pluginID in
+            guard let self, let cached = self.titleSlotCachedDescriptor, cached.pluginID == pluginID else { return nil }
+            return cached.descriptor
           }
         )
-        Task { _ = await platform.host.bootstrap(); _ = await menuBuilder?.refreshActivatedPluginIDs() }
+        Task {
+          _ = await platform.host.bootstrap()
+          _ = await menuBuilder?.refreshActivatedPluginIDs()
+          self.restartTitleSlotRefresh()
+        }
       }
+    }
+    // 标题槽配置变更（设置页写入后进程内通知）：立即按新配置刷新并重启 60 秒循环。
+    titleSlotConfigObserver = NotificationCenter.default.addObserver(
+      forName: .macToolStatusBarTitleConfigChanged, object: nil, queue: .main
+    ) { [weak self] _ in
+      MainActor.assumeIsolated { self?.restartTitleSlotRefresh() }
     }
     activationObserver = DistributedNotificationCenter.default().addObserver(
       forName: .macToolHostActivateExistingInstance, object: nil, queue: .main
     ) { [weak self] notification in
       MainActor.assumeIsolated {
+        guard let self, let platform = self.platform else { return }
         // 二次启动可携带页面意图：--show-settings 开设置页，其余开插件管理页。
         let action = notification.userInfo?["mactoolHostAction"] as? String
-        if action == "settings" { self?.openSettings() } else { self?.openManagement() }
+        if action == "settings" {
+            // 插件进程可附带 mactoolHostPluginID 请求直达其设置 tab（启动器“管理
+            // 应用…”在用）；ID 无效或插件不在目录中时回落默认设置页。
+            if let rawPluginID = notification.userInfo?["mactoolHostPluginID"] as? String,
+               let pluginID = try? PluginID(rawPluginID),
+               platform.catalog.manifest(for: pluginID) != nil {
+                HostSettingsPageWindow.present(platform: platform, selectedPluginID: pluginID)
+            } else {
+                self.openSettings()
+            }
+        } else {
+            self.openManagement()
+        }
       }
     }
     // 两参数同传时管理页优先，与二次启动转发口径（activationAction）一致，只开一个窗口。
@@ -92,6 +130,210 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     statusItem.menu = buildMenu()
     statusItem.button?.performClick(nil)
     statusItem.menu = nil
+  }
+
+  // MARK: - 状态栏标题槽
+
+  /// （重）启动标题槽刷新循环：配置未选插件时清空标题并停循环；选中时立即刷新
+  /// 一次，此后每 60 秒经该插件的 manage 命令拉状态行刷标题。仅当插件有启用
+  /// 意图才拉取（管理存储口径），已停用插件不会被轮询唤醒、标题随之清空。
+  private func restartTitleSlotRefresh() {
+    titleSlotTask?.cancel()
+    titleSlotTask = nil
+    guard platform != nil,
+          let rawPluginID = StatusMenuCustomizationStore().load().titleSlotPluginID,
+          !rawPluginID.isEmpty else {
+      applyTitleSlot(text: "", fraction: nil, rings: [])
+      return
+    }
+    titleSlotTask = Task { [weak self] in
+      while !Task.isCancelled {
+        await self?.performTitleSlotRefresh()
+        try? await Task.sleep(nanoseconds: 60_000_000_000)
+      }
+    }
+  }
+
+  /// 拉一次标题槽状态：占用插件 → manage describe → 指定状态行值（截断防拉宽菜单栏）。
+  private func performTitleSlotRefresh() async {
+    guard let platform else { return }
+    let config = StatusMenuCustomizationStore().load()
+    guard let rawPluginID = config.titleSlotPluginID,
+          let pluginID = try? PluginID(rawPluginID) else {
+      applyTitleSlot(text: "", fraction: nil, rings: [])
+      return
+    }
+    let isEnabled = (try? platform.managementStore.allRecords())?
+      .contains { $0.pluginID == pluginID && $0.enabledIntent } ?? false
+    guard isEnabled,
+          let commandID = platform.catalog.manifest(for: pluginID)?.contributions.commands
+            .first(where: { $0.id.rawValue == pluginID.rawValue + ".manage" })?.id else {
+      applyTitleSlot(text: "", fraction: nil, rings: [])
+      return
+    }
+    do {
+      let output = try await platform.host.invokeCommand(
+        commandID: commandID,
+        input: PluginManagementRequest.describe().jsonValue,
+        options: CallOptions(requestedTotalBudgetMs: 10_000)
+      )
+      guard PluginManagementDescriptor.failureMessage(in: output) == nil else {
+        applyTitleSlot(text: "", fraction: nil, rings: [])
+        return
+      }
+      let descriptor = PluginManagementDescriptor(json: output)
+      titleSlotCachedDescriptor = (pluginID, descriptor)
+      let row = config.titleSlotStatusKey.flatMap { key in
+        descriptor.status.first { $0.key == key }
+      } ?? descriptor.status.first
+      // 多圆环组：描述中携带 fractions 的前三行（现存层并排），与所选文本行独立；
+      // 每行 iconLabel 与圆环同序透传（贴身样式画环前方短标签）。
+      let ringRows = Array(
+        descriptor.status.filter { ($0.fractions ?? []).contains(where: { $0 >= 0 }) }.prefix(3)
+      )
+      applyTitleSlot(
+        text: row?.value ?? "",
+        fraction: row?.fraction ?? row?.fractions?.filter { $0 >= 0 }.min(),
+        rings: ringRows.compactMap { $0.fractions },
+        labels: ringRows.map { $0.iconLabel }
+      )
+    } catch {
+      applyTitleSlot(text: "", fraction: nil, rings: [])
+    }
+  }
+
+  /// 按样式应用标题槽呈现：仅文字（默认图标+文本）/ 仅圆环 / 圆环+文字 /
+  /// 多圆环+文字（rings 为并排多枚嵌套层圆环，取描述带 fractions 的前三行）；
+  /// 行无数值时图形样式回退默认拼图图标（行为同仅文字）。
+  private func applyTitleSlot(text: String, fraction: Double?, rings: [[Double]], labels: [String?] = []) {
+    switch StatusMenuCustomizationStore().load().titleSlotStyleValue {
+    case .textOnly:
+      restoreDefaultStatusImage()
+      setStatusTitle(text)
+    case .ringOnly:
+      setRingImage(fraction: fraction)
+      setStatusTitle("")
+    case .ringWithText:
+      setRingImage(fraction: fraction)
+      setStatusTitle(text)
+    case .multiRingWithText:
+      setMultiRingImage(rings: rings, labels: labels)
+      setStatusTitle(text)
+    case .multiRingWithPercents:
+      // 贴身数字：每环前方短标签、右侧紧贴最紧层百分比（同画进合成图），不另加标题文本。
+      let percents = rings.map { ring in
+        Int(((ring.filter { $0 >= 0 }.min() ?? 0) * 100).rounded())
+      }
+      setMultiRingImage(rings: rings, percents: percents, labels: labels)
+      setStatusTitle("")
+    }
+    // 空呈现（无配置/未启用/拉取失败）即失效下拉明细缓存。
+    if text.isEmpty, fraction == nil, rings.isEmpty {
+      titleSlotCachedDescriptor = nil
+    }
+  }
+
+  private func restoreDefaultStatusImage() {
+    ringAnimationTask?.cancel()
+    ringAnimationTask = nil
+    displayedRingFraction = nil
+    displayedRings = []
+    let image = NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: "MacTool")
+    image?.isTemplate = true
+    statusItem?.button?.image = image
+  }
+
+  /// 单圆环设值：比例无变化直接定帧；变化时 0.6 秒扫过动画（20 步 × 30ms，缓出）。
+  private func setRingImage(fraction: Double?) {
+    ringAnimationTask?.cancel()
+    ringAnimationTask = nil
+    guard let fraction else {
+      restoreDefaultStatusImage()
+      return
+    }
+    let from = displayedRingFraction ?? 0
+    guard abs(from - fraction) > 0.001 else {
+      statusItem?.button?.image = StatusBarRingRenderer.image(fraction: fraction)
+      displayedRingFraction = fraction
+      displayedRings = [[fraction]]
+      return
+    }
+    ringAnimationTask = Task { @MainActor [weak self] in
+      let steps = 20
+      for step in 1...steps {
+        if Task.isCancelled { return }
+        let t = Double(step) / Double(steps)
+        let eased = 1 - pow(1 - t, 3)
+        let value = from + (fraction - from) * eased
+        self?.statusItem?.button?.image = StatusBarRingRenderer.image(fraction: value)
+        self?.displayedRingFraction = value
+        self?.displayedRings = [[value]]
+        try? await Task.sleep(nanoseconds: 30_000_000)
+      }
+    }
+  }
+
+  /// 多圆环设值：按环/层逐项插值扫过（缺失侧按 0 起扫/收尾），无变化直接定帧。
+  /// percents 为每环贴身数字（动画期显示目标值，弧在其下扫过）。
+  private func setMultiRingImage(rings: [[Double]], percents: [Int]? = nil, labels: [String?]? = nil) {
+    // 保留层序号与 -1 哨兵（缺层不移位），仅剔除整环皆缺的项。
+    let target = rings.filter { $0.contains(where: { $0 >= 0 }) }
+    guard !target.isEmpty else {
+      restoreDefaultStatusImage()
+      return
+    }
+    let from = displayedRings
+    let unchanged = from.count == target.count && zip(from, target).allSatisfy { pair in
+      pair.0.count == pair.1.count && zip(pair.0, pair.1).allSatisfy { abs($0 - $1) <= 0.001 }
+    }
+    guard !unchanged else {
+      statusItem?.button?.image = StatusBarRingRenderer.compositeImage(rings: target, percents: percents, labels: labels)
+      displayedRings = target
+      displayedRingFraction = target.first?.filter { $0 >= 0 }.min()
+      return
+    }
+    ringAnimationTask?.cancel()
+    ringAnimationTask = Task { @MainActor [weak self] in
+      let steps = 20
+      for step in 1...steps {
+        if Task.isCancelled { return }
+        let t = Double(step) / Double(steps)
+        let eased = 1 - pow(1 - t, 3)
+        let frame = Self.interpolatedRings(from: from, to: target, eased: eased)
+        self?.statusItem?.button?.image = StatusBarRingRenderer.compositeImage(rings: frame, percents: percents, labels: labels)
+        self?.displayedRings = frame
+        self?.displayedRingFraction = frame.first?.filter { $0 >= 0 }.min()
+        try? await Task.sleep(nanoseconds: 30_000_000)
+      }
+      // 收尾定帧：精确目标层（含消失层的撤除与整环增减）。
+      self?.statusItem?.button?.image = StatusBarRingRenderer.compositeImage(rings: target, percents: percents, labels: labels)
+      self?.displayedRings = target
+    }
+  }
+
+  /// 多圆环插值：逐环逐层线性补间；两侧皆缺的层保持 -1 哨兵（渲染跳过），
+  /// 一侧缺失按 0 起扫/收尾。
+  private static func interpolatedRings(from: [[Double]], to: [[Double]], eased: Double) -> [[Double]] {
+    let ringCount = max(from.count, to.count)
+    return (0..<ringCount).map { index in
+      let fromLayers = index < from.count ? from[index] : []
+      let toLayers = index < to.count ? to[index] : []
+      let layerCount = max(fromLayers.count, toLayers.count)
+      return (0..<layerCount).map { layer in
+        let startRaw = layer < fromLayers.count ? fromLayers[layer] : -1
+        let endRaw = layer < toLayers.count ? toLayers[layer] : -1
+        if startRaw < 0, endRaw < 0 { return -1.0 }
+        let start = max(startRaw, 0)
+        let end = max(endRaw, 0)
+        return start + (end - start) * eased
+      }
+    }
+  }
+
+  /// 刷新状态项标题（超长截断为 42 字加省略号，避免把菜单栏拉宽）。
+  private func setStatusTitle(_ text: String) {
+    let trimmed = text.count > 42 ? String(text.prefix(42)) + "…" : text
+    statusItem?.button?.title = trimmed
   }
 
   /// 设置页「在菜单栏显示图标」开关的实时应用（持久化由设置页经

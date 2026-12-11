@@ -33,8 +33,23 @@ private struct HostSettingsEntry: Identifiable {
     let settingsCommandID: CommandID?
     /// 宿主管理命令 ID（清单声明了「<插件ID>.manage」时非 nil）。
     let managementCommandID: CommandID?
+    /// 清单版本文案（页头副题呈现；调试用插件 ID 仅作次级信息）。
+    let versionDescription: String
 
     var id: PluginID { pluginID }
+
+    /// 侧栏/页头图标：内置功能插件按身份映射系统符号，其余用扩展符号兜底。
+    static func symbolName(for pluginID: PluginID) -> String {
+        switch pluginID.rawValue {
+        case "com.mactool.feature.clipboard": "doc.on.clipboard"
+        case "com.mactool.feature.screenshot": "camera.viewfinder"
+        case "com.mactool.feature.launcher": "square.grid.2x2"
+        case "com.mactool.feature.scroll": "scroll"
+        case "com.mactool.feature.passvault": "lock.doc"
+        case "com.folo.voiceinput": "mic"
+        default: "puzzlepiece.extension"
+        }
+    }
 
     /// 由目录清单集合派生条目：按展示名再插件 ID 确定性排序。
     static func entries(from manifests: [PluginManifest]) -> [HostSettingsEntry] {
@@ -51,7 +66,8 @@ private struct HostSettingsEntry: Identifiable {
                     displayName: manifest.name,
                     contributions: manifest.contributions.settings,
                     settingsCommandID: commandID,
-                    managementCommandID: managementCommandID
+                    managementCommandID: managementCommandID,
+                    versionDescription: manifest.version.description
                 )
             }
             .sorted {
@@ -116,13 +132,25 @@ struct HostSettingsPageView: View {
             set: { selectionModel.selection = $0 }
         )) {
             Section("宿主") {
-                Text("状态栏菜单").tag(HostSettingsSelection.statusMenu)
-                Text("权限与系统").tag(HostSettingsSelection.permissions)
+                Label("状态栏菜单", systemImage: "menubar.rectangle")
+                    .tag(HostSettingsSelection.statusMenu)
+                Label("权限与系统", systemImage: "lock.shield")
+                    .tag(HostSettingsSelection.permissions)
             }
             if !entries.isEmpty {
                 Section("插件") {
                     ForEach(entries) { entry in
-                        Text(entry.displayName).tag(HostSettingsSelection.plugin(entry.pluginID))
+                        HStack(spacing: 6) {
+                            Label(entry.displayName, systemImage: HostSettingsEntry.symbolName(for: entry.pluginID))
+                            Spacer(minLength: 4)
+                            if commandAvailablePluginIDs.contains(entry.pluginID) {
+                                Circle()
+                                    .fill(Color(nsColor: .systemGreen))
+                                    .frame(width: 6, height: 6)
+                                    .help("已启用")
+                            }
+                        }
+                        .tag(HostSettingsSelection.plugin(entry.pluginID))
                     }
                 }
             }
@@ -141,68 +169,102 @@ struct HostSettingsPageView: View {
         } else if selection == nil || selection == .statusMenu {
             StatusMenuSettingsView(platform: platform)
         } else {
-            VStack(spacing: 10) {
-                Image(systemName: "gearshape").font(.largeTitle).foregroundStyle(.secondary)
-                Text(isLoaded ? "尚无插件提供设置入口" : "正在加载…")
-                    .font(.headline)
-                Text("安装插件后，其设置会出现在这里。")
-                    .foregroundStyle(.secondary)
-            }
+            SettingsDesignEmptyState(
+                symbol: "gearshape",
+                title: isLoaded ? "尚无插件提供设置入口" : "正在加载…",
+                message: "安装插件后，其设置会出现在这里。"
+            )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    /// 插件详情：该插件的全部设置贡献表单与（若有）设置命令入口。
+    /// 插件详情：页头固定（图标/名称/版本副题/启用状态片/溢出菜单），正文滚动区
+    /// 按共享分节卡片组织（声明式表单、管理区）。「打开插件设置页面」收进页头
+    /// 溢出菜单（仅已激活或已启用意图时可调起），不再占正文底部一块。
     private func pluginDetail(entry: HostSettingsEntry) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.displayName).font(.title2.bold())
-                    Text(entry.pluginID.rawValue)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-                ForEach(Array(entry.contributions.enumerated()), id: \.element.route) { index, contribution in
-                    HostSettingsFormSection(
-                        platform: platform, pluginID: entry.pluginID, contribution: contribution
-                    )
-                    if index < entry.contributions.count - 1 { Divider() }
-                }
-                if let managementCommandID = entry.managementCommandID {
-                    HostPluginManagementView(
-                        platform: platform, pluginID: entry.pluginID,
-                        commandID: managementCommandID,
-                        isAvailable: commandAvailablePluginIDs.contains(entry.pluginID)
-                    )
-                    // 按插件身份隔离状态：否则切 tab 时 @State 描述会残留上一个插件的。
-                    .id(entry.pluginID)
-                }
-                if let commandID = entry.settingsCommandID {
-                    commandSection(entry: entry, commandID: commandID)
-                }
-            }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    /// 设置命令入口区（进程插件自定义设置页）：仅已激活或已启用意图时可调起。
-    private func commandSection(entry: HostSettingsEntry, commandID: CommandID) -> some View {
         let isAvailable = commandAvailablePluginIDs.contains(entry.pluginID)
-        return VStack(alignment: .leading, spacing: 6) {
-            Button("打开插件设置页面") { openSettingsCommand(entry: entry, commandID: commandID) }
-                .disabled(!isAvailable)
-            if !isAvailable {
+        return VStack(alignment: .leading, spacing: 0) {
+            pluginHeader(entry: entry, isAvailable: isAvailable)
+                .padding(.horizontal, SettingsDesignMetrics.pagePadding)
+                .padding(.top, SettingsDesignMetrics.pagePadding)
+                .padding(.bottom, 12)
+            if entry.settingsCommandID != nil, !isAvailable {
                 Text("先在插件管理中启用并启动此插件，即可打开其设置页面。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, SettingsDesignMetrics.pagePadding)
+                    .padding(.bottom, 8)
             }
             if commandErrorPluginID == entry.pluginID, let category = commandErrorCategory {
-                Text("打开失败（类别 \(category)）")
+                Label("打开失败（类别 \(category)）", systemImage: "exclamationmark.triangle")
                     .font(.caption)
                     .foregroundStyle(.red)
+                    .padding(.horizontal, SettingsDesignMetrics.pagePadding)
+                    .padding(.bottom, 8)
             }
+            Divider()
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
+                        ForEach(entry.contributions, id: \.route) { contribution in
+                            SettingsDesignSectionCard(title: contribution.title) {
+                                HostSettingsFormSection(
+                                    platform: platform, pluginID: entry.pluginID,
+                                    contribution: contribution
+                                )
+                            }
+                        }
+                        if let managementCommandID = entry.managementCommandID {
+                            HostPluginManagementView(
+                                platform: platform, pluginID: entry.pluginID,
+                                commandID: managementCommandID,
+                                isAvailable: isAvailable,
+                                scrollProxy: proxy
+                            )
+                            // 按插件身份隔离状态：否则切 tab 时 @State 描述会残留上一个插件的。
+                            .id(entry.pluginID)
+                        }
+                    }
+                    .padding(SettingsDesignMetrics.pagePadding)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// 固定页头：图标瓦片 + 名称 + 版本/ID 副题；右侧启用状态片与溢出菜单
+    /// （打开插件设置页面 / 在插件管理页中打开）。
+    private func pluginHeader(entry: HostSettingsEntry, isAvailable: Bool) -> some View {
+        SettingsDesignPageHeader(
+            symbol: HostSettingsEntry.symbolName(for: entry.pluginID),
+            title: entry.displayName,
+            subtitle: "版本 \(entry.versionDescription) · \(entry.pluginID.rawValue)"
+        ) {
+            HStack(spacing: 8) {
+                Label(
+                    isAvailable ? "已启用" : "未启用",
+                    systemImage: isAvailable ? "checkmark.circle.fill" : "circle"
+                )
+                .font(.caption.weight(.medium))
+                .foregroundStyle(isAvailable ? Color(nsColor: .systemGreen) : Color.secondary)
+                Menu {
+                    if let commandID = entry.settingsCommandID {
+                        Button("打开插件设置页面") {
+                            openSettingsCommand(entry: entry, commandID: commandID)
+                        }
+                        .disabled(!isAvailable)
+                    }
+                    Button("在插件管理页中打开…") {
+                        PluginManagementPageWindow.present(platform: platform)
+                    }
+                } label: {
+                    Image(systemName: "ellipsis.circle")
+                }
+                .menuStyle(.borderlessButton)
+                .help("更多操作")
+            }
+            .padding(.top, 4)
         }
     }
 
@@ -248,7 +310,7 @@ private struct HostSettingsFormSection: View {
     var body: some View {
         Group {
             if let form {
-                DeclarativeSettingsFormView(form: form)
+                DeclarativeSettingsFormView(form: form, embedded: true)
             } else if loadFailed {
                 Label("设置表单不可用", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(.secondary)
@@ -310,6 +372,7 @@ enum HostSettingsPageWindow {
             defer: false
         )
         window.title = "设置"
+        window.setFrameAutosaveName("MacTool.HostSettingsWindow")
         window.contentView = hostingView
         window.center()
         window.isReleasedWhenClosed = false

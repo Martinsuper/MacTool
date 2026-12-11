@@ -24,6 +24,11 @@ struct HostPluginManagementView: View {
     let pluginID: PluginID
     let commandID: CommandID
     var isAvailable: Bool
+    /// 外层详情滚动代理（分节索引跳转用；nil 时不渲染索引行）。
+    var scrollProxy: ScrollViewProxy? = nil
+
+    /// 长列表搜索文本（按列表 key 隔离）。
+    @State private var searchTexts: [String: String] = [:]
 
     @State private var descriptor: PluginManagementDescriptor?
     @State private var isLoading = false
@@ -50,15 +55,17 @@ struct HostPluginManagementView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Text("插件管理").font(.headline)
+                SettingsDesignSectionLabel("插件管理")
                 Spacer()
                 if descriptor != nil {
                     Button {
                         Task { await reload() }
                     } label: {
-                        Label("刷新", systemImage: "arrow.clockwise")
+                        Image(systemName: "arrow.clockwise")
                     }
+                    .buttonStyle(.borderless)
                     .disabled(isBusy || isLoading)
+                    .help("刷新")
                 }
             }
             if !isAvailable {
@@ -138,35 +145,79 @@ struct HostPluginManagementView: View {
         }
     }
 
+    /// 分节索引锚点（与下方各区 .id 约定一致）：状态/操作/快捷键/各列表。
+    private func sectionAnchors(_ descriptor: PluginManagementDescriptor) -> [(title: String, anchor: String)] {
+        var anchors: [(title: String, anchor: String)] = []
+        if !descriptor.status.isEmpty { anchors.append(("状态", "mgmt-status")) }
+        if !descriptor.actions.isEmpty { anchors.append(("操作", "mgmt-actions")) }
+        if !descriptor.hotkeys.isEmpty { anchors.append(("快捷键", "mgmt-hotkeys")) }
+        for list in descriptor.lists {
+            anchors.append((list.title, "mgmt-list-\(list.key)"))
+        }
+        return anchors
+    }
+
     @ViewBuilder
     private func content(_ descriptor: PluginManagementDescriptor) -> some View {
-        if !descriptor.status.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(descriptor.status) { row in
-                    LabeledContent(row.label, value: row.value)
-                        .font(.callout)
+        let anchors = sectionAnchors(descriptor)
+        if let scrollProxy, anchors.count > 1 {
+            HStack(spacing: 6) {
+                ForEach(anchors, id: \.anchor) { anchor in
+                    Button(anchor.title) {
+                        withAnimation { scrollProxy.scrollTo(anchor.anchor, anchor: .top) }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        Color(nsColor: .controlBackgroundColor),
+                        in: Capsule()
+                    )
+                    .overlay {
+                        Capsule().strokeBorder(Color(nsColor: .separatorColor).opacity(0.3), lineWidth: 0.5)
+                    }
+                    .controlSize(.small)
                 }
             }
-            .padding(12)
-            .background(Color(nsColor: .controlBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        if !descriptor.status.isEmpty {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 120), spacing: 10)],
+                alignment: .leading,
+                spacing: 10
+            ) {
+                ForEach(descriptor.status) { row in
+                    SettingsDesignStatCard(label: row.label, value: row.value)
+                }
+            }
+            .id("mgmt-status")
         }
         if !descriptor.actions.isEmpty {
-            HStack(spacing: 8) {
-                ForEach(descriptor.actions) { action in
-                    Button(action.title, role: action.destructive ? .destructive : nil) {
-                        if action.destructive || action.needsConfirmation {
-                            pendingAction = action
-                        } else {
-                            Task { await perform(.action(action.key), budgetMs: 600_000) }
+            SettingsDesignSectionCard(title: "操作") {
+                ForEach(Array(descriptor.actions.enumerated()), id: \.element.key) { index, action in
+                    HStack(spacing: 8) {
+                        Text(action.title)
+                            .font(.callout)
+                            .foregroundStyle(action.destructive ? Color.red : Color.primary)
+                        Spacer(minLength: 8)
+                        Button("执行", role: action.destructive ? .destructive : nil) {
+                            if action.destructive || action.needsConfirmation {
+                                pendingAction = action
+                            } else {
+                                Task { await perform(.action(action.key), budgetMs: 600_000) }
+                            }
                         }
+                        .controlSize(.small)
+                        .disabled(isBusy)
                     }
-                    .disabled(isBusy)
+                    if index < descriptor.actions.count - 1 { Divider().opacity(0.5) }
                 }
             }
+            .id("mgmt-actions")
         }
         if !descriptor.hotkeys.isEmpty {
-            VStack(alignment: .leading, spacing: 8) {
+            SettingsDesignSectionCard(title: "快捷键") {
                 ForEach(descriptor.hotkeys) { hotkey in
                     HStack(spacing: 8) {
                         Text(hotkey.title)
@@ -191,77 +242,106 @@ struct HostPluginManagementView: View {
                     }
                 }
             }
+            .id("mgmt-hotkeys")
         }
         ForEach(descriptor.lists) { list in
             listSection(list)
         }
     }
 
+    /// 长列表搜索过滤：条目数超阈值才显示搜索框；按标题/副题/字段文本包含匹配。
+    private func filteredItems(_ list: PluginManagementList) -> [PluginManagementItem] {
+        let query = (searchTexts[list.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return list.items }
+        let needle = query.lowercased()
+        return list.items.filter { item in
+            let haystack = ([rowTitle(list: list, item: item), rowSubtitle(list: list, item: item)]
+                + item.values.values.map { HostManagementValueFormatter.text($0) })
+                .joined(separator: " ")
+                .lowercased()
+            return haystack.contains(needle)
+        }
+    }
+
     @ViewBuilder
     private func listSection(_ list: PluginManagementList) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text(list.title).font(.headline)
-                Text("（\(list.items.count)）").foregroundStyle(.secondary)
-                Spacer()
-                if list.canCreate {
-                    Button {
-                        editing = ManagementEditorContext(list: list, item: nil)
-                    } label: {
-                        Label(list.createTitle, systemImage: "plus")
+        let displayed = filteredItems(list)
+        let query = (searchTexts[list.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        SettingsDesignSectionCard(title: "\(list.title)（\(list.items.count)）") {
+            if list.canCreate || list.items.count > 7 {
+                HStack(spacing: 8) {
+                    if list.items.count > 7 {
+                        HStack(spacing: 4) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(.secondary)
+                            TextField("搜索", text: bindingForSearch(list.key))
+                                .textFieldStyle(.plain)
+                                .accessibilityLabel("搜索\(list.title)")
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            Color(nsColor: .textBackgroundColor),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.4), lineWidth: 0.5)
+                        }
                     }
-                    .disabled(isBusy)
+                    Spacer(minLength: 8)
+                    if list.canCreate {
+                        Button {
+                            editing = ManagementEditorContext(list: list, item: nil)
+                        } label: {
+                            Label(list.createTitle, systemImage: "plus")
+                        }
+                        .controlSize(.small)
+                        .disabled(isBusy)
+                    }
                 }
             }
             if list.items.isEmpty {
-                Text(list.emptyText).foregroundStyle(.secondary)
+                Text(list.emptyText)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else if displayed.isEmpty {
+                Text("没有匹配「\(query)」的条目")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
             } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach(list.items) { item in
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(rowTitle(list: list, item: item)).lineLimit(1)
-                                let subtitle = rowSubtitle(list: list, item: item)
-                                if !subtitle.isEmpty {
-                                    Text(subtitle)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(displayed) { item in
+                        ManagementItemRow(
+                            title: rowTitle(list: list, item: item),
+                            subtitle: rowSubtitle(list: list, item: item),
+                            canUpdate: list.canUpdate,
+                            canMove: list.canMove,
+                            canDelete: list.canDelete,
+                            deleteTitle: list.deleteTitle,
+                            isBusy: isBusy,
+                            onEdit: { editing = ManagementEditorContext(list: list, item: item) },
+                            onDelete: {
+                                pendingDeleteListID = list.key
+                                pendingDeleteItem = item
+                                pendingDeleteTitle = rowTitle(list: list, item: item)
+                            },
+                            onMove: { direction in
+                                Task { await perform(.move(list: list.key, itemID: item.id, direction: direction)) }
                             }
-                            Spacer(minLength: 8)
-                            if list.canUpdate {
-                                Button("编辑…") {
-                                    editing = ManagementEditorContext(list: list, item: item)
-                                }
-                                .disabled(isBusy)
-                            }
-                            if list.canMove {
-                                Button {
-                                    Task { await perform(.move(list: list.key, itemID: item.id, direction: -1)) }
-                                } label: { Image(systemName: "chevron.up") }
-                                .disabled(isBusy)
-                                .help("上移")
-                                Button {
-                                    Task { await perform(.move(list: list.key, itemID: item.id, direction: 1)) }
-                                } label: { Image(systemName: "chevron.down") }
-                                .disabled(isBusy)
-                                .help("下移")
-                            }
-                            if list.canDelete {
-                                Button(list.deleteTitle, role: .destructive) {
-                                    pendingDeleteListID = list.key
-                                    pendingDeleteItem = item
-                                    pendingDeleteTitle = rowTitle(list: list, item: item)
-                                }
-                                .disabled(isBusy)
-                            }
-                        }
-                        .padding(.vertical, 2)
+                        )
                     }
                 }
             }
         }
+        .id("mgmt-list-\(list.key)")
+    }
+
+    private func bindingForSearch(_ listKey: String) -> Binding<String> {
+        Binding(
+            get: { searchTexts[listKey] ?? "" },
+            set: { searchTexts[listKey] = $0 }
+        )
     }
 
     private func rowTitle(list: PluginManagementList, item: PluginManagementItem) -> String {
@@ -351,6 +431,75 @@ struct HostPluginManagementView: View {
             errorText = "操作失败（类别 \(DeclarativeSettingsErrorCategory.token(for: error).rawValue)）"
             return false
         }
+    }
+}
+
+// MARK: - 列表条目行
+
+/// 管理列表条目行：标题（中）+ 副题（小字次级）+ 尾随图标操作（编辑/上下移/删除），
+/// hover 时行背景微亮。图标按钮均带 help 文本，删除仍走宿主确认对话。
+private struct ManagementItemRow: View {
+    let title: String
+    let subtitle: String
+    let canUpdate: Bool
+    let canMove: Bool
+    let canDelete: Bool
+    let deleteTitle: String
+    let isBusy: Bool
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+    let onMove: (Int) -> Void
+
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.callout.weight(.medium))
+                    .lineLimit(1)
+                if !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            if canUpdate {
+                iconButton(systemName: "pencil", help: "编辑…") { onEdit() }
+            }
+            if canMove {
+                iconButton(systemName: "chevron.up", help: "上移") { onMove(-1) }
+                iconButton(systemName: "chevron.down", help: "下移") { onMove(1) }
+            }
+            if canDelete {
+                Button(role: .destructive, action: onDelete) {
+                    Image(systemName: "trash")
+                }
+                .buttonStyle(.borderless)
+                .controlSize(.small)
+                .help(deleteTitle)
+                .disabled(isBusy)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(
+            isHovered ? Color.primary.opacity(0.04) : Color.clear,
+            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .onHover { isHovered = $0 }
+    }
+
+    private func iconButton(systemName: String, help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+        }
+        .buttonStyle(.borderless)
+        .controlSize(.small)
+        .disabled(isBusy)
+        .help(help)
     }
 }
 

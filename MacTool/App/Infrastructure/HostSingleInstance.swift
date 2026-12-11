@@ -39,6 +39,7 @@ enum HostSingleInstanceGuard {
     static func activationUserInfo(forArguments arguments: [String]) -> [String: String] {
         ["mactoolHostAction": activationAction(forArguments: arguments)]
     }
+
     /// 已有实例在运行时激活它并返回 `true`，调用方应立即退出且不要再初始化功能。
     static func activateExistingInstanceIfNeeded() -> Bool {
         guard let bundleIdentifier = Bundle.main.bundleIdentifier else { return false }
@@ -70,4 +71,6 @@ enum HostSingleInstanceGuard {
 
 extension Notification.Name {
     static let macToolHostActivateExistingInstance = Notification.Name("com.mactool.MacTool.activateExistingInstance")
+    /// 宿主进程内通知：状态栏标题槽配置已变更（设置页写入后发出，AppDelegate 据此重启刷新）。
+    static let macToolStatusBarTitleConfigChanged = Notification.Name("com.mactool.MacTool.statusBarTitleConfigChanged")
 }

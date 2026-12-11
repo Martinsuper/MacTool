@@ -308,4 +308,36 @@ final class PluginMenuBuilderTests: XCTestCase {
         defaults.set(Data("not json".utf8), forKey: StatusMenuCustomizationStore.defaultsKey)
         XCTAssertEqual(store.load(), StatusMenuCustomization())
     }
+
+    func testStatusDetailItemsRenderFractionLayerLines() {
+        let descriptor = PluginManagementDescriptor(status: [
+            .init(key: "quota", label: "AI 额度", value: "GPT 42%", fraction: 0.42),
+            .init(key: "quotaGPT", label: "GPT 额度", value: "剩余 42%", fraction: 0.42,
+                  fractions: [0.8, 0.42, -1], fractionLabels: ["5 小时", "7 天", "30 天"]),
+            .init(key: "quotaGo", label: "OpenCode Go 额度", value: "剩余 62%",
+                  fractions: [0.62, 0.88]),
+        ])
+        let items = PluginMenuBuilder.makeStatusDetailItems(displayName: "语音输入", descriptor: descriptor)
+        // 单条自定义视图项承载全部分组；无分层行（quota 总览行）不入明细。
+        XCTAssertEqual(items.count, 1)
+        XCTAssertFalse(items[0].isEnabled)
+        let view = items[0].view as? StatusDetailMenuView
+        XCTAssertNotNil(view)
+        XCTAssertEqual(view?.displayName, "语音输入")
+        XCTAssertEqual(view?.sections, [
+            StatusDetailMenuView.Section(title: "GPT 额度", layers: [
+                .init(label: "5 小时", fraction: 0.8),
+                .init(label: "7 天", fraction: 0.42),
+            ]),
+            StatusDetailMenuView.Section(title: "OpenCode Go 额度", layers: [
+                .init(label: "第1层", fraction: 0.62),
+                .init(label: "第2层", fraction: 0.88),
+            ]),
+        ])
+        // 无描述/无分层行时不渲染明细段。
+        XCTAssertTrue(PluginMenuBuilder.makeStatusDetailItems(displayName: "x", descriptor: nil).isEmpty)
+        XCTAssertTrue(
+            PluginMenuBuilder.makeStatusDetailItems(displayName: "x", descriptor: PluginManagementDescriptor()).isEmpty
+        )
+    }
 }

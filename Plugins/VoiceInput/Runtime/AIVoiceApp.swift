@@ -1,6 +1,6 @@
-import SwiftUI
 import AppKit
 import PluginSDK
+import SwiftUI
 import UserNotifications
 
 private enum AppCommands {
@@ -432,6 +432,16 @@ final class AppState: ObservableObject {
                 .init(key: "audio", label: "音频", value: audioStatus),
                 .init(key: "hotkey", label: "当前快捷键", value: hotkeyText),
                 .init(key: "passwords", label: "密码填充条目", value: "\(passwordProfileCount) 项（插件窗口管理）"),
+                .init(key: "quota", label: "AI 额度", value: quotaSummaryText(), fraction: quotaSummaryFraction()),
+                .init(key: "quotaGPT", label: "GPT 额度", value: quotaValueText(for: quotaMonitor.gpt),
+                      fraction: quotaFraction(for: quotaMonitor.gpt), fractions: quotaFractions(for: quotaMonitor.gpt),
+                      fractionLabels: quotaFractionLabels(for: quotaMonitor.gpt), iconLabel: "GPT"),
+                .init(key: "quotaAntigravity", label: "反重力额度", value: quotaValueText(for: quotaMonitor.antigravity),
+                      fraction: quotaFraction(for: quotaMonitor.antigravity), fractions: quotaFractions(for: quotaMonitor.antigravity),
+                      fractionLabels: quotaFractionLabels(for: quotaMonitor.antigravity), iconLabel: "Gemini"),
+                .init(key: "quotaOpenCodeGo", label: "OpenCode Go 额度", value: quotaValueText(for: quotaMonitor.opencodeGo),
+                      fraction: quotaFraction(for: quotaMonitor.opencodeGo), fractions: quotaFractions(for: quotaMonitor.opencodeGo),
+                      fractionLabels: quotaFractionLabels(for: quotaMonitor.opencodeGo), iconLabel: "opencode"),
             ],
             actions: [
                 .init(key: "reconnect", title: "重新连接设备"),
@@ -476,6 +486,67 @@ final class AppState: ObservableObject {
                 ),
             ]
         )
+    }
+
+    /// 单家额度行值：额度未开启/不可用用短文案；可用时报全部窗口里剩余最低的百分比。
+    private func quotaValueText(for snapshot: ProviderQuotaSnapshot) -> String {
+        guard quotaMonitor.config.enabled else { return "未开启" }
+        guard let lowest = lowestRemainingPercent(of: snapshot) else {
+            return snapshot.provider.unavailableShortLabel
+        }
+        return "剩余 \(lowest)%"
+    }
+
+    /// 总览行值（供宿主状态栏标题槽）：三家可用额度短名拼接，如「GPT 42% · 反重力 15%」。
+    private func quotaSummaryText() -> String {
+        guard quotaMonitor.config.enabled else { return "未开启" }
+        let parts = [quotaMonitor.gpt, quotaMonitor.antigravity, quotaMonitor.opencodeGo]
+            .compactMap { snapshot -> String? in
+                guard let lowest = lowestRemainingPercent(of: snapshot) else { return nil }
+                let name = snapshot.provider == .opencodeGo ? "Go" : snapshot.provider.displayName
+                return "\(name) \(lowest)%"
+            }
+        return parts.isEmpty ? "暂不可用" : parts.joined(separator: " · ")
+    }
+
+    /// 单行 fraction（0...1）：该家全部窗口剩余最低值；不可用/未开启为 nil（宿主回退图标）。
+    private func quotaFraction(for snapshot: ProviderQuotaSnapshot) -> Double? {
+        lowestRemainingPercent(of: snapshot).map { Double($0) / 100 }
+    }
+
+    /// 总览 fraction：三家可用额度里最紧（剩余最低）的比例，与总览文案口径一致。
+    private func quotaSummaryFraction() -> Double? {
+        [quotaMonitor.gpt, quotaMonitor.antigravity, quotaMonitor.opencodeGo]
+            .compactMap { lowestRemainingPercent(of: $0) }
+            .min()
+            .map { Double($0) / 100 }
+    }
+
+    /// 多层圆环层值（外→内：5 小时 / 7 天 / 30 天窗口的剩余比例，跨池该窗口取最低；无此窗口 -1）。
+    private func quotaFractions(for snapshot: ProviderQuotaSnapshot) -> [Double]? {
+        guard quotaMonitor.config.enabled, snapshot.status.isUsable, !snapshot.pools.isEmpty else { return nil }
+        func layer(_ values: [Int]) -> Double {
+            values.min().map { Double($0) / 100 } ?? -1
+        }
+        let layers = [
+            layer(snapshot.pools.compactMap(\.fiveHour).map(\.remainingPercent)),
+            layer(snapshot.pools.compactMap(\.sevenDay).map(\.remainingPercent)),
+            layer(snapshot.pools.compactMap(\.thirtyDay).map(\.remainingPercent)),
+        ]
+        return layers.contains(where: { $0 >= 0 }) ? layers : nil
+    }
+
+    /// 多层圆环层标签（与 quotaFractions 同序；无层数据时为 nil 与层数组同条件）。
+    private func quotaFractionLabels(for snapshot: ProviderQuotaSnapshot) -> [String]? {
+        quotaFractions(for: snapshot) == nil ? nil : ["5 小时", "7 天", "30 天"]
+    }
+
+    private func lowestRemainingPercent(of snapshot: ProviderQuotaSnapshot) -> Int? {
+        guard snapshot.status.isUsable, !snapshot.pools.isEmpty else { return nil }
+        return snapshot.pools
+            .flatMap { [$0.fiveHour, $0.sevenDay, $0.thirtyDay] }
+            .compactMap { $0?.remainingPercent }
+            .min()
     }
 
     private func performManagementAction(_ id: String?) -> JSONValue {
@@ -688,6 +759,7 @@ final class AppState: ObservableObject {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
+
     private func saveSettings(_ draft: AppConfig) throws -> String {
         // Preserve other fields changed externally while this editor was open.
         var updated = config!
@@ -716,6 +788,7 @@ final class AppState: ObservableObject {
     }
 
     // MARK: - 配置热生效
+
     /// 2s 轮询 mtime（.atomic 写入会换 inode，轮询比 vnode 监听可靠）；
     /// .common 模式保证面板展开期间定时器照常触发。
     private func startConfigWatcher() {
@@ -726,12 +799,14 @@ final class AppState: ObservableObject {
         configTimer = timer
         RunLoop.main.add(timer, forMode: .common)
     }
+
     private func checkConfigChange() {
         guard let modified = AppConfig.modificationDate(), modified != configMtime else { return }
         configMtime = modified
         let incoming = AppConfig.load(fallback: config)
         acceptConfig(incoming)
     }
+
     private func acceptConfig(_ incoming: AppConfig) {
         guard incoming != config else { return }
         var previousNormalized = config!
@@ -757,26 +832,30 @@ final class AppState: ObservableObject {
             activeShortcut = forwarder?.currentShortcut ?? incoming.shortcut(for: ShortcutApplication.current())
         }
     }
+
     private func flushPendingConfig() {
         guard let incoming = pendingConfigApply else { return }
         pendingConfigApply = nil
         forwarder?.apply(incoming)
         activeShortcut = forwarder?.currentShortcut ?? incoming.shortcut(for: ShortcutApplication.current())
     }
+
     private static func formatHotkey(_ config: AppConfig) -> String {
         let modeText = config.hotkeyMode == "hold" ? "按住说话" : "点击说话"
         return "\(config.hotkeyKey.uppercased()) · \(modeText)"
     }
 
     // MARK: - 断连/恢复通知（notify_link_changes 开关）
+
     private func setupNotificationsIfNeeded() {
-        guard !settingsOnly, Log.isBundled else { return }  // UNUserNotificationCenter 需要 bundle 身份
+        guard !settingsOnly, Log.isBundled else { return } // UNUserNotificationCenter 需要 bundle 身份
         let center = UNUserNotificationCenter.current()
         center.delegate = notifier
         center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
             if !granted { Log.line("[notify] 通知授权被拒绝，断连提醒不可用") }
         }
     }
+
     private func notifyLink(_ body: String) {
         guard Log.isBundled, config.notifyLinkChanges else { return }
         let content = UNMutableNotificationContent()
@@ -821,6 +900,7 @@ final class AppState: ObservableObject {
             else { notifyLink("设备连接已断开，设备开机后自动重连") }
         }
     }
+
     private func handleDiagnostics(_ health: AudioHealth, error: String) {
         guard let forwarder else { return }
         hotkeyText = forwarder.shortcutDescription
@@ -843,6 +923,7 @@ final class AppState: ObservableObject {
             else if phase != .recording { phase = .connected }
         }
     }
+
     private func handleRecording(_ recording: Bool) {
         recordingTimer?.cancel()
         if recording {
@@ -861,7 +942,7 @@ final class AppState: ObservableObject {
         } else {
             recordingClock.startedAt = nil
             recordingSeconds = 0
-            flushPendingConfig()  // 录音中挂起的配置变更现在安全落地
+            flushPendingConfig() // 录音中挂起的配置变更现在安全落地
             if linkConnected { phase = audioReady ? .connected : .audioIssue("音频正在恢复") }
             else if case .bluetoothIssue = phase { /* Preserve the actual Bluetooth error. */ }
             else if phase != .connecting { phase = .waitingDevice }

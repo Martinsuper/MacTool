@@ -45,48 +45,102 @@ struct StatusMenuSettingsView: View {
     @State private var commandRowHeights: [CommandID: CGFloat] = [:]
     @State private var dropTargetPluginID: PluginID?
     @State private var dropTargetCommandID: CommandID?
+    /// 标题槽所选插件的 manage 状态行（nil=加载中；[] = 无状态行/拉取失败）。
+    @State private var titleSlotRows: [PluginManagementStatusItem]?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("状态栏菜单").font(.title2.bold())
-                Text("自定义点击菜单栏图标时出现的插件菜单：拖拽插件行调整顺序，展开后可单独设置折叠与展示、拖拽菜单项调整组内顺序。修改后下一次打开菜单即生效。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            Toggle("在菜单栏显示 MacTool 图标", isOn: statusItemVisibleBinding())
-            Text("关闭后菜单栏图标隐藏，重启保持关闭；重新开启立即显示。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Toggle("默认折叠多命令插件为子菜单", isOn: $customization.defaultCollapsed)
-            Text("关闭后插件的菜单项将平铺显示在状态栏菜单中（单个插件可在下方覆盖此设置）。只有 1 个可见菜单项的插件始终平铺。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            if groups.isEmpty {
-                Text("尚无插件贡献菜单。安装插件后，其菜单会出现在这里。")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                List {
-                    ForEach(groups) { group in
-                        pluginRow(group)
-                    }
-                }
-                HStack {
-                    Text("拖拽插件行调整顺序；展开可逐项设置展示与折叠、拖拽菜单项调整组内顺序。")
+        // 整页走 ScrollView（与权限页/插件详情页同构）：详情区内嵌 List 时，List 按
+        // DisclosureGroup 展开内容测得的最小高度（约 1956pt）会撑爆 NavigationSplitView
+        // 详情列，列内容被居中裁剪到窗口外、整窗显示空白。故插件行改以 VStack +
+        // DisclosureGroup 组织，拖拽仍走手写的 draggable/dropDestination 实现。
+        ScrollView {
+            VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
+                SettingsDesignPageHeader(
+                    symbol: "menubar.rectangle",
+                    title: "状态栏菜单",
+                    subtitle: "自定义点击菜单栏图标时出现的插件菜单：拖拽插件行调整顺序，展开后可单独设置折叠与展示、拖拽菜单项调整组内顺序。修改后下一次打开菜单即生效。"
+                ) { EmptyView() }
+                SettingsDesignSectionCard {
+                    Toggle("在菜单栏显示 MacTool 图标", isOn: statusItemVisibleBinding())
+                    Text("关闭后菜单栏图标隐藏，重启保持关闭；重新开启立即显示。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("恢复默认设置") { reset() }
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                SettingsDesignSectionCard {
+                    Toggle("默认折叠多命令插件为子菜单", isOn: $customization.defaultCollapsed)
+                    Text("关闭后插件的菜单项将平铺显示在状态栏菜单中（单个插件可在下方覆盖此设置）。只有 1 个可见菜单项的插件始终平铺。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                SettingsDesignSectionCard(title: "菜单栏标题显示") {
+                    Picker("在菜单栏图标旁显示", selection: titleSlotPluginBinding()) {
+                        Text("不显示").tag("")
+                        ForEach(groups) { group in
+                            Text(group.displayName).tag(group.pluginID.rawValue)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: 260, alignment: .leading)
+                    if customization.titleSlotPluginID != nil {
+                        if let titleSlotRows, !titleSlotRows.isEmpty {
+                            Picker("显示的状态行", selection: titleSlotStatusKeyBinding()) {
+                                ForEach(titleSlotRows) { row in
+                                    Text("\(row.label)：\(row.value)").tag(row.key)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .frame(maxWidth: 360, alignment: .leading)
+                        } else {
+                            Text(titleSlotRows == nil ? "正在加载该插件的状态…" : "该插件暂无可显示的状态行（需先启用并启动，或该插件未提供状态）。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Picker("呈现样式", selection: titleSlotStyleBinding()) {
+                            ForEach(TitleSlotStyle.allCases, id: \.self) { style in
+                                Text(style.displayName).tag(style.rawValue)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .frame(maxWidth: 260, alignment: .leading)
+                        Text("圆环比例取状态行数值（无数值行回退默认图标），变化时圆环扫过动画；标题文本每分钟刷新一次，插件停用时自动清空。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Text("选择一个插件后，其一行状态（如 AI 额度）会常驻显示在菜单栏图标旁。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if groups.isEmpty {
+                    Text("尚无插件贡献菜单。安装插件后，其菜单会出现在这里。")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        ForEach(groups) { group in
+                            pluginRow(group)
+                        }
+                    }
+                    HStack {
+                        Text("拖拽插件行调整顺序；展开可逐项设置展示与折叠、拖拽菜单项调整组内顺序。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Button("恢复默认设置") { reset() }
+                    }
                 }
             }
+            .padding(SettingsDesignMetrics.pagePadding)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .task { load() }
         // 窗口常驻复用、重开不换内容视图：显形时重建分组（补齐开窗后才登记的插件）。
         .onAppear { load() }
         .onChange(of: customization) { _, newValue in store.save(newValue) }
+        // 标题槽所选插件变化时拉其 manage 状态行供第二选择器（空 ID 时任务直接清行）。
+        .task(id: customization.titleSlotPluginID ?? "") { await loadTitleSlotRows() }
     }
 
     // MARK: - 插件行（拖拽排序 + 展开编辑）
@@ -219,6 +273,73 @@ struct StatusMenuSettingsView: View {
     private func reset() {
         customization = StatusMenuCustomization()
         rebuildGroups()
+        notifyTitleSlotChanged()
+    }
+
+    // MARK: - 菜单栏标题槽
+
+    /// 标题槽插件选择绑定（空串=不显示）：写入后立即落盘并通知委托重启刷新，
+    /// 不等 onChange 的保存（避免委托读到旧配置）。
+    private func titleSlotPluginBinding() -> Binding<String> {
+        Binding(
+            get: { customization.titleSlotPluginID ?? "" },
+            set: { newValue in
+                customization.titleSlotPluginID = newValue.isEmpty ? nil : newValue
+                if newValue.isEmpty { customization.titleSlotStatusKey = nil }
+                notifyTitleSlotChanged()
+            }
+        )
+    }
+
+    /// 标题槽状态行绑定（空串=取首行）：同上即时落盘并通知。
+    private func titleSlotStatusKeyBinding() -> Binding<String> {
+        Binding(
+            get: { customization.titleSlotStatusKey ?? titleSlotRows?.first?.key ?? "" },
+            set: { newValue in
+                customization.titleSlotStatusKey = newValue.isEmpty ? nil : newValue
+                notifyTitleSlotChanged()
+            }
+        )
+    }
+
+    /// 呈现样式绑定（仅文字/仅圆环/圆环+文字）：即时落盘并通知委托重绘。
+    private func titleSlotStyleBinding() -> Binding<String> {
+        Binding(
+            get: { customization.titleSlotStyleValue.rawValue },
+            set: { newValue in
+                customization.titleSlotStyle = newValue
+                notifyTitleSlotChanged()
+            }
+        )
+    }
+
+    private func notifyTitleSlotChanged() {
+        store.save(customization)
+        NotificationCenter.default.post(name: .macToolStatusBarTitleConfigChanged, object: nil)
+    }
+
+    /// 拉所选插件的 manage 状态行供第二选择器（经其清单 manage 命令 describe）。
+    private func loadTitleSlotRows() async {
+        guard let rawID = customization.titleSlotPluginID,
+              let pluginID = try? PluginID(rawID) else {
+            titleSlotRows = []
+            return
+        }
+        guard let commandID = platform.catalog.manifest(for: pluginID)?.contributions.commands
+            .first(where: { $0.id.rawValue == pluginID.rawValue + ".manage" })?.id else {
+            titleSlotRows = []
+            return
+        }
+        do {
+            let output = try await platform.host.invokeCommand(
+                commandID: commandID,
+                input: PluginManagementRequest.describe().jsonValue,
+                options: CallOptions(requestedTotalBudgetMs: 10_000)
+            )
+            titleSlotRows = PluginManagementDescriptor(json: output).status
+        } catch {
+            titleSlotRows = []
+        }
     }
 
     private func clearCollapsedOverride(_ pluginID: PluginID) {

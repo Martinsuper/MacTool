@@ -136,7 +136,23 @@ final class LauncherController: NSObject, Feature {
 
     func applicationWillTerminate() { stop() }
 
-    @objc func openSettings() { UnifiedSettings.shared.showPane(.launcher) }
+    /// “管理应用…”改指宿主统一页：启动器不再有插件内独立设置页（清单不声明 .settings），
+    /// 生产进程经宿主激活通知请求打开设置页启动器 tab（通知名与 userInfo 键同宿主
+    /// HostSingleInstanceGuard/应用委托口径）。测试 harness 是单体宿主、无宿主进程，
+    /// 仍用插件内窗口以便 UI 测试覆盖同一入口。
+    @objc func openSettings() {
+        if Bundle.main.object(forInfoDictionaryKey: "MacToolFeatureID") as? String == "test-harness" {
+            UnifiedSettings.shared.showPane(.launcher)
+            return
+        }
+        DistributedNotificationCenter.default().post(
+            name: Notification.Name("com.mactool.MacTool.activateExistingInstance"),
+            object: nil,
+            userInfo: [
+                "mactoolHostAction": "settings",
+                "mactoolHostPluginID": "com.mactool.feature.launcher",
+            ])
+    }
 
     func menuActions() -> [NSMenuItem] {
         let submenu = NSMenu()
@@ -244,7 +260,7 @@ final class LauncherController: NSObject, Feature {
     private func presentOpenError(for url: URL) {
         let name = url.deletingPathExtension().lastPathComponent
         AppNoticeCenter.shared.show(
-            String(localized: "无法打开 \(name)：请确认应用仍在原位置，或从启动器设置重新添加。"),
+            String(localized: "无法打开 \(name)：请确认应用仍在原位置，或在设置页重新添加。"),
             kind: .error
         )
     }

@@ -265,6 +265,7 @@ targets:
       - Features/Screenshot/Resources/**
     dependencies:
     - target: PluginSDK
+    - target: PluginUI
     - target: ExtensionTransport
     - target: NativeFeatureContracts
   MacToolClipboardPlugin:
@@ -300,6 +301,7 @@ targets:
     - target: NativeFeatureContracts
     - target: ExtensionTransport
     - target: PluginSDK
+    - target: PluginUI
     - target: ServiceContracts
     - target: CoreTypes
   MacToolScreenshotPlugin:
@@ -335,6 +337,7 @@ targets:
     - target: NativeFeatureContracts
     - target: ExtensionTransport
     - target: PluginSDK
+    - target: PluginUI
     - target: ServiceContracts
     - target: CoreTypes
   MacToolLauncherPlugin:
@@ -370,6 +373,7 @@ targets:
     - target: NativeFeatureContracts
     - target: ExtensionTransport
     - target: PluginSDK
+    - target: PluginUI
     - target: ServiceContracts
     - target: CoreTypes
   MacToolInputPlugin:
@@ -405,6 +409,7 @@ targets:
     - target: NativeFeatureContracts
     - target: ExtensionTransport
     - target: PluginSDK
+    - target: PluginUI
     - target: ServiceContracts
     - target: CoreTypes
   MacToolPassVaultPlugin:
@@ -510,6 +515,7 @@ targets:
     - target: NativeFeatureContracts
     - target: ExtensionTransport
     - target: PluginSDK
+    - target: PluginUI
     - target: ServiceContracts
     - target: CoreTypes
   NativeFeatureRuntimeTests:

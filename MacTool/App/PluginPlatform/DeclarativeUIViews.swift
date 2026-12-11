@@ -164,31 +164,55 @@ struct DeclarativeSettingsFormView: View {
     @State private var form: DeclarativeSettingsFormModel
     /// 异步完成后强制重读模型状态的刷新标记。
     @State private var refreshTick = 0
+    /// 内嵌模式（宿主统一设置页分区内）：不自带标题/滚动/最小尺寸与容器内边距，
+    /// 由外层页面与共享分节卡片承载；独立窗口模式保持既有整窗形态。
+    private let embedded: Bool
 
     /// 以注入表单模型构造。
-    init(form: DeclarativeSettingsFormModel) {
+    init(form: DeclarativeSettingsFormModel, embedded: Bool = false) {
         _form = State(initialValue: form)
+        self.embedded = embedded
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(form.title).font(.headline)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    ForEach(form.fields) { field in
-                        fieldRow(field)
+        Group {
+            if embedded {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        ForEach(Array(form.fields.enumerated()), id: \.element.id) { index, field in
+                            fieldRow(field)
+                            if index < form.fields.count - 1 { Divider().opacity(0.5) }
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        statusText
+                        Spacer()
+                        Button("保存") { submit() }
+                            .controlSize(.small)
+                            .disabled(form.isSubmitting || !form.isDirty)
                     }
                 }
-            }
-            HStack(spacing: 8) {
-                statusText
-                Spacer()
-                Button("保存") { submit() }
-                    .disabled(form.isSubmitting || !form.isDirty)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(form.title).font(.headline)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            ForEach(form.fields) { field in
+                                fieldRow(field)
+                            }
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        statusText
+                        Spacer()
+                        Button("保存") { submit() }
+                            .disabled(form.isSubmitting || !form.isDirty)
+                    }
+                }
+                .padding(12)
+                .frame(minWidth: 480, minHeight: 360)
             }
         }
-        .padding(12)
-        .frame(minWidth: 480, minHeight: 360)
         .task {
             if await form.reload() {
                 await MainActor.run { refreshTick += 1 }
@@ -210,17 +234,18 @@ struct DeclarativeSettingsFormView: View {
     /// 页脚状态：保存中 / 失败类别（含）。未保存 / 已保存四态互斥呈现。
     @ViewBuilder private var statusText: some View {
         if form.isSubmitting {
-            Text("保存中…")
-                .font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.mini)
+                Text("保存中…")
+            }
+            .font(.caption).foregroundStyle(.secondary)
         } else if let category = form.lastErrorCategory {
-            Text("保存失败（类别 \(category.rawValue)）")
+            Label("保存失败（类别 \(category.rawValue)）", systemImage: "exclamationmark.circle.fill")
                 .font(.caption).foregroundStyle(.red)
         } else if form.isDirty {
-            Text("有未保存更改")
-                .font(.caption).foregroundStyle(.secondary)
+            SettingsDesignStatusDot(tone: .warn, label: "有未保存更改")
         } else {
-            Text("已保存")
-                .font(.caption).foregroundStyle(.secondary)
+            SettingsDesignStatusDot(tone: .good, label: "已保存")
         }
     }
 

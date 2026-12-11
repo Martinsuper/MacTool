@@ -14,6 +14,7 @@ enum QuotaProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .opencodeGo: return "OpenCode Go"
         }
     }
+
     var detailTitle: String {
         switch self {
         case .gpt: return "GPT（Codex）"
@@ -21,6 +22,7 @@ enum QuotaProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         case .opencodeGo: return "OpenCode Go"
         }
     }
+
     var unavailableShortLabel: String {
         switch self {
         case .gpt: return "未登录"
@@ -180,6 +182,7 @@ struct ProviderQuotaSnapshot: Codable, Equatable, Sendable {
         case "agy-cli": return "Antigravity CLI"
         case "language_server": return "本地服务"
         case "opencode-web": return "OpenCode 控制台"
+        case "opencode-agent": return "本机 opencode"
         case "cache": return "上次缓存"
         default: return "未连接"
         }
@@ -406,7 +409,8 @@ enum QuotaAggregator {
                                  now: Date = Date(),
                                  timeZone: TimeZone = .current) -> Data {
         let show = config.enabled && config.showOnFirmware
-        if !show {
+        // 错误只在 Mac 设置页提示：两家全不可用时下发 show:false 撤下仪表盘，不在硬件屏常驻错误标签。
+        if !show || !(gpt.status.isUsable || antigravity.status.isUsable) {
             return Data("{\"type\":\"pc.quota\",\"show\":false}".utf8)
         }
         let g = summarizeGPT(gpt, now: now, timeZone: timeZone)
@@ -434,6 +438,12 @@ enum QuotaAggregator {
         let g = summarizeGPT(gpt, now: now, timeZone: timeZone)
         let a = summarizeAntigravity(antigravity, preferredPoolID: config.antigravityFirmwarePool, now: now, timeZone: timeZone)
         let o = summarizeOpenCodeGo(opencodeGo, now: now, timeZone: timeZone)
+        // 三家全不可用时撤下仪表盘（show:false），错误细节保留在 Mac 设置页；
+        // 部分不可用仍逐项下发（含 st=0 项）：必须显式下发，固件才能清除该槽位旧数据并隐藏整卡。
+        guard gpt.status.isUsable || antigravity.status.isUsable || opencodeGo.status.isUsable else {
+            let hide = Data("{\"type\":\"pc.quota\",\"show\":false}".utf8)
+            return QuotaFirmwarePayloads(legacy: legacy, v2Items: [hide])
+        }
         let items: [(Int, QuotaFirmwareProviderSummary)] = [(0, g), (1, a), (2, o)]
         let v2 = items.map { id, s -> Data in
             let r30Field = s.rem30 >= 0 ? ",\"r30\":\(s.rem30)" : ""

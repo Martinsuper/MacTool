@@ -14,6 +14,7 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import PluginUI
 import SwiftUI
 
 /// Finder 自动化授权状态（与插件侧 FinderAutomationStatus 同口径）。
@@ -69,11 +70,12 @@ struct HostPermissionsPageView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text("按功能授权，返回此窗口后自动更新状态。")
-                        .font(.system(size: 12)).foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
+            VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
+                SettingsDesignPageHeader(
+                    symbol: "lock.shield",
+                    title: "权限与系统",
+                    subtitle: "按功能授权，返回此窗口后自动更新状态。"
+                ) {
                     Button(isRefreshing ? "检测中…" : "重新检测权限") { refresh(showFeedback: true) }
                         .controlSize(.small)
                         .disabled(isRefreshing || requestingFinder)
@@ -127,7 +129,7 @@ struct HostPermissionsPageView: View {
                 .font(.system(size: 12))
                 .accessibilityIdentifier("host-permissions-help")
             }
-            .padding(16)
+            .padding(SettingsDesignMetrics.pagePadding)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onAppear { refresh() }
@@ -168,12 +170,7 @@ struct HostPermissionsPageView: View {
                     .controlSize(.small)
             }
         }
-        .padding(12)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-        }
+        .settingsDesignCard()
         .accessibilityElement(children: .contain)
     }
 
@@ -227,12 +224,7 @@ struct HostPermissionsPageView: View {
                     .font(.system(size: 12))
             }
         }
-        .padding(12)
-        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-        .overlay {
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-        }
+        .settingsDesignCard()
         .accessibilityElement(children: .contain)
     }
 

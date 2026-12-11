@@ -81,6 +81,42 @@ final class PluginManagementTests: XCTestCase {
         XCTAssertEqual(PluginManagementDescriptor(json: descriptor.jsonValue), descriptor)
     }
 
+    func testStatusItemFractionRoundTripAndClamping() {
+        let withFraction = PluginManagementStatusItem(key: "quota", label: "AI 额度", value: "剩余 42%", fraction: 0.42)
+        XCTAssertEqual(PluginManagementStatusItem(json: withFraction.jsonValue), withFraction)
+        // 越界比例构造时钳制到 0...1；非有限值视为缺席。
+        XCTAssertEqual(PluginManagementStatusItem(key: "k", label: "l", value: "v", fraction: 1.5).fraction, 1)
+        XCTAssertEqual(PluginManagementStatusItem(key: "k", label: "l", value: "v", fraction: -0.5).fraction, 0)
+        XCTAssertNil(PluginManagementStatusItem(key: "k", label: "l", value: "v", fraction: .nan).fraction)
+        // 无 fraction 的旧形态 JSON 仍可解析且 fraction 为 nil（向后兼容）。
+        let legacy = PluginManagementStatusItem(json: .object([
+            "key": .string("quota"), "label": .string("AI 额度"), "value": .string("剩余 42%"),
+        ]))
+        XCTAssertEqual(legacy?.fraction, nil)
+        XCTAssertEqual(legacy?.value, "剩余 42%")
+    }
+
+    func testStatusItemFractionsRoundTripAndSentinel() {
+        // 多层圆环层值：负数哨兵表示该层不存在，往返保持；越界正值钳制、非有限归哨兵。
+        let layered = PluginManagementStatusItem(
+            key: "quotaGPT", label: "GPT 额度", value: "剩余 42%",
+            fraction: 0.42, fractions: [0.8, 0.42, -1], fractionLabels: ["5 小时", "7 天", "30 天"],
+            iconLabel: "GPT"
+        )
+        XCTAssertEqual(PluginManagementStatusItem(json: layered.jsonValue), layered)
+        let clamped = PluginManagementStatusItem(
+            key: "k", label: "l", value: "v", fractions: [1.5, .nan, -3]
+        )
+        XCTAssertEqual(clamped.fractions, [1, -1, -1])
+        // 旧形态（无 fractions）解析仍为 nil。
+        let legacy = PluginManagementStatusItem(json: .object([
+            "key": .string("quota"), "label": .string("AI 额度"), "value": .string("剩余 42%"),
+            "fraction": .number(try! JSONNumber(0.42)),
+        ]))
+        XCTAssertEqual(legacy?.fractions, nil)
+        XCTAssertEqual(legacy?.fraction, 0.42)
+    }
+
     func testFailureMessageDiscrimination() {
         let failure = PluginManagementDescriptor.failure("条目不存在")
         XCTAssertEqual(PluginManagementDescriptor.failureMessage(in: failure), "条目不存在")

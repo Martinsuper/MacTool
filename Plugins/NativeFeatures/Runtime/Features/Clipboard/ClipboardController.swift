@@ -156,7 +156,24 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         if preferences.bool(forKey: "clearOnQuit") { clear(includePinned: false) }
     }
 
-    @objc func openSettings() { UnifiedSettings.shared.showPane(.clipboardGeneral) }
+    /// 打开设置改指宿主统一页剪贴板 tab（标量走声明式贡献，列表/动作走 manage，
+    /// 见 NativeFeatureCatalog）：生产进程发宿主激活通知请求宿主打开对应 tab；
+    /// 测试 harness 是单体宿主、无宿主进程，仍用插件内窗口（pane 仅此分支生效）。
+    @objc func openSettings() { requestSettingsPane(.clipboardGeneral) }
+
+    private func requestSettingsPane(_ pane: SettingsPaneID) {
+        if Bundle.main.object(forInfoDictionaryKey: "MacToolFeatureID") as? String == "test-harness" {
+            UnifiedSettings.shared.showPane(pane)
+            return
+        }
+        DistributedNotificationCenter.default().post(
+            name: Notification.Name("com.mactool.MacTool.activateExistingInstance"),
+            object: nil,
+            userInfo: [
+                "mactoolHostAction": "settings",
+                "mactoolHostPluginID": "com.mactool.feature.clipboard",
+            ])
+    }
 
     func menuActions() -> [NSMenuItem] {
         let item = NSMenuItem(title: String(localized: "最近剪贴板"), action: #selector(togglePopup), keyEquivalent: "")
@@ -168,7 +185,8 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     @objc func togglePopup() {
         guard isEnabled else { return }
         guard library != nil else {
-            UnifiedSettings.shared.showPane(.clipboardStorage)
+            // 历史不可用时去设置页看故障面：生产进宿主页 manage 错误描述，harness 回存储页。
+            requestSettingsPane(.clipboardStorage)
             return
         }
         if panel?.isVisible == true, panel?.isKeyWindow == true, panel?.isOnActiveSpace == true {

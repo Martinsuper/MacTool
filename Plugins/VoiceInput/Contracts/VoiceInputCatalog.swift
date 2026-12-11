@@ -5,7 +5,7 @@ import PluginSDK
 /// 仅插件 ID、命令集与能力声明不同。打包脚本经 `--print-manifest` 取本清单。
 enum VoiceInputCatalog {
     static let pluginIDString = "com.folo.voiceinput"
-    static let version = "1.0.1"
+    static let version = "1.0.3"
     static let feature = "voiceinput"
 
     /// 宿主管理命令后缀（不进菜单）：状态/动作/快捷键/应用快捷键列表经此进宿主统一页。

@@ -66,7 +66,7 @@ struct QuotaSettingsView: View {
                 providerSection(
                     snapshot: monitor.opencodeGo,
                     firmwareSelectedPoolID: monitor.firmwareOpenCodeGoSummary.selectedPoolID,
-                    emptyGuidance: "请在下方粘贴浏览器中 opencode.ai 的登录 Cookie（或 DevTools 的 Copy as cURL）并保存。")
+                    emptyGuidance: "未查到本机 opencode 服务的 Go 额度，且未配置 Cookie。可保持 opencode 客户端处于登录状态（服务运行时自动读取），或在下方粘贴浏览器中 opencode.ai 的登录 Cookie 作为兜底。")
 
                 Section {
                     Toggle("启用 AI 额度监控", isOn: $draft.enabled)
@@ -118,7 +118,7 @@ struct QuotaSettingsView: View {
                 } header: {
                     Text("OpenCode Go")
                 } footer: {
-                    Text("浏览器打开 opencode.ai 控制台，在 DevTools 复制 Cookie 或 Copy as cURL 粘贴至此并保存；Cookie 只存本机钥匙串，不写入配置文件。Workspace ID 可选，留空自动识别，如 org_01... 或 wrk_01...。")
+                    Text("默认经本机 opencode 服务读取 Go 额度（opencode 客户端已登录时无需 Cookie）。服务不可用时回退到浏览器 Cookie：在 opencode.ai 控制台用 DevTools 复制 Cookie 或 Copy as cURL 粘贴至此并保存；Cookie 只存本机钥匙串，不写入配置文件。Workspace ID 可选，仅 Cookie 路径使用，留空自动识别，如 org_01... 或 wrk_01...。")
                 }
             }
             .formStyle(.grouped)

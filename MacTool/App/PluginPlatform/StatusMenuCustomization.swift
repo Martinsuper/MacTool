@@ -13,7 +13,9 @@
 //   插件被隐藏时其下命令的开关在设置页一并禁用；
 // - 展示顺序：pluginOrder 为用户拖拽后的插件 ID 序列，未列入的插件
 //   （新装）按快照原序追加在其后，不改变既有相对顺序；commandOrder
-//   为每插件内菜单项的用户顺序（拖拽排序），未列入的命令同理追加。
+//   为每插件内菜单项的用户顺序（拖拽排序），未列入的命令同理追加；
+// - 标题槽：titleSlotPluginID/StatusKey/Style 选定占用状态项标题的插件、状态行
+//   与呈现样式（文字/圆环/圆环+文字），数值行见 AppDelegate 的刷新与绘制。
 // 本配置是宿主界面偏好而非插件业务数据：只存 UserDefaults 单个 JSON 键，
 // 不进插件管理存储 / 声明式设置存储（避免与插件进程的设置缝隙耦合，
 // 也避免卸载插件时连带丢失其菜单偏好——重装后自动恢复）。
@@ -23,6 +25,27 @@
 
 import Foundation
 import PluginSDK
+
+/// 菜单栏标题槽呈现样式（原始值持久化）：仅文字 / 仅圆环 / 圆环+文字（缺省）/
+/// 多圆环+文字（并排多枚嵌套层圆环，行数取描述中带 fractions 的前三行，右侧跟随
+/// 所选行文本）/ 多圆环+贴身数字（每枚环右侧紧贴该环最紧层百分比，无标题文本）。
+enum TitleSlotStyle: String, CaseIterable {
+    case textOnly
+    case ringOnly
+    case ringWithText
+    case multiRingWithText
+    case multiRingWithPercents
+
+    var displayName: String {
+        switch self {
+        case .textOnly: "仅文字"
+        case .ringOnly: "仅圆环"
+        case .ringWithText: "圆环+文字"
+        case .multiRingWithText: "多圆环+文字"
+        case .multiRingWithPercents: "多圆环+贴身数字"
+        }
+    }
+}
 
 /// 状态栏菜单自定义值（Codable 值类型；缺省即现状行为：多命令折叠、全部展示、快照原序）。
 struct StatusMenuCustomization: Codable, Equatable {
@@ -40,6 +63,13 @@ struct StatusMenuCustomization: Codable, Equatable {
     var commandOrder: [String: [String]] = [:]
     /// 菜单栏图标显隐：nil 表示从未设置（默认显示），仅由设置页开关写入。
     var showStatusItem: Bool?
+    /// 菜单栏标题槽插件 ID（原始字符串）：该插件占用状态项标题显示其管理状态，
+    /// nil 表示不显示（图标旁无文本）。仅宿主设置页写入，插件卸载后失效自动清空。
+    var titleSlotPluginID: String?
+    /// 标题槽状态行 key（插件 manage 描述 status 行的 key）；nil 取首行。
+    var titleSlotStatusKey: String?
+    /// 标题槽呈现样式原始值（见 TitleSlotStyle）；nil 按缺省样式（圆环+文字）。
+    var titleSlotStyle: String?
 
     init(
         defaultCollapsed: Bool = true,
@@ -48,7 +78,10 @@ struct StatusMenuCustomization: Codable, Equatable {
         hiddenCommandIDs: [String] = [],
         pluginOrder: [String] = [],
         commandOrder: [String: [String]] = [:],
-        showStatusItem: Bool? = nil
+        showStatusItem: Bool? = nil,
+        titleSlotPluginID: String? = nil,
+        titleSlotStatusKey: String? = nil,
+        titleSlotStyle: String? = nil
     ) {
         self.defaultCollapsed = defaultCollapsed
         self.collapsedOverrides = collapsedOverrides
@@ -57,6 +90,9 @@ struct StatusMenuCustomization: Codable, Equatable {
         self.pluginOrder = pluginOrder
         self.commandOrder = commandOrder
         self.showStatusItem = showStatusItem
+        self.titleSlotPluginID = titleSlotPluginID
+        self.titleSlotStatusKey = titleSlotStatusKey
+        self.titleSlotStyle = titleSlotStyle
     }
 
     /// 宽容解码：字段缺失（旧版本/手工编辑）时逐项取缺省，不因单字段缺失整份丢失。
@@ -69,12 +105,20 @@ struct StatusMenuCustomization: Codable, Equatable {
         pluginOrder = try container.decodeIfPresent([String].self, forKey: .pluginOrder) ?? []
         commandOrder = try container.decodeIfPresent([String: [String]].self, forKey: .commandOrder) ?? [:]
         showStatusItem = try container.decodeIfPresent(Bool.self, forKey: .showStatusItem)
+        titleSlotPluginID = try container.decodeIfPresent(String.self, forKey: .titleSlotPluginID)
+        titleSlotStatusKey = try container.decodeIfPresent(String.self, forKey: .titleSlotStatusKey)
+        titleSlotStyle = try container.decodeIfPresent(String.self, forKey: .titleSlotStyle)
     }
 
     // MARK: - 有效值查询
 
     /// 菜单栏图标是否显示：显式设置优先，缺失（从未设置/旧配置升级）默认显示。
     var showsStatusItem: Bool { showStatusItem ?? true }
+
+    /// 标题槽生效样式：缺失/非法值按缺省样式（圆环+文字）。
+    var titleSlotStyleValue: TitleSlotStyle {
+        titleSlotStyle.flatMap { TitleSlotStyle(rawValue: $0) } ?? .ringWithText
+    }
 
     /// 该插件是否折叠为子菜单：优先插件覆盖，缺省跟随全局默认。
     func isCollapsed(_ pluginID: PluginID) -> Bool {

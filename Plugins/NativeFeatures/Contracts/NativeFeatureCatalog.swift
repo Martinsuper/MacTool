@@ -30,7 +30,13 @@ public enum NativeFeatureKind: String, CaseIterable, Sendable {
                        ("pick-color", "屏幕取色…"), ("pin-images", "钉住 Finder 所选图片…"),
                        ("upload-files", "上传 Finder 所选文件…"), ("upload-history", "上传历史…")]
         }
-        result.append(("settings", title + "设置…"))
+        // 启动器/剪贴板/输入增强设置已全量进宿主统一页（标量走声明式贡献，
+        // 列表/动作走 manage），不再声明 .settings 命令：宿主统一页因此不再渲染
+        // “打开插件设置页面”，插件内亦无独立设置页入口。截图仍有服务商选择与
+        // 凭据只在插件窗口，保留。
+        if ![.launcher, .clipboard, .scroll].contains(self) {
+            result.append(("settings", title + "设置…"))
+        }
         return result
     }
 
@@ -45,7 +51,7 @@ public enum NativeFeatureKind: String, CaseIterable, Sendable {
 }
 
 public enum NativeFeatureCatalog {
-    public static let version = "2.0.1"
+    public static let version = "2.0.4"
 
     /// 宿主管理命令后缀（不进菜单）：宿主统一设置页经此取状态/动作/热键/列表描述并执行变更。
     public static let manageActionID = "manage"

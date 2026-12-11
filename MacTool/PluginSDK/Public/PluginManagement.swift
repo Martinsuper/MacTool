@@ -145,22 +145,85 @@ public struct PluginManagementStatusItem: Sendable, Equatable, Identifiable {
     public let key: String
     public let label: String
     public let value: String
+    /// 可选数值分数（0...1，构造时钳制）：供宿主在菜单栏标题槽以圆环等图形呈现，
+    /// 无此字段的行在图形样式下回退默认图标。旧宿主忽略该字段（仅文本呈现）。
+    public let fraction: Double?
+    /// 可选分层数值（外→内各层比例，元素 -1 表示该层不存在）：供多层圆环呈现
+    /// （如一家供应商内 5 小时/7 天/30 天三层额度）。与 fraction 可并存：
+    /// 单层圆环用 fraction，多层圆环用 fractions 的现存层。旧宿主忽略该字段。
+    public let fractions: [Double]?
+    /// 分层标签（与 fractions 同序平行数组，如 ["5 小时", "7 天", "30 天"]）：
+    /// 供宿主下拉明细逐层标注；缺省时宿主以「第 N 层」兜底。
+    public let fractionLabels: [String]?
+    /// 图标短标签（如供应商名）：宿主在菜单栏多圆环合成图中画在该行圆环前方；
+    /// 缺省不绘制任何文字（仅圆环）。与 fractions 并行出现时按行对齐。
+    public let iconLabel: String?
 
-    public init(key: String, label: String, value: String) {
+    public init(
+        key: String, label: String, value: String,
+        fraction: Double? = nil, fractions: [Double]? = nil, fractionLabels: [String]? = nil,
+        iconLabel: String? = nil
+    ) {
         self.key = key
         self.label = label
         self.value = value
+        self.fraction = fraction.flatMap { $0.isFinite ? min(max($0, 0), 1) : nil }
+        self.fractions = fractions?.map { layer in
+            layer.isFinite ? (layer < 0 ? -1.0 : min(layer, 1.0)) : -1.0
+        }
+        self.fractionLabels = fractionLabels
+        self.iconLabel = iconLabel
     }
 
     public init?(json: JSONValue) {
         guard let key = json["key"]?.managementString,
               let label = json["label"]?.managementString,
               let value = json["value"]?.managementString else { return nil }
-        self.init(key: key, label: label, value: value)
+        var fraction: Double?
+        if case .number(let number)? = json["fraction"] {
+            fraction = number.doubleValue
+        }
+        var fractions: [Double]?
+        if case .array(let numbers)? = json["fractions"] {
+            fractions = numbers.map { item in
+                if case .number(let number) = item { return number.doubleValue }
+                return -1
+            }
+        }
+        var fractionLabels: [String]?
+        if case .array(let strings)? = json["fractionLabels"] {
+            // 保序对齐：非字符串元素占位空串（宿主按下标兜底「第 N 层」）。
+            fractionLabels = strings.map { item in
+                if case .string(let string) = item { return string }
+                return ""
+            }
+        }
+        self.init(
+            key: key, label: label, value: value,
+            fraction: fraction, fractions: fractions, fractionLabels: fractionLabels,
+            iconLabel: json["iconLabel"]?.managementString
+        )
     }
 
     public var jsonValue: JSONValue {
-        .object(["key": .string(key), "label": .string(label), "value": .string(value)])
+        var object: [String: JSONValue] = [
+            "key": .string(key), "label": .string(label), "value": .string(value),
+        ]
+        if let fraction, let number = try? JSONNumber(fraction) {
+            object["fraction"] = .number(number)
+        }
+        if let fractions {
+            object["fractions"] = .array(fractions.map { layer in
+                (try? JSONNumber(layer)).map(JSONValue.number) ?? .null
+            })
+        }
+        if let fractionLabels {
+            object["fractionLabels"] = .array(fractionLabels.map(JSONValue.string))
+        }
+        if let iconLabel {
+            object["iconLabel"] = .string(iconLabel)
+        }
+        return .object(object)
     }
 }
 

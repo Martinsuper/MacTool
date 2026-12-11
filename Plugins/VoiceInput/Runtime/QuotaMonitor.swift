@@ -60,7 +60,7 @@ final class QuotaMonitor: ObservableObject {
         self.nowProvider = nowProvider
         self.gpt = config.enabled ? .unavailable(.gpt, reason: "等待首次刷新") : .disabled(.gpt)
         self.antigravity = config.enabled ? .unavailable(.antigravity, reason: "等待首次刷新") : .disabled(.antigravity)
-        self.opencodeGo = config.enabled ? .unavailable(.opencodeGo, reason: storedCookie.isEmpty ? "未配置 Cookie" : "等待首次刷新") : .disabled(.opencodeGo)
+        self.opencodeGo = config.enabled ? .unavailable(.opencodeGo, reason: "等待首次刷新") : .disabled(.opencodeGo)
 
         loadDiskCache()
         if !config.enabled {
@@ -157,14 +157,14 @@ final class QuotaMonitor: ObservableObject {
                 cachedOC.status = .cached
                 opencodeGo = cachedOC
             } else {
-                opencodeGo = .unavailable(.opencodeGo, reason: opencodeGoCookie.isEmpty ? "未配置 Cookie" : "正在刷新")
+                opencodeGo = .unavailable(.opencodeGo, reason: "正在刷新")
             }
             emitFirmwarePayloadIfNeeded()
             restartPolling()
         } else {
             if opencodeCredsChanged && opencodeGoCookie.isEmpty {
                 cache.opencodeGo = nil
-                opencodeGo = .unavailable(.opencodeGo, reason: "未配置 Cookie")
+                opencodeGo = .unavailable(.opencodeGo, reason: "正在刷新")
                 saveDiskCache()
             }
             emitFirmwarePayloadIfNeeded()
@@ -198,9 +198,14 @@ final class QuotaMonitor: ObservableObject {
         guard fresh != opencodeGoCookie else { return }
         opencodeGoCookie = fresh
         if fresh.isEmpty {
+            // Cookie 清空不等于放弃额度：立即刷新一次，本机 opencode 服务路径可直接给出额度；
+            // 服务也不可用时探测结果为「未配置 Cookie」，设置页会提示二选一处理方式。
             cache.opencodeGo = nil
-            opencodeGo = config.enabled ? .unavailable(.opencodeGo, reason: "未配置 Cookie") : .disabled(.opencodeGo)
+            opencodeGo = config.enabled ? .unavailable(.opencodeGo, reason: "正在刷新") : .disabled(.opencodeGo)
             saveDiskCache()
+            if config.enabled {
+                refreshNow(force: true)
+            }
         } else if config.enabled {
             refreshNow(force: true)
         }
@@ -237,12 +242,14 @@ final class QuotaMonitor: ObservableObject {
         async let gptResult = codexProbe.fetch(now: now)
         async let agyResult = antigravityProbe.fetch(now: now)
         async let ocResult = opencodeGoProbe.fetch(cookie: ocCookie, workspaceId: ocWorkspace, now: now)
-        let (freshGPT, freshAGY, freshOC) = await (gptResult, agyResult, ocResult)
+        let (freshGPT, freshAGY, freshOC) = await(gptResult, agyResult, ocResult)
         guard !Task.isCancelled, config.enabled, generation == refreshGeneration else { return }
 
         gpt = reconcile(fresh: freshGPT, cached: &cache.gpt)
         antigravity = reconcile(fresh: freshAGY, cached: &cache.antigravity)
-        opencodeGo = ocCookie.isEmpty ? freshOC : reconcile(fresh: freshOC, cached: &cache.opencodeGo)
+        // OpenCode Go 与其他两家统一走缓存合并：无 Cookie 时仍可经本机 opencode 服务查额度，
+        // 服务瞬时不可用时保留上次缓存（设置页会标注缓存与最新失败原因）。
+        opencodeGo = reconcile(fresh: freshOC, cached: &cache.opencodeGo)
         hasCompletedInitialProbe = true
         lastUpdatedAt = [gpt.fetchedAt, antigravity.fetchedAt, opencodeGo.fetchedAt].compactMap { $0 }.max() ?? now
         let gSum = firmwareGPTSummary

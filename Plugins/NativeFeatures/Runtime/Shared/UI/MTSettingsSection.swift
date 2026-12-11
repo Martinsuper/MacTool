@@ -1,9 +1,12 @@
+import PluginUI
 import SwiftUI
 
 /// 统一的分组卡片:圆角、分组背景、一致的内边距与行间距。
 ///
 /// 这是「圆润、统一、无割裂感」视觉的核心构件。后续各功能页面迁移到 SwiftUI 时,
-/// 都用它包裹每一组设置项,从而四个功能共享同一套外观。
+/// 都用它包裹每一组设置项,从而四个功能共享同一套外观。外观实现已收敛到共享
+/// 设计系统 SettingsDesignSectionCard（宿主统一设置页与插件内设置窗共用同一套
+/// token 与容器），本类型仅保留既有调用面（标题/脚注字符串入参）。
 ///
 /// 用法:
 /// ```swift
@@ -13,8 +16,8 @@ import SwiftUI
 /// }
 /// ```
 struct MTSettingsSection<Content: View>: View {
-  private let title: LocalizedStringKey?
-  private let footer: LocalizedStringKey?
+  private let title: String?
+  private let footer: String?
   @ViewBuilder private var content: Content
 
   init(
@@ -22,37 +25,13 @@ struct MTSettingsSection<Content: View>: View {
     footer: String? = nil,
     @ViewBuilder content: () -> Content
   ) {
-    self.title = title.map { LocalizedStringKey($0) }
-    self.footer = footer.map { LocalizedStringKey($0) }
+    self.title = title
+    self.footer = footer
     self.content = content()
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 5) {
-      if let title {
-        Text(title)
-          .font(.system(size: 12, weight: .semibold))
-          .foregroundStyle(.secondary)
-      }
-
-      VStack(alignment: .leading, spacing: 7) {
-        content
-      }
-      .padding(.vertical, 10)
-      .padding(.horizontal, 12)
-      .frame(maxWidth: .infinity, alignment: .leading)
-      .background(Color(nsColor: .controlBackgroundColor).opacity(0.85), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-
-      .overlay {
-        RoundedRectangle(cornerRadius: 9, style: .continuous)
-          .strokeBorder(Color(nsColor: .separatorColor).opacity(0.25), lineWidth: 0.5)
-      }
-      if let footer {
-        Text(footer)
-          .font(.system(size: 11))
-          .foregroundStyle(.secondary)
-      }
-    }
+    SettingsDesignSectionCard(title: title, footer: footer) { content }
   }
 }
 

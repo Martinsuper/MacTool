@@ -85,7 +85,22 @@ final class ScrollController: NSObject, Feature {
 
     func applicationWillTerminate() { stop() }
 
-    func openSettings() { UnifiedSettings.shared.showPane(.input) }
+    /// 打开设置改指宿主统一页输入增强 tab（滚动标量走声明式贡献，按键规则走
+    /// manage，见 NativeFeatureCatalog）：生产进程发宿主激活通知；测试 harness
+    /// 是单体宿主、无宿主进程，仍用插件内窗口。
+    func openSettings() {
+        if Bundle.main.object(forInfoDictionaryKey: "MacToolFeatureID") as? String == "test-harness" {
+            UnifiedSettings.shared.showPane(.input)
+            return
+        }
+        DistributedNotificationCenter.default().post(
+            name: Notification.Name("com.mactool.MacTool.activateExistingInstance"),
+            object: nil,
+            userInfo: [
+                "mactoolHostAction": "settings",
+                "mactoolHostPluginID": "com.mactool.feature.scroll",
+            ])
+    }
 
     @objc func reconnect() {
         guard AppRuntime.shouldRunAppStartupSideEffects, isEnabled, AXIsProcessTrusted() else {

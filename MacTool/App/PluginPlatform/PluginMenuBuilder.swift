@@ -42,6 +42,9 @@ final class PluginMenuBuilder {
     private let customizationStore: StatusMenuCustomizationStore
     /// 声明式插件「设置…」分流回调（由 AppDelegate 装配到统一设置页 tab）；nil 时全走命令直达。
     private let openPluginSettings: ((PluginID) -> Void)?
+    /// 状态明细提供者（由 AppDelegate 装配到标题槽缓存快照）：命中插件时其菜单组
+    /// 追加只读明细行（带 fractions 的状态行逐层数值），无缓存则不渲染。
+    private let statusDetailProvider: ((PluginID) -> PluginManagementDescriptor?)?
 
     /// 已激活插件 ID 缓存（宿主公开访问器快照；构建菜单时只读使用）。
     private(set) var activatedPluginIDs: Set<PluginID> = []
@@ -56,7 +59,8 @@ final class PluginMenuBuilder {
         reservedCommandIDs: Set<CommandID> = [],
         keyEquivalents: [CommandID: PluginMenuKeyEquivalent] = [:],
         customizationStore: StatusMenuCustomizationStore = StatusMenuCustomizationStore(),
-        openPluginSettings: ((PluginID) -> Void)? = nil
+        openPluginSettings: ((PluginID) -> Void)? = nil,
+        statusDetailProvider: ((PluginID) -> PluginManagementDescriptor?)? = nil
     ) {
         self.host = host
         self.catalog = catalog
@@ -65,6 +69,7 @@ final class PluginMenuBuilder {
         self.keyEquivalents = keyEquivalents
         self.customizationStore = customizationStore
         self.openPluginSettings = openPluginSettings
+        self.statusDetailProvider = statusDetailProvider
     }
 
     /// 从宿主刷新已激活集合缓存（bootstrap 完成与命令调用成功后调用；
@@ -117,11 +122,19 @@ final class PluginMenuBuilder {
             let orderedEntries = customization
                 .orderedCommandIDs(visibleEntries.map(\.commandID), pluginID: pluginID)
                 .compactMap { entriesByCommandID[$0] }
+            let detailItems = Self.makeStatusDetailItems(
+                displayName: catalog.manifest(for: pluginID)?.name ?? "插件工具",
+                descriptor: statusDetailProvider?(pluginID)
+            )
             if customization.isCollapsed(pluginID), orderedEntries.count > 1 {
                 let title = catalog.manifest(for: pluginID)?.name ?? "插件工具"
                 let submenu = NSMenu(title: title)
                 for entry in orderedEntries {
                     submenu.addItem(menuItem(for: entry))
+                }
+                if !detailItems.isEmpty {
+                    submenu.addItem(.separator())
+                    detailItems.forEach { submenu.addItem($0) }
                 }
                 let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
                 item.submenu = submenu
@@ -130,6 +143,10 @@ final class PluginMenuBuilder {
                 if !items.isEmpty { items.append(.separator()) }
                 for entry in orderedEntries {
                     items.append(menuItem(for: entry))
+                }
+                if !detailItems.isEmpty {
+                    items.append(.separator())
+                    items.append(contentsOf: detailItems)
                 }
             }
         }
@@ -153,6 +170,33 @@ final class PluginMenuBuilder {
             }
         }
         return order.map { (pluginID: $0, entries: entriesByPlugin[$0] ?? []) }
+    }
+
+    /// 状态明细项（纯函数面，供单测）：描述中携带 fractions 现存层的状态行汇总为
+    /// 一条自定义视图菜单项（组标题 + 每行行名 + 每层标签/进度条/百分比，标签取
+    /// fractionLabels，缺失兜底「第 N 层」）。无此类行或无描述时为空（菜单不渲染明细段）。
+    static func makeStatusDetailItems(
+        displayName: String, descriptor: PluginManagementDescriptor?
+    ) -> [NSMenuItem] {
+        guard let descriptor else { return [] }
+        let rows = descriptor.status.filter { ($0.fractions ?? []).contains(where: { $0 >= 0 }) }
+        guard !rows.isEmpty else { return [] }
+        let sections = rows.map { row in
+            StatusDetailMenuView.Section(
+                title: row.label,
+                layers: (row.fractions ?? []).enumerated().compactMap { index, fraction in
+                    guard fraction >= 0 else { return nil }
+                    let label = row.fractionLabels.flatMap {
+                        index < $0.count && !$0[index].isEmpty ? $0[index] : nil
+                    } ?? "第\(index + 1)层"
+                    return StatusDetailMenuView.Layer(label: label, fraction: fraction)
+                }
+            )
+        }
+        let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
+        item.view = StatusDetailMenuView(displayName: displayName, sections: sections)
+        item.isEnabled = false
+        return [item]
     }
 
     /// 菜单设置分流判定（纯函数）：命令为归属插件的「<id>.settings」且该插件
@@ -242,5 +286,109 @@ final class PluginMenuBuilder {
         if modifiers.contains(.shift) { mask.insert(.shift) }
         if modifiers.contains(.function) { mask.insert(.function) }
         return (keyEquivalent.key, mask)
+    }
+}
+
+// MARK: - 状态明细自定义视图
+
+/// 状态明细菜单项的自定义视图：组标题 + 每行行名 + 每层（标签 + 进度条 + 百分比）。
+/// 纯绘制快照数据（菜单打开时按标题槽缓存渲染，不再请求插件）；条色与圆环同口径
+/// （多层固定色、低于 20% 改红）。坐标系 y 向上，自顶向下逐行排布。
+final class StatusDetailMenuView: NSView {
+    struct Layer: Equatable {
+        let label: String
+        let fraction: Double
+    }
+
+    struct Section: Equatable {
+        let title: String
+        let layers: [Layer]
+    }
+
+    let displayName: String
+    let sections: [Section]
+
+    private static let menuWidth: CGFloat = 300
+    private static let horizontalPadding: CGFloat = 14
+    private static let verticalPadding: CGFloat = 10
+    private static let headerHeight: CGFloat = 18
+    private static let sectionTitleHeight: CGFloat = 17
+    private static let layerRowHeight: CGFloat = 18
+    private static let sectionSpacing: CGFloat = 8
+
+    init(displayName: String, sections: [Section]) {
+        self.displayName = displayName
+        self.sections = sections
+        let contentHeight = sections.reduce(CGFloat(0)) {
+            $0 + Self.sectionTitleHeight + CGFloat($1.layers.count) * Self.layerRowHeight + Self.sectionSpacing
+        }
+        let height = Self.verticalPadding * 2 + Self.headerHeight + contentHeight
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.menuWidth, height: height))
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        var topY = bounds.height - Self.verticalPadding
+        drawText(
+            "\(displayName) · 状态明细",
+            font: .systemFont(ofSize: 11, weight: .semibold),
+            color: .secondaryLabelColor,
+            x: Self.horizontalPadding, topY: topY
+        )
+        topY -= Self.headerHeight
+        for section in sections {
+            drawText(
+                section.title,
+                font: .systemFont(ofSize: 12, weight: .semibold),
+                color: .labelColor,
+                x: Self.horizontalPadding, topY: topY
+            )
+            topY -= Self.sectionTitleHeight
+            for (index, layer) in section.layers.enumerated() {
+                let rowCenterY = topY - Self.layerRowHeight / 2
+                drawText(
+                    layer.label,
+                    font: .systemFont(ofSize: 11),
+                    color: .labelColor,
+                    x: Self.horizontalPadding, topY: topY - 2
+                )
+                // 进度条：标签列宽 52，条宽至数值列前，高度 5pt 圆角。
+                let barX = Self.horizontalPadding + 52
+                let valueWidth: CGFloat = 40
+                let barWidth = bounds.width - barX - valueWidth - Self.horizontalPadding
+                let barRect = NSRect(x: barX, y: rowCenterY - 2.5, width: barWidth, height: 5)
+                NSColor.separatorColor.withAlphaComponent(0.35).setFill()
+                NSBezierPath(roundedRect: barRect, xRadius: 2.5, yRadius: 2.5).fill()
+                if layer.fraction > 0 {
+                    let fillWidth = max(barWidth * CGFloat(min(max(layer.fraction, 0), 1)), 5)
+                    let fillRect = NSRect(x: barX, y: rowCenterY - 2.5, width: fillWidth, height: 5)
+                    StatusBarRingRenderer.layerColor(
+                        layerIndex: index, layerCount: section.layers.count, fraction: layer.fraction
+                    ).setFill()
+                    NSBezierPath(roundedRect: fillRect, xRadius: 2.5, yRadius: 2.5).fill()
+                }
+                let valueText = "\(Int((layer.fraction * 100).rounded()))%"
+                let valueFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+                let valueSize = (valueText as NSString).size(withAttributes: [.font: valueFont])
+                drawText(
+                    valueText,
+                    font: valueFont,
+                    color: .labelColor,
+                    x: bounds.width - Self.horizontalPadding - valueSize.width, topY: topY - 2
+                )
+                topY -= Self.layerRowHeight
+            }
+            topY -= Self.sectionSpacing
+        }
+    }
+
+    private func drawText(_ text: String, font: NSFont, color: NSColor, x: CGFloat, topY: CGFloat) {
+        let attributed = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+        let size = attributed.size()
+        attributed.draw(at: NSPoint(x: x, y: topY - size.height))
     }
 }

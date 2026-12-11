@@ -10,20 +10,45 @@ struct OpenCodeGoCredentials: Equatable, Sendable {
 }
 
 /// OpenCode Go 套餐额度探测：
-/// 复用用户在设置页粘贴的 opencode.ai 浏览器 Cookie（或 Chrome DevTools "Copy as cURL"），
-/// 优先通过控制台 JSON API（`/console/api/orgs` → `/console/api/go/status`）查询，
+/// 首选本机 opencode 服务（`opencode api GET /api/experimental/usage/limits`）：已登录的
+/// opencode 客户端直接给出 Go 三窗口额度，无需浏览器 Cookie。服务不可用/未登录时回退到
+/// 用户在设置页粘贴的 opencode.ai 浏览器 Cookie（或 Chrome DevTools "Copy as cURL"），
+/// 经控制台 JSON API（`/console/api/orgs` → `/console/api/go/status`）查询，
 /// 并兼容旧版 `/workspace/<id>/go` SSR 页面回退。
 final class OpenCodeGoQuotaProbe: OpenCodeGoQuotaProbing, @unchecked Sendable {
+    private let runner: QuotaProcessRunning
     private let http: QuotaHTTPFetching
     private let baseURL: URL
+    private let binarySearchPaths: [String]
 
-    init(http: QuotaHTTPFetching = SystemHTTPFetcher(),
-         baseURL: URL = URL(string: "https://opencode.ai")!) {
+    init(runner: QuotaProcessRunning = SystemProcessRunner(),
+         http: QuotaHTTPFetching = SystemHTTPFetcher(),
+         baseURL: URL = URL(string: "https://opencode.ai")!,
+         binarySearchPaths: [String]? = nil) {
+        self.runner = runner
         self.http = http
         self.baseURL = baseURL
+        if let binarySearchPaths {
+            self.binarySearchPaths = binarySearchPaths
+        } else {
+            // 只用固定已知安装路径，不纳入 PATH（理由同 CodexQuotaProbe）。
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            self.binarySearchPaths = [
+                "/opt/homebrew/bin/opencode",
+                "/usr/local/bin/opencode",
+                "\(home)/.npm-global/bin/opencode",
+                "\(home)/.local/bin/opencode",
+                "\(home)/.bun/bin/opencode"
+            ]
+        }
     }
 
     func fetch(cookie: String, workspaceId: String, now: Date = Date()) async -> ProviderQuotaSnapshot {
+        // 1) 本机 opencode 服务优先：已登录的客户端直接返回 Go 额度，不需要 Cookie。
+        if let agentSnap = await fetchViaLocalAgent(now: now) {
+            return agentSnap
+        }
+        // 2) 回退 Cookie 路径（未在本机登录 opencode 客户端时使用）。
         let creds = Self.parseCredentials(cookieInput: cookie, workspaceIdInput: workspaceId)
         guard !creds.cookie.isEmpty else {
             return .unavailable(.opencodeGo, reason: "未配置 Cookie")
@@ -110,6 +135,58 @@ final class OpenCodeGoQuotaProbe: OpenCodeGoQuotaProbing, @unchecked Sendable {
         } catch {
             return .unavailable(.opencodeGo, reason: "网络请求失败")
         }
+    }
+
+    // MARK: - 本机 opencode 服务（首选路径）
+
+    private func resolveOpencodeBinary() -> String? {
+        let fm = FileManager.default
+        var seen = Set<String>()
+        for path in binarySearchPaths where seen.insert(path).inserted {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue, fm.isExecutableFile(atPath: path) {
+                return path
+            }
+        }
+        return nil
+    }
+
+    /// 经 `opencode api` 调本机后台服务的额度接口（CLI 负责服务发现与本地鉴权）；
+    /// 二进制缺失、服务未运行、退出非零或响应不可解析时返回 nil，由 Cookie 路径兜底。
+    private func fetchViaLocalAgent(now: Date) async -> ProviderQuotaSnapshot? {
+        guard let binary = resolveOpencodeBinary() else { return nil }
+        guard let output = try? await runner.run(
+            executable: binary,
+            arguments: ["api", "GET", "/api/experimental/usage/limits"],
+            stdinData: nil,
+            timeout: 8.0
+        ), output.exitCode == 0 else { return nil }
+        return Self.parseAgentLimitsResponse(output.stdout, now: now)
+    }
+
+    /// 解析本机服务 `GET /api/experimental/usage/limits` 响应：
+    /// `data.go.{rolling,weekly,monthly}` 的 `percent` 为已用百分比、`resetsAt` 为毫秒时间戳。
+    static func parseAgentLimitsResponse(_ data: Data, now: Date = Date()) -> ProviderQuotaSnapshot? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let container = (root["data"] as? [String: Any]) ?? root
+        guard let go = container["go"] as? [String: Any] else { return nil }
+        let w5 = parseAgentWindow(go["rolling"] as? [String: Any], defaultSeconds: 18_000)
+        let w7 = parseAgentWindow(go["weekly"] as? [String: Any], defaultSeconds: 604_800)
+        let w30 = parseAgentWindow(go["monthly"] as? [String: Any], defaultSeconds: 2_592_000)
+        guard w5 != nil || w7 != nil || w30 != nil else { return nil }
+        return makeSnapshot(fiveHour: w5, sevenDay: w7, thirtyDay: w30, planName: "Go", source: "opencode-agent", now: now)
+    }
+
+    private static func parseAgentWindow(_ dict: [String: Any]?, defaultSeconds: Int) -> QuotaWindow? {
+        guard let dict else { return nil }
+        guard let used = extractPercent(dict["percent"] ?? dict["usagePercent"] ?? dict["usedPercent"] ?? dict["used_percent"]) else { return nil }
+        var resetAt: Date?
+        if let ms = extractDouble(dict["resetsAt"] ?? dict["resetAt"] ?? dict["reset_at"]) {
+            resetAt = Date(timeIntervalSince1970: ms > 10_000_000_000 ? ms / 1000.0 : ms)
+        } else if let iso = (dict["resetsAt"] ?? dict["resetAt"] ?? dict["reset_at"]) as? String {
+            resetAt = parseISO8601(iso)
+        }
+        return QuotaWindow(windowSeconds: defaultSeconds, usedPercent: used, resetAt: resetAt)
     }
 
     private enum DiscoveryResult {
@@ -493,6 +570,7 @@ final class OpenCodeGoQuotaProbe: OpenCodeGoQuotaProbing, @unchecked Sendable {
                                      sevenDay: QuotaWindow?,
                                      thirtyDay: QuotaWindow?,
                                      planName: String = "Go",
+                                     source: String = "opencode-web",
                                      now: Date) -> ProviderQuotaSnapshot {
         let pool = QuotaPool(
             id: "opencode-go",
@@ -507,7 +585,7 @@ final class OpenCodeGoQuotaProbe: OpenCodeGoQuotaProbing, @unchecked Sendable {
             pools: [pool],
             planName: planName,
             fetchedAt: now,
-            source: "opencode-web",
+            source: source,
             lastError: nil
         )
     }
@@ -550,7 +628,8 @@ final class OpenCodeGoQuotaProbe: OpenCodeGoQuotaProbing, @unchecked Sendable {
     }
 
     private static func extractDouble(_ value: Any?) -> Double? {
-        if value is Bool { return nil }
+        // 用 CFBoolean 类型判定拒绝布尔量：NSNumber(0/1) 会桥接成 Bool，直接 `is Bool` 会误杀 0%/1% 的合法百分比（同 CodexQuotaProbe.number 口径）。
+        if let num = value as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() { return nil }
         if let num = value as? NSNumber {
             if CFGetTypeID(num) == CFBooleanGetTypeID() { return nil }
             let d = num.doubleValue

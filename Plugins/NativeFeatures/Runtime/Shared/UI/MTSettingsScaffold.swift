@@ -17,8 +17,8 @@ enum MTSettingsMetrics {
   /// 窗口固定内容高度。页面内部超出时自行滚动,高度永不驱动窗口尺寸。
   static let windowContentHeight: CGFloat = 560
 
-  /// 分组之间的垂直间距。
-  static let sectionSpacing: CGFloat = 12
+  /// 分组之间的垂直间距（同共享设计系统 SettingsDesignMetrics.sectionSpacing）。
+  static let sectionSpacing: CGFloat = 14
 
   /// 内容区四周内边距。
   static let contentPadding: CGFloat = 16
