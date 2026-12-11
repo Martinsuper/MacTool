@@ -58,21 +58,23 @@ struct StatusMenuSettingsView: View {
                 SettingsDesignPageHeader(
                     symbol: "menubar.rectangle",
                     title: "状态栏菜单",
-                    subtitle: "自定义点击菜单栏图标时出现的插件菜单：拖拽插件行调整顺序，展开后可单独设置折叠与展示、拖拽菜单项调整组内顺序。修改后下一次打开菜单即生效。"
+                    subtitle: "拖拽调整顺序，展开逐项设置展示与折叠；修改后下一次打开菜单即生效。"
                 ) { EmptyView() }
-                SettingsDesignSectionCard {
-                    Toggle("在菜单栏显示 MacTool 图标", isOn: statusItemVisibleBinding())
-                    Text("关闭后菜单栏图标隐藏，重启保持关闭；重新开启立即显示。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                SettingsDesignSectionCard {
-                    Toggle("默认折叠多命令插件为子菜单", isOn: $customization.defaultCollapsed)
-                    Text("关闭后插件的菜单项将平铺显示在状态栏菜单中（单个插件可在下方覆盖此设置）。只有 1 个可见菜单项的插件始终平铺。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                SettingsDesignSectionCard(title: "常规") {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Toggle("在菜单栏显示 MacTool 图标", isOn: statusItemVisibleBinding())
+                        Text("关闭后菜单栏图标隐藏，重启保持关闭；重新开启立即显示。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Toggle("默认折叠多命令插件为子菜单", isOn: $customization.defaultCollapsed)
+                        Text("关闭后插件的菜单项将平铺显示在状态栏菜单中（单个插件可在下方覆盖此设置）。只有 1 个可见菜单项的插件始终平铺。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 SettingsDesignSectionCard(title: "菜单栏标题显示") {
                     Picker("在菜单栏图标旁显示", selection: titleSlotPluginBinding()) {
@@ -104,7 +106,7 @@ struct StatusMenuSettingsView: View {
                         }
                         .pickerStyle(.menu)
                         .frame(maxWidth: 260, alignment: .leading)
-                        Text("圆环比例取状态行数值（无数值行回退默认图标），变化时圆环扫过动画；标题文本每分钟刷新一次，插件停用时自动清空。")
+                        Text("圆环比例取状态行数值（无数值行回退默认图标），变化时圆环扫过动画；标题文本每 30 秒刷新一次，插件停用时自动清空。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {

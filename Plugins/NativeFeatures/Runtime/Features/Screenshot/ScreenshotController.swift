@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 import NativeFeatureContracts
 import PluginSDK
@@ -40,6 +41,7 @@ final class ScreenshotController: NSObject, Feature, NSMenuItemValidation {
     /// 注入宿主设置存储并启动同步（激活时由 NativeFeatureInstance 调用）：
     /// 服务商选择/凭据仍只在插件窗口，本同步只覆盖声明的标量字段（捕获快捷键经 manage 进宿主）。
     func attachSettings(_ access: any SettingsAccess) async {
+        EditorImageImportWarmup.warm()
         typealias Field = SettingsMirrorSync.Field
         guard let sync = try? SettingsMirrorSync(
             access: access,
@@ -319,6 +321,70 @@ final class ScreenshotController: NSObject, Feature, NSMenuItemValidation {
     }
 }
 
+extension ScreenshotController: SettingsAttachable {}
+
+extension ScreenshotController: FeatureSettingsProviding {
+    func makeSettingsView(for pane: SettingsPaneID) -> AnyView? {
+        pane == .screenshotGeneral ? AnyView(ScreenshotSettingsView()) : nil
+    }
+}
+
+extension ScreenshotController {
+    func performPrimaryAction() { beginClassicCapture() }
+
+    var toolsMenuItem: NSMenuItem? { imageToolsMenuItem() }
+
+    func invokeToolAction(_ action: String) -> Bool {
+        switch action {
+        case "open": beginClassicCapture()
+        case "editor": beginCapture()
+        case "edit-clipboard": editClipboardImage()
+        case "pick-color": pickColor()
+        case "pin-images": pinFinderImages()
+        case "upload-files": uploadFinderFiles()
+        case "upload-history": showUploadHistory()
+        default: return false
+        }
+        return true
+    }
+
+    func configureUITest(arguments: [String]) {
+        // UI smoke intercepts 搜索 so a test click never opens a real browser.
+        ScreenshotSearch.testOpenHandler = { query, engine in
+            guard let index = arguments.firstIndex(of: "--ui-test-search-log"), index + 1 < arguments.count else { return }
+            let line = "\(engine.rawValue)\t\(ScreenshotSearch.query(for: query))\n"
+            try? line.write(toFile: arguments[index + 1], atomically: true, encoding: .utf8)
+        }
+
+        if arguments.contains("--ui-test-open-screenshot") ||
+            arguments.contains("--ui-test-open-ocr") ||
+            arguments.contains("--ui-test-open-classic-editor") {
+            DispatchQueue.main.async { [weak self] in
+                guard let context = CGContext(data: nil, width: 320, height: 200, bitsPerComponent: 8,
+                                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+                context.setFillColor(NSColor.systemTeal.cgColor)
+                context.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
+                guard let image = context.makeImage() else { return }
+                // Never read or write the user's upload history from a UI test.
+                let store = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("mactool-ui-test-upload-history.json")
+                try? FileManager.default.removeItem(at: store)
+                let history = UploadHistory(store: store)
+                guard let self else { return }
+                if arguments.contains("--ui-test-open-classic-editor") {
+                    presentUITestClassicEditor(image)
+                    return
+                }
+                openEditor(image, history: history)
+                if arguments.contains("--ui-test-open-ocr") {
+                    presentUITestOCRResult("MacTool OCR 测试文本 Hello")
+                }
+            }
+        }
+    }
+}
+
 private struct PinnedScreenshot: View {
     let image: CGImage
     let edit: () -> Void
@@ -333,3 +399,5 @@ private struct PinnedScreenshot: View {
             }
     }
 }
+
+#endif

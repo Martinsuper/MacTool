@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 import Foundation
 import ImageIO
@@ -243,3 +244,5 @@ final class SystemImageDecoder: ImageDecoding {
         return PixelInfo(width: width, height: height, bytesPerPixel: depth >= 16 ? 8 : 4)
     }
 }
+
+#endif

@@ -88,8 +88,15 @@ struct SettingsRootView: View {
     }
   }
 
-  private func feature<T>(_ type: T.Type) -> T? {
-    FeatureRuntimeController.shared?.features.compactMap { $0 as? T }.first
+  private func settingsView(for pane: SettingsPaneID) -> AnyView? {
+    let features = FeatureRuntimeController.shared?.features ?? []
+    for feature in features {
+      if let provider = feature as? FeatureSettingsProviding,
+         let view = provider.makeSettingsView(for: pane) {
+        return view
+      }
+    }
+    return nil
   }
 
   @ViewBuilder
@@ -103,31 +110,11 @@ struct SettingsRootView: View {
       PermissionsSettingsView()
         .navigationTitle(selection.title)
         .accessibilityIdentifier("settings-page-permissions")
-    case .clipboardGeneral, .clipboardStorage, .clipboardRules, .clipboardPins, .clipboardQuickPhrases, .clipboardAppearance:
+    case .clipboardGeneral, .clipboardStorage, .clipboardRules, .clipboardPins,
+         .clipboardQuickPhrases, .clipboardAppearance, .input, .buttons,
+         .launcher, .launcherShortcuts, .screenshotGeneral:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        if let controller = feature(ClipboardController.self) {
-          ClipboardSettingsView(pane: selection, controller: controller)
-        }
-      }
-    case .input:
-      SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        if let controller = feature(ScrollController.self) { ScrollingSettingsView(controller: controller) }
-      }
-    case .buttons:
-      SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        if let controller = feature(ScrollController.self) { ButtonsSettingsView(controller: controller) }
-      }
-    case .launcherShortcuts:
-      SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        if let controller = feature(LauncherController.self) { LauncherGeneralView(controller: controller) }
-      }
-    case .launcher:
-      SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        if let controller = feature(LauncherController.self) { LauncherAppListView(controller: controller) }
-      }
-    case .screenshotGeneral:
-      SettingsPage(title: selection.title, identifier: selection.rawValue) {
-        ScreenshotSettingsView()
+        if let view = settingsView(for: selection) { view }
       }
     case .about:
       SettingsPage(title: selection.title, identifier: selection.rawValue) {
@@ -216,13 +203,15 @@ private struct AboutPage: View {
   @MainActor
   private func copyDiagnostics() {
     permissions.refresh()
+    let databaseBytes = FeatureRuntimeController.shared?.features
+      .reduce(Int64(0)) { $0 + $1.diagnosticsByteCount } ?? 0
     let text = DiagnosticsReport.text(
       appVersion: DiagnosticsReport.currentAppVersion,
       build: DiagnosticsReport.currentBuild,
       macOSVersion: DiagnosticsReport.currentMacOSVersion,
       accessibility: permissions.accessibility,
       screenRecording: permissions.screenRecording,
-      clipboardDatabaseBytes: ClipboardLibrary.persistentByteCount()
+      clipboardDatabaseBytes: databaseBytes
     )
     let pasteboard = NSPasteboard.general
     pasteboard.clearContents()

@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 
 /// Keeps only each accepted page's new rows and a small sampling grid for matching.
@@ -100,3 +101,5 @@ actor ScrollImageBuilder {
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
     }
 }
+
+#endif

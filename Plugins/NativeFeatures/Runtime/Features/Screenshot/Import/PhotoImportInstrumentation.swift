@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import Foundation
 import OSLog
 
@@ -35,3 +36,5 @@ final class PhotoImportInstrumentation: @unchecked Sendable {
         sink?.record(PhotoImportEvent(name: name.description, fields: fields))
     }
 }
+
+#endif

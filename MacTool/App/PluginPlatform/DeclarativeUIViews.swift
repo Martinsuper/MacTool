@@ -177,30 +177,26 @@ struct DeclarativeSettingsFormView: View {
     var body: some View {
         Group {
             if embedded {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(Array(form.fields.enumerated()), id: \.element.id) { index, field in
-                            fieldRow(field)
-                            if index < form.fields.count - 1 { Divider().opacity(0.5) }
+                // 内嵌紧凑形态：行间只留间距不画分隔线；状态/保存行仅在
+                // 保存中、有未保存更改或失败时出现（稳态已保存不占行高，
+                // 自动保存去抖完成后即收起，手动保存仍作失败兜底）。
+                VStack(alignment: .leading, spacing: 8) {
+                    fieldsContent
+                    if form.isSubmitting || form.lastErrorCategory != nil || form.isDirty {
+                        HStack(spacing: 8) {
+                            statusText
+                            Spacer()
+                            Button("保存") { submit() }
+                                .controlSize(.small)
+                                .disabled(form.isSubmitting || !form.isDirty)
                         }
-                    }
-                    HStack(spacing: 8) {
-                        statusText
-                        Spacer()
-                        Button("保存") { submit() }
-                            .controlSize(.small)
-                            .disabled(form.isSubmitting || !form.isDirty)
                     }
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     Text(form.title).font(.headline)
                     ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            ForEach(form.fields) { field in
-                                fieldRow(field)
-                            }
-                        }
+                        fieldsContent
                     }
                     HStack(spacing: 8) {
                         statusText
@@ -231,6 +227,42 @@ struct DeclarativeSettingsFormView: View {
         }
     }
 
+    /// 字段区（内嵌/独立窗口共用）：按 x-group 连续段分组（段题为共享分节
+    /// 标签样式）、x-visibleWhen 过滤不可见字段、x-density 决定行尾间距。
+    /// 分组首个字段前不加段间距，其余段题上方留白大于段内行距。
+    @ViewBuilder
+    private var fieldsContent: some View {
+        // swiftlint:disable:next redundant_discardable_let
+        let _ = refreshTick
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(form.visibleGroups().enumerated()), id: \.offset) { groupIndex, group in
+                VStack(alignment: .leading, spacing: 0) {
+                    if let groupTitle = group.title {
+                        SettingsDesignSectionLabel(groupTitle)
+                            .padding(.top, groupIndex == 0 ? 0 : 10)
+                            .padding(.bottom, 4)
+                    }
+                    ForEach(Array(group.fields.enumerated()), id: \.element.id) { fieldIndex, field in
+                        fieldRow(field)
+                            .padding(.bottom, rowBottomPadding(group: group, fieldIndex: fieldIndex, field: field))
+                    }
+                }
+                // 无标题段紧贴前一段时补段外间距（有标题段由段题上边距负责）。
+                .padding(.top, groupIndex == 0 || group.title != nil ? 0 : 8)
+            }
+        }
+    }
+
+    /// 行尾间距：段内非末行 8（紧凑 4）；末行 0（外层容器间距负责段外间隔）。
+    private func rowBottomPadding(
+        group: (title: String?, fields: [DeclarativeSettingsField]),
+        fieldIndex: Int,
+        field: DeclarativeSettingsField
+    ) -> CGFloat {
+        guard fieldIndex < group.fields.count - 1 else { return 0 }
+        return form.isCompactRow(field) ? 4 : 8
+    }
+
     /// 页脚状态：保存中 / 失败类别（含）。未保存 / 已保存四态互斥呈现。
     @ViewBuilder private var statusText: some View {
         if form.isSubmitting {
@@ -255,9 +287,15 @@ struct DeclarativeSettingsFormView: View {
         // 视图构建器需读取状态以订阅刷新（保留显式绑定形态）。
         // swiftlint:disable:next redundant_discardable_let
         let _ = refreshTick
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
+                    if let iconName = field.iconName,
+                        NSImage(systemSymbolName: iconName, accessibilityDescription: nil) != nil {
+                        Image(systemName: iconName)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Text(field.displayTitle)
                     if field.isRequired {
                         Text("*").foregroundStyle(.red)
@@ -275,7 +313,7 @@ struct DeclarativeSettingsFormView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 16)
+            .frame(width: SettingsDesignMetrics.labelColumnWidth, alignment: .leading)
             DeclarativeSettingsFieldEditorView(
                 field: field,
                 form: form,
@@ -403,8 +441,62 @@ private struct DeclarativeSettingsFieldEditorView: View {
             .onChange(of: enumValue) { _, _ in commitEnum() }
     }
 
+    /// 控件选择：x-widget 提示优先（不兼容时字段构造已降级 default），
+    /// 其余按种类默认控件。
     @ViewBuilder
     private var editor: some View {
+        if field.widget == .segmented, field.kind == .enumeration {
+            Picker("", selection: $enumValue) {
+                ForEach(
+                    Array((field.enumValues ?? []).enumerated()),
+                    id: \.offset
+                ) { entry in
+                    Text(enumTitle(for: entry.element))
+                        .tag(entry.element)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 240)
+        } else if field.widget == .slider && (field.kind == .integer || field.kind == .number) {
+            sliderEditor
+        } else if field.widget == .textarea, field.kind == .string {
+            TextField("", text: $textValue, axis: .vertical)
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(3...6)
+                .frame(width: 240)
+        } else {
+            kindEditor
+        }
+    }
+
+    /// 滑杆控件（x-widget=slider）：数值文本框 + 滑杆，步长与数值步进同口径。
+    @ViewBuilder
+    private var sliderEditor: some View {
+        if let minimum = field.minimum, let maximum = field.maximum, minimum < maximum {
+            HStack(spacing: 6) {
+                TextField("", text: $textValue)
+                    .textFieldStyle(.roundedBorder)
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 64)
+                Slider(
+                    value: Binding(
+                        get: { min(max(Double(textValue) ?? minimum, minimum), maximum) },
+                        set: { textValue = formatNumber(min(max($0, minimum), maximum)) }
+                    ),
+                    in: minimum...maximum,
+                    step: field.kind == .integer ? 1 : numericStep
+                )
+                .frame(maxWidth: 180)
+            }
+            .accessibilityElement(children: .contain)
+        } else {
+            kindEditor
+        }
+    }
+
+    @ViewBuilder
+    private var kindEditor: some View {
         switch field.kind {
         case .boolean:
             Toggle("", isOn: $boolValue)
@@ -421,7 +513,7 @@ private struct DeclarativeSettingsFieldEditorView: View {
                 }
             }
             .labelsHidden()
-            .frame(width: 170)
+            .frame(width: 160)
         case .integer, .number:
             if let minimum = field.minimum, let maximum = field.maximum {
                 HStack(spacing: 6) {
@@ -437,16 +529,16 @@ private struct DeclarativeSettingsFieldEditorView: View {
                 TextField("", text: $textValue)
                     .textFieldStyle(.roundedBorder)
                     .multilineTextAlignment(.trailing)
-                    .frame(width: 140)
+                    .frame(width: 130)
             }
         case .string:
             TextField("", text: $textValue)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 220)
+                .frame(width: 200)
         case .array, .object, .unconstrained:
             TextField("", text: $textValue)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 280)
+                .frame(width: 240)
         }
     }
 

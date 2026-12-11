@@ -703,6 +703,19 @@ final class PassVaultViewModel: ObservableObject {
         }
     }
 
+    /// 轮换中继（relay 对象与 sync_enable 同形：fs 路径或 S3 五字段）。
+    func updateRelay(_ relay: JSONValue) async {
+        busy = true
+        defer { busy = false }
+        switch await call("sync_relay_update", params: .object(["relay": relay])) {
+        case .success:
+            setSuccess("中继已更新")
+            await loadSyncLocked()
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
     /// 启用同步（relay 由视图按 kind 组装：fs 路径或 S3 五字段）。
     func enableSync(deviceName: String, relay: JSONValue) async {
         busy = true

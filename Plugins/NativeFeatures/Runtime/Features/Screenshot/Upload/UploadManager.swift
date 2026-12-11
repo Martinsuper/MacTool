@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 //  Adapted from capcap (https://github.com/realskyrin/capcap) — MIT License
 //  Copyright (c) 2026 realskyrin
 import AppKit
@@ -42,7 +43,6 @@ final class UploadManager {
             switch result {
             case .failure:
                 self.inFlight = false
-                () // capcap 截图历史库未移植
                 ScreenshotToast.show(message: L10n.screenshotCompressionFailed, on: screen, duration: 3.0)
             case .success(let output):
                 let fileName = FilenameTemplate.imageFileName(
@@ -76,13 +76,21 @@ final class UploadManager {
                                 : url.absoluteString
                             // 上传 URL 标记跳过本机剪贴板历史，避免链接被明文历史库留存。
                             ClipboardManager.copyToClipboard(text: copyText, skipHistory: true)
-                            () // capcap 截图历史库未移植
+                            // 与独立编辑器/Finder 面板同一口径：成功上传写入统一历史库。
+                            let record = UploadRecord(
+                                url: url.absoluteString,
+                                fileName: fileName,
+                                provider: kind.rawValue,
+                                byteCount: output.data.count
+                            )
+                            Task { @MainActor in
+                                UploadHistory.shared.append(record)
+                            }
                             ScreenshotToast.show(
                                 message: asMarkdown ? L10n.uploadCopiedMarkdown : L10n.uploadCopied,
                                 on: screen
                             )
                         case .failure(let err):
-                            () // capcap 截图历史库未移植
                             let msg = (err as? UploadError)?.errorDescription
                                 ?? err.localizedDescription
                             ScreenshotToast.show(message: "\(L10n.uploadFailedPrefix) \(msg)", on: screen)
@@ -93,3 +101,5 @@ final class UploadManager {
         }
     }
 }
+
+#endif

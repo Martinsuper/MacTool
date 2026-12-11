@@ -35,6 +35,7 @@ enum VoiceInputCatalog {
                             "light": .string("浅色"),
                             "dark": .string("深色")
                         ]),
+                        "x-widget": .string("segmented"),
                         "default": .string("system")
                     ]),
                     "inputSource": .object([
@@ -45,6 +46,7 @@ enum VoiceInputCatalog {
                             "software": .string("软件自带听写"),
                             "input_method": .string("外部输入法")
                         ]),
+                        "x-widget": .string("segmented"),
                         "default": .string("software")
                     ]),
                     "notifyLinkChanges": .object([

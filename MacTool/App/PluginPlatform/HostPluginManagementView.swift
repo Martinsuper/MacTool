@@ -53,7 +53,7 @@ struct HostPluginManagementView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 SettingsDesignSectionLabel("插件管理")
                 Spacer()
@@ -183,9 +183,9 @@ struct HostPluginManagementView: View {
         }
         if !descriptor.status.isEmpty {
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 120), spacing: 10)],
+                columns: [GridItem(.adaptive(minimum: 110), spacing: 8)],
                 alignment: .leading,
-                spacing: 10
+                spacing: 8
             ) {
                 ForEach(descriptor.status) { row in
                     SettingsDesignStatCard(label: row.label, value: row.value)
@@ -267,7 +267,10 @@ struct HostPluginManagementView: View {
     private func listSection(_ list: PluginManagementList) -> some View {
         let displayed = filteredItems(list)
         let query = (searchTexts[list.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        SettingsDesignSectionCard(title: "\(list.title)（\(list.items.count)）") {
+        // 单条目伪列表（不可增删，仅编辑那一条）标题不带「（1）」计数。
+        let showsCount = list.items.count != 1 || list.canCreate || list.canDelete
+        let sectionTitle = showsCount ? "\(list.title)（\(list.items.count)）" : list.title
+        SettingsDesignSectionCard(title: sectionTitle) {
             if list.canCreate || list.items.count > 7 {
                 HStack(spacing: 8) {
                     if list.items.count > 7 {
@@ -315,6 +318,7 @@ struct HostPluginManagementView: View {
                         ManagementItemRow(
                             title: rowTitle(list: list, item: item),
                             subtitle: rowSubtitle(list: list, item: item),
+                            urlValue: urlText(list: list, item: item),
                             canUpdate: list.canUpdate,
                             canMove: list.canMove,
                             canDelete: list.canDelete,
@@ -335,6 +339,13 @@ struct HostPluginManagementView: View {
             }
         }
         .id("mgmt-list-\(list.key)")
+    }
+
+    /// 列表声明的链接字段值（非空字符串才渲染复制按钮）。
+    private func urlText(list: PluginManagementList, item: PluginManagementItem) -> String? {
+        guard let key = list.urlKey,
+              case .string(let text)? = item.values[key], !text.isEmpty else { return nil }
+        return text
     }
 
     private func bindingForSearch(_ listKey: String) -> Binding<String> {
@@ -366,6 +377,9 @@ struct HostPluginManagementView: View {
         let kind = list.fields.first { $0.key == key }?.kind
         if kind == .hotkey || kind == .inputChord || kind == .keySpec {
             if case .null = value { return "" }
+            // 录制类值经录制器标签口径呈现（通用格式化对对象值返回空串）。
+            let label = HostKeyRecorderView.label(for: kind?.rawValue ?? "", value: value)
+            if !label.isEmpty { return label }
         }
         return HostManagementValueFormatter.text(value)
     }
@@ -438,9 +452,12 @@ struct HostPluginManagementView: View {
 
 /// 管理列表条目行：标题（中）+ 副题（小字次级）+ 尾随图标操作（编辑/上下移/删除），
 /// hover 时行背景微亮。图标按钮均带 help 文本，删除仍走宿主确认对话。
+/// 列表声明 urlKey 且值非空时，行尾另有复制链接按钮（纯本地剪贴板动作）。
 private struct ManagementItemRow: View {
     let title: String
     let subtitle: String
+    /// 链接字段值（nil 表示不渲染复制按钮）。
+    var urlValue: String? = nil
     let canUpdate: Bool
     let canMove: Bool
     let canDelete: Bool
@@ -466,6 +483,12 @@ private struct ManagementItemRow: View {
                 }
             }
             Spacer(minLength: 8)
+            if let urlValue {
+                iconButton(systemName: "doc.on.doc", help: "复制链接") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(urlValue, forType: .string)
+                }
+            }
             if canUpdate {
                 iconButton(systemName: "pencil", help: "编辑…") { onEdit() }
             }
@@ -543,12 +566,12 @@ private struct HostManagementItemEditorView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             Text(item == nil ? list.createTitle : "编辑条目")
                 .font(.headline)
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    ForEach(list.fields) { field in
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(visibleFields) { field in
                         fieldRow(field)
                     }
                 }
@@ -569,8 +592,8 @@ private struct HostManagementItemEditorView: View {
                 .disabled(saving || !isValid)
             }
         }
-        .padding(20)
-        .frame(width: 520, height: 480)
+        .padding(16)
+        .frame(width: 500, height: 440)
         .fileImporter(
             isPresented: $pickingApplication,
             allowedContentTypes: [.applicationBundle],
@@ -601,8 +624,17 @@ private struct HostManagementItemEditorView: View {
         }
     }
 
+    /// 当前可见字段（visibleWhen 对编辑草稿求值；无条件恒可见）。
+    /// 隐藏字段不参与必填校验，但其值仍随 collectedValues 原样提交。
+    private var visibleFields: [PluginManagementField] {
+        list.fields.filter { field in
+            guard let condition = field.visibleWhen else { return true }
+            return condition.isSatisfied(by: values)
+        }
+    }
+
     private var isValid: Bool {
-        for field in list.fields where field.required && !field.readonly {
+        for field in visibleFields where field.required && !field.readonly {
             switch field.kind {
             case .string, .keySpec, .applicationPath:
                 if case .string(let s)? = values[field.key], !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -674,13 +706,26 @@ private struct HostManagementItemEditorView: View {
                     .labelsHidden()
             }
         case .enumeration:
-            Picker("", selection: enumBinding(field)) {
-                ForEach(Array(field.enumValues.enumerated()), id: \.offset) { _, value in
-                    Text(enumTitle(field: field, value: value)).tag(value)
+            // 选项数 ≤4 用分段控件（短词枚举一目了然），其余保留菜单选择器；
+            // 分段与菜单共用同一绑定，回写口径一致。
+            if field.enumValues.count <= 4 {
+                Picker("", selection: enumBinding(field)) {
+                    ForEach(Array(field.enumValues.enumerated()), id: \.offset) { _, value in
+                        Text(enumTitle(field: field, value: value)).tag(value)
+                    }
                 }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(maxWidth: 300, alignment: .leading)
+            } else {
+                Picker("", selection: enumBinding(field)) {
+                    ForEach(Array(field.enumValues.enumerated()), id: \.offset) { _, value in
+                        Text(enumTitle(field: field, value: value)).tag(value)
+                    }
+                }
+                .labelsHidden()
+                .frame(width: 220)
             }
-            .labelsHidden()
-            .frame(width: 220)
         case .stringArray:
             TextField("每行一项", text: stringArrayBinding(field.key), axis: .vertical)
                 .textFieldStyle(.roundedBorder)

@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import AppKit
 
 /// 剪贴板监听：自适应轮询节奏与采集判定。
@@ -34,6 +35,7 @@ extension ClipboardController {
     }
 
     private func captureIfEligible() {
+        guard !captureInFlight else { return }
         guard !preferences.bool(forKey: "ignoreEvents") else {
             if preferences.bool(forKey: "ignoreOnlyNextEvent") {
                 preferences.set(false, forKey: "ignoreOnlyNextEvent")
@@ -47,14 +49,23 @@ extension ClipboardController {
         let allowlist = preferences.bool(forKey: "ignoreAllAppsExceptListed")
         guard allowlist == excludedApps.contains(source) else { return }
         guard let capture = ClipboardCapture.read(pasteboard, preferences: preferences) else { return }
-        do {
-            try library.record(title: capture.title, source: source, kind: capture.kind,
-                               formats: capture.items, fingerprint: capture.fingerprint,
-                               limit: historyLimit, retentionDays: retentionDays)
-            entriesStale = true
-            if panel?.isVisible == true { reload() }
-        } catch {
-            operationError = error.localizedDescription
+        // 写库移出主线程：在飞期间的后续变化由完成时复查 changeCount 补采。
+        captureInFlight = true
+        let limit = historyLimit
+        let days = retentionDays
+        Task { [weak self, library] in
+            guard let self else { return }
+            do {
+                try await library.recordAsync(title: capture.title, source: source, kind: capture.kind,
+                                              formats: capture.items, fingerprint: capture.fingerprint,
+                                              limit: limit, retentionDays: days)
+                entriesStale = true
+                if panel?.isVisible == true { reloadAsync() }
+            } catch {
+                operationError = error.localizedDescription
+            }
+            captureInFlight = false
+            capturePendingChange()
         }
     }
 
@@ -75,3 +86,5 @@ extension ClipboardController {
         }
     }
 }
+
+#endif

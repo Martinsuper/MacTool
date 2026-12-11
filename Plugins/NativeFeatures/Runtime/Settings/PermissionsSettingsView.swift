@@ -174,8 +174,8 @@ struct PermissionsSettingsView: View {
   }
 
   private var listenerStatus: some View {
-    let controller = FeatureRuntimeController.shared?.features.compactMap { $0 as? ScrollController }.first
-    let status = InputMonitorStatus(tapActive: controller?.tapActive ?? false,
+    let controller = FeatureRuntimeController.shared?.features.compactMap { $0 as? any InputListenerReporting }.first
+    let status = InputMonitorStatus(tapActive: controller?.inputTapActive ?? false,
                                     enabled: controller?.isEnabled ?? false,
                                     accessibility: permissions.accessibility,
                                     creationFailed: permissions.inputListenerFailed)

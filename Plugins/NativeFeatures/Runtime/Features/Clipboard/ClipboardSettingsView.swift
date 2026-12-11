@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import AppKit
 import SwiftUI
 
@@ -231,3 +232,5 @@ private struct PhraseEditor: View {
         .padding(20).frame(width: 420)
     }
 }
+
+#endif

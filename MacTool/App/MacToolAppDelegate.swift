@@ -3,13 +3,13 @@ import PluginSDK
 
 @MainActor
 final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
-  static private(set) var shared: MacToolAppDelegate!
-  private var statusItem: NSStatusItem!
+  static private(set) var shared: MacToolAppDelegate?
+  private var statusItem: NSStatusItem?
   private var platform: ProductionPluginPlatform?
   private var menuBuilder: PluginMenuBuilder?
   private var activationObserver: NSObjectProtocol?
   private var titleSlotConfigObserver: NSObjectProtocol?
-  /// 标题槽刷新循环任务（每 60 秒拉一次占用插件的 manage 状态；配置变更时重启）。
+  /// 标题槽刷新循环任务（每 30 秒拉一次占用插件的 manage 状态；配置变更时重启）。
   private var titleSlotTask: Task<Void, Never>?
   /// 圆环当前展示比例（扫过动画起点）；nil 表示当前为默认拼图图标。
   private var displayedRingFraction: Double?
@@ -33,19 +33,19 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     // （StatusMenuCustomization.showStatusItem）决定并持久化。旧遗留键
     // feature.menuBar.enabled / hideStatusItem 不参与解析（写入它们的是
     // 已移除的代码路径，遵循会让图标永久消失）。
-    statusItem.autosaveName = "MacTool.statusItem"
-    statusItem.button?.image = NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: "MacTool")
-    statusItem.button?.image?.isTemplate = true
-    statusItem.button?.toolTip = "MacTool 插件宿主"
-    statusItem.button?.target = self
-    statusItem.button?.action = #selector(showMenu)
-    statusItem.button?.setAccessibilityIdentifier("mactool-status-button")
+    statusItem?.autosaveName = "MacTool.statusItem"
+    statusItem?.button?.image = NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: "MacTool")
+    statusItem?.button?.image?.isTemplate = true
+    statusItem?.button?.toolTip = "MacTool 插件宿主"
+    statusItem?.button?.target = self
+    statusItem?.button?.action = #selector(showMenu)
+    statusItem?.button?.setAccessibilityIdentifier("mactool-status-button")
     let showsStatusItem = StatusMenuCustomizationStore().load().showsStatusItem
-    statusItem.isVisible = showsStatusItem
+    statusItem?.isVisible = showsStatusItem
     // 启动诊断一行（无凭据/用户数据）：解析后图标生效值、创建结果与旧键在场情况。
     NSLog(
       "MacTool host: statusItem created=%@ visible=%@ image=%@ legacyFeatureMenuBarEnabled=%@ legacyHideStatusItem=%@",
-      "true", String(statusItem.isVisible), String(statusItem.button?.image != nil),
+      "true", String(statusItem?.isVisible ?? false), String(statusItem?.button?.image != nil),
       String(UserDefaults.standard.object(forKey: "feature.menuBar.enabled") != nil),
       String(UserDefaults.standard.object(forKey: "hideStatusItem") != nil)
     )
@@ -70,6 +70,9 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
         }
       }
     }
+    // 系统外观切换（浅/深）时立即重拉重绘：轨道/文字颜色为绘制时快照，迟到一拍会糊一分钟。
+    // 经隐形视图的 viewDidChangeEffectiveAppearance 回调（官方推荐路径，KVO 不可靠）。
+    installTitleSlotAppearanceWatcher()
     // 标题槽配置变更（设置页写入后进程内通知）：立即按新配置刷新并重启 60 秒循环。
     titleSlotConfigObserver = NotificationCenter.default.addObserver(
       forName: .macToolStatusBarTitleConfigChanged, object: nil, queue: .main
@@ -79,14 +82,16 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     activationObserver = DistributedNotificationCenter.default().addObserver(
       forName: .macToolHostActivateExistingInstance, object: nil, queue: .main
     ) { [weak self] notification in
+      // Notification 非 Sendable：先在回调内提取 Sendable 字符串，再进 MainActor 区域。
+      let action = notification.userInfo?["mactoolHostAction"] as? String
+      let rawPluginID = notification.userInfo?["mactoolHostPluginID"] as? String
       MainActor.assumeIsolated {
         guard let self, let platform = self.platform else { return }
         // 二次启动可携带页面意图：--show-settings 开设置页，其余开插件管理页。
-        let action = notification.userInfo?["mactoolHostAction"] as? String
         if action == "settings" {
             // 插件进程可附带 mactoolHostPluginID 请求直达其设置 tab（启动器“管理
             // 应用…”在用）；ID 无效或插件不在目录中时回落默认设置页。
-            if let rawPluginID = notification.userInfo?["mactoolHostPluginID"] as? String,
+            if let rawPluginID,
                let pluginID = try? PluginID(rawPluginID),
                platform.catalog.manifest(for: pluginID) != nil {
                 HostSettingsPageWindow.present(platform: platform, selectedPluginID: pluginID)
@@ -110,14 +115,13 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     let menu = NSMenu()
     for item in menuBuilder?.makeItems() ?? [] { menu.addItem(item) }
     if !menu.items.isEmpty { menu.addItem(.separator()) }
-    // 「设置…」打开宿主统一设置页（聚合各插件设置贡献与设置命令入口），
-    // 与打开插件管理页的「插件管理…」是两个不同页面。
-    for (title, action) in [("插件管理…", #selector(openManagement)), ("设置…", #selector(openSettings)),
-                            ("关于 MacTool", #selector(showAbout)), ("退出 MacTool", #selector(quit))] {
+    // 「设置…」打开宿主统一设置页（聚合各插件设置贡献与设置命令入口，
+    // 插件管理为其中一个 tab，不再单列菜单项）。
+    for (title, action) in [("设置…", #selector(openSettings)), ("退出 MacTool", #selector(quit))] {
       let keyEquivalent = title == "退出 MacTool" ? "q" : (title == "设置…" ? "," : "")
       let item = NSMenuItem(title: title, action: action, keyEquivalent: keyEquivalent)
-      // 平台未装配（降级启动/测试）时两项无页面可开，直接禁用避免点了无反应。
-      if action == #selector(openManagement) || action == #selector(openSettings) {
+      // 平台未装配（降级启动/测试）时设置页无页面可开，直接禁用避免点了无反应。
+      if action == #selector(openSettings) {
         item.isEnabled = platform != nil
       }
       item.target = self
@@ -127,12 +131,36 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   @objc private func showMenu() {
-    statusItem.menu = buildMenu()
-    statusItem.button?.performClick(nil)
-    statusItem.menu = nil
+    statusItem?.menu = buildMenu()
+    statusItem?.button?.performClick(nil)
+    statusItem?.menu = nil
   }
 
   // MARK: - 状态栏标题槽
+
+  private var appearanceWatcherWindow: NSWindow?
+
+  /// 安装外观监听隐形视图：置于 1x1 隐形窗中，外观切换时 viewDidChangeEffectiveAppearance
+  /// 回调触发标题槽重拉重绘（轨道/文字在新外观下重新取色，立即生效）。
+  private func installTitleSlotAppearanceWatcher() {
+    let watcher = TitleSlotAppearanceWatcherView()
+    watcher.onEffectiveAppearanceChange = { [weak self] in
+      guard let self else { return }
+      Task { @MainActor [weak self] in await self?.performTitleSlotRefresh() }
+    }
+    let window = NSWindow(
+      contentRect: NSRect(x: -100, y: -100, width: 1, height: 1),
+      styleMask: [.borderless], backing: .buffered, defer: false
+    )
+    window.contentView = watcher
+    window.isOpaque = false
+    window.backgroundColor = .clear
+    window.alphaValue = 0
+    window.ignoresMouseEvents = true
+    window.hasShadow = false
+    window.orderFrontRegardless()
+    appearanceWatcherWindow = window
+  }
 
   /// （重）启动标题槽刷新循环：配置未选插件时清空标题并停循环；选中时立即刷新
   /// 一次，此后每 60 秒经该插件的 manage 命令拉状态行刷标题。仅当插件有启用
@@ -149,7 +177,7 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     titleSlotTask = Task { [weak self] in
       while !Task.isCancelled {
         await self?.performTitleSlotRefresh()
-        try? await Task.sleep(nanoseconds: 60_000_000_000)
+        try? await Task.sleep(nanoseconds: 30_000_000_000)
       }
     }
   }
@@ -344,19 +372,13 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
 
   @objc private func openManagement() {
     guard let platform else { return }
-    PluginManagementPageWindow.present(platform: platform)
+    // 插件管理已并入统一设置页的管理 tab（原独立管理窗口不再单独开窗）。
+    HostSettingsPageWindow.present(platform: platform, selection: .pluginManagement)
   }
 
   @objc private func openSettings() {
     guard let platform else { return }
     HostSettingsPageWindow.present(platform: platform)
-  }
-
-  @objc private func showAbout() {
-    let alert = NSAlert()
-    alert.messageText = "MacTool"
-    alert.informativeText = "轻量插件宿主。安装插件后获得相应功能。"
-    alert.runModal()
   }
 
   @objc private func quit() { NSApp.terminate(nil) }
@@ -384,5 +406,17 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
       sender.reply(toApplicationShouldTerminate: true)
     })
     return .terminateLater
+  }
+}
+
+/// 外观监听视图：viewDidChangeEffectiveAppearance 是系统推荐的外观变化回调
+/// （置于隐形小窗中常驻，回调时触发标题槽按新外观重绘）。
+@MainActor
+private final class TitleSlotAppearanceWatcherView: NSView {
+  var onEffectiveAppearanceChange: (() -> Void)?
+
+  override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    onEffectiveAppearanceChange?()
   }
 }

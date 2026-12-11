@@ -101,17 +101,18 @@ final class PassVaultInstance: PluginModule, NativePlugin {
     }
 
     private func managementDescriptor() -> PluginManagementDescriptor {
+        // 状态只留保险库开闭：数据目录长路径在自有窗口可看可复制，不在页内成卡；
+        // 同步状态原为「只回文本」动作（无状态变化），删之——同步进行时状态行
+        // 二期再进描述符。
         PluginManagementDescriptor(
             status: [
                 .init(key: "vault", label: "保险库",
                       value: needsSetup ? "尚未创建" : (bridge != nil ? "已打开" : "未打开")),
-                .init(key: "directory", label: "数据目录", value: PassVaultPaths.directory.path),
             ],
             actions: [
                 .init(key: "unlock", title: "解锁保险库"),
                 .init(key: "lock", title: "锁定保险库", needsConfirmation: true),
                 .init(key: "syncNow", title: "立即同步"),
-                .init(key: "syncStatus", title: "同步状态"),
             ]
         )
     }
@@ -122,30 +123,14 @@ final class PassVaultInstance: PluginModule, NativePlugin {
         case "lock": method = "lock"
         case "unlock": method = "unlock"
         case "syncNow": method = "sync_now"
-        case "syncStatus": method = "sync_status"
         default: return PluginManagementDescriptor.failure("未知动作")
         }
         do {
-            let result = try await performForHost(method: method, params: .object([:]))
-            let message = id == "syncStatus" ? "同步状态：\(Self.scalarSummary(result))" : nil
-            return managementDescriptor().jsonValue(message: message)
+            _ = try await performForHost(method: method, params: .object([:]))
+            return managementDescriptor().jsonValue
         } catch let error as PluginError {
             return PluginManagementDescriptor.failure(error.message)
         }
-    }
-
-    /// 同步状态对象 → 单行摘要（仅标量键值；非对象回退泛化文案）。
-    private static func scalarSummary(_ json: JSONValue) -> String {
-        guard case .object(let object) = json else { return "已获取" }
-        let parts = object.keys.sorted().compactMap { key -> String? in
-            switch object[key] {
-            case .string(let s)?: return "\(key)=\(s)"
-            case .bool(let b)?: return "\(key)=\(b)"
-            case .number(let n)?: return "\(key)=\(n.intValue.map { String(Int($0)) } ?? String(n.doubleValue))"
-            default: return nil
-            }
-        }
-        return parts.isEmpty ? "已获取" : parts.joined(separator: "；")
     }
 
     // MARK: - UI 数据路径（供窗口经 ViewModel 调用，禁止 UI 直接持桥）

@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_LAUNCHER || MACTOOL_UI_TEST_HOST
 import Foundation
 import PluginSDK
 
@@ -25,11 +26,10 @@ extension LauncherController {
     }
 
     private func descriptor() -> PluginManagementDescriptor {
+        // 状态只留临时暂停：应用数与列表标题计数重复，快捷开关已启用状态
+        // 由表单「启用应用启动快捷键」开关直接呈现。
         PluginManagementDescriptor(
             status: [
-                .init(key: "count", label: "应用数", value: "\(targets.count)"),
-                .init(key: "shortcuts", label: "快捷键",
-                      value: UserDefaults.standard.bool(forKey: "EnableShortcut") ? "已启用" : "已关闭"),
                 .init(key: "paused", label: "临时暂停", value: shortcutsPaused ? "暂停中" : "未暂停"),
             ],
             lists: [appsList()]
@@ -54,7 +54,8 @@ extension LauncherController {
                 ])
             },
             canCreate: true, canUpdate: true, canDelete: true, canMove: true,
-            createTitle: "添加应用…", summaryKeys: ["name", "location"], emptyText: "尚未添加应用"
+            // 副题用快捷键（短）而非路径（长截断无信息量）；路径在编辑器中可见。
+            createTitle: "添加应用…", summaryKeys: ["name", "hotkey"], emptyText: "尚未添加应用"
         )
     }
 
@@ -124,3 +125,5 @@ extension LauncherController {
         return descriptor().jsonValue
     }
 }
+
+#endif

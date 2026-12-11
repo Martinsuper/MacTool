@@ -134,12 +134,12 @@ final class AppPermissions {
     actionError = nil
     feedback = nil
     refresh()
-    guard let controller = FeatureRuntimeController.shared?.features.compactMap({ $0 as? ScrollController }).first else {
+    guard let controller = FeatureRuntimeController.shared?.features.compactMap({ $0 as? any InputListenerReporting }).first else {
       actionError = "输入监听尚未初始化，请重新打开 MacTool 后重试。"
       return
     }
-    controller.reconnect()
-    let status = InputMonitorStatus(tapActive: controller.tapActive, enabled: controller.isEnabled,
+    controller.reconnectInputListener()
+    let status = InputMonitorStatus(tapActive: controller.inputTapActive, enabled: controller.isEnabled,
                                     accessibility: accessibility, creationFailed: inputListenerFailed)
     feedback = status.title
   }

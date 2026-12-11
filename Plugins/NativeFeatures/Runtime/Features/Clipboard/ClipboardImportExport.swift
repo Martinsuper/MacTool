@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import AppKit
 
 /// 剪贴板手动导入导出。
@@ -22,12 +23,15 @@ extension ClipboardController {
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = "MacTool-Clipboard-\(Self.timestamp()).json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            try library.writeArchive(to: url)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
-            noticeMessage = "已导出到 \(url.lastPathComponent)"
-        } catch {
-            operationError = error.localizedDescription
+        Task { [weak self, library] in
+            guard let self else { return }
+            do {
+                try await library.writeArchiveAsync(to: url)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                noticeMessage = "已导出到 \(url.lastPathComponent)"
+            } catch {
+                operationError = error.localizedDescription
+            }
         }
     }
 
@@ -39,13 +43,18 @@ extension ClipboardController {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do {
-            let archive = try ClipboardArchive.decode(try Data(contentsOf: url))
-            let summary = try library.importArchive(archive)
-            reload()
-            noticeMessage = summary.description
-        } catch {
-            operationError = error.localizedDescription
+        Task { [weak self, library] in
+            guard let self else { return }
+            do {
+                let archive = try ClipboardArchive.decode(try Data(contentsOf: url))
+                let summary = try await library.importArchiveAsync(archive)
+                reloadAsync()
+                noticeMessage = summary.description
+            } catch {
+                operationError = error.localizedDescription
+            }
         }
     }
 }
+
+#endif

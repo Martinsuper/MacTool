@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import AppKit
 
 /// 自动粘贴前等待目标应用成为前台应用。
@@ -48,3 +49,5 @@ struct PasteActivationWaiter {
         return false
     }
 }
+
+#endif

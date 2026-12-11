@@ -6,7 +6,7 @@ import PluginSDK
 @MainActor
 final class ProductionServiceRegistryBox {
     var registry: ServiceRegistry?
-    var makeExternalBridge: ((PluginID) -> ExternalServiceBridge)?
+    var makeExternalBridge: (@MainActor (PluginID) -> ExternalServiceBridge)?
     var activateProvider: (@Sendable (PluginID) async throws -> Void)?
     func clients(manifest: PluginManifest, scope: ManagedPluginScope) -> any ServiceClients {
         ProductionBoundServiceClients(box: self, manifest: manifest, scope: scope)

@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 import ScreenCaptureKit
 
@@ -249,3 +250,5 @@ private final class SelectionSurface: NSView {
         CGRect(x: min(a.x, b.x), y: min(a.y, b.y), width: abs(a.x - b.x), height: abs(a.y - b.y)).intersection(bounds)
     }
 }
+
+#endif

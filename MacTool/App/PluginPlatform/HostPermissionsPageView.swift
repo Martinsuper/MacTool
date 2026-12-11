@@ -117,7 +117,7 @@ struct HostPermissionsPageView: View {
                 )
                 finderCard
                 DisclosureGroup("授权遇到问题", isExpanded: $showHelp) {
-                    VStack(alignment: .leading, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
                         Text("请确认系统授权列表中的 MacTool 是当前版本。若存在旧副本，可移除旧条目，再添加当前应用。授权后如系统提示重新打开应用，请按提示操作。")
                             .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
                         Button("在访达中显示当前应用") {
@@ -141,7 +141,7 @@ struct HostPermissionsPageView: View {
         title: String, granted: Bool, status: String, explanation: String,
         action: @escaping () -> Void, manage: @escaping () -> Void
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Text(title).font(.system(size: 13, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
@@ -176,7 +176,7 @@ struct HostPermissionsPageView: View {
 
     private var finderCard: some View {
         let granted = finderAutomation == .granted
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Text("Finder 自动化").font(.system(size: 13, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
@@ -249,7 +249,9 @@ struct HostPermissionsPageView: View {
 
     private func requestAccessibility() {
         if !accessibility {
-            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true]
+            // 字面量与 kAXTrustedCheckOptionPrompt 等值；后者为全局可变符号，
+            // Swift 6 下不可并发安全引用。
+            let options = ["AXTrustedCheckOptionPrompt": true]
             _ = AXIsProcessTrustedWithOptions(options as CFDictionary)
         }
         openSettingsPane("Privacy_Accessibility")

@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 import CryptoKit
 import Foundation
@@ -422,3 +423,5 @@ enum ScreenshotServices {
         return (first?["message"] as? [String: Any])?["content"] as? String ?? ""
     }
 }
+
+#endif

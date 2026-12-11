@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import Foundation
 import PluginSDK
 
@@ -28,15 +29,11 @@ extension ClipboardController {
         let pinned = entries.filter(\.pinned)
         let types = Set(preferences.stringArray(forKey: "mactool.clipboard.types")
             ?? ClipEntry.Kind.allCases.map(\.rawValue))
+        // 状态只留数据库大小：条数类计数与下方列表标题计数重复，
+        // 记录状态由表单「暂停记录」开关直接呈现，不再重复成卡。
         return PluginManagementDescriptor(
             status: [
-                .init(key: "count", label: "历史条数", value: "\(entries.count)"),
-                .init(key: "pinned", label: "已固定", value: "\(pinned.count)"),
-                .init(key: "collections", label: "集合", value: "\(collections.count)"),
-                .init(key: "phrases", label: "快捷短语", value: "\(phrases.count)"),
                 .init(key: "size", label: "数据库大小", value: fileSize),
-                .init(key: "state", label: "记录状态",
-                      value: preferences.bool(forKey: "ignoreEvents") ? "已暂停" : "记录中"),
             ],
             actions: [
                 .init(key: "exportHistory", title: "导出历史…"),
@@ -60,24 +57,23 @@ extension ClipboardController {
     }
 
     private func pinsList(_ pinned: [ClipEntry]) -> PluginManagementList {
+        // 无编辑入口（只可取消固定）：仅摘要三键参与呈现，时间字段不定义避免死字段。
         PluginManagementList(
             key: "pins", title: "已固定项",
             fields: [
                 .init(key: "title", title: "内容摘要", kind: .string, readonly: true),
                 .init(key: "source", title: "来源应用", kind: .string, readonly: true),
                 .init(key: "kind", title: "类型", kind: .string, readonly: true),
-                .init(key: "date", title: "时间", kind: .string, readonly: true),
             ],
             items: pinned.map { entry in
                 PluginManagementItem(id: entry.id, values: [
                     "title": .string(entry.title),
                     "source": .string(entry.source),
                     "kind": .string(entry.kind.name),
-                    "date": .string(entry.date.formatted(date: .abbreviated, time: .shortened)),
                 ])
             },
             canDelete: true, deleteTitle: "取消固定",
-            summaryKeys: ["title", "source"], emptyText: "暂无固定项"
+            summaryKeys: ["title", "source", "kind"], emptyText: "暂无固定项"
         )
     }
 
@@ -246,3 +242,5 @@ extension ClipboardController {
         return descriptor().jsonValue
     }
 }
+
+#endif

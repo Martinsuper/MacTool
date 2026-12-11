@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import Foundation
 
 /// 剪贴板检索：FTS5 查询与匹配表达式。
@@ -27,3 +28,5 @@ extension ClipboardLibrary {
         }
     }
 }
+
+#endif

@@ -25,8 +25,10 @@ enum WorkflowCommandAuthorization {
 // MARK: - 节点执行缝隙生产适配器
 
 /// 工作流节点执行适配器：经宿主目录查询归属 + 宿主 invokeCommand
-/// 链路（单插件按需激活 + 命令入口）执行节点命令；输出通道未接入
-/// 期间以 dependencyUnavailable 结构化失败（见文件头诚实边界）。
+/// 链路（单插件按需激活 + 命令入口）执行节点命令，并把命令返回的
+/// JSONValue 作为节点真实输出回传（生产激活器已实现带结果的
+/// executeCommand；未重写该面的激活器才命中协议缺省的
+/// dependencyUnavailable）。
 final class HostWorkflowNodeExecutor: WorkflowNodeExecuting, @unchecked Sendable {
     /// 宿主组装核心（与生产对象图同实例）。
     private weak var host: PluginPlatformHost?
@@ -40,10 +42,9 @@ final class HostWorkflowNodeExecutor: WorkflowNodeExecuting, @unchecked Sendable
     }
 
     /// 执行节点命令：先以描述目录核对命令归属已登记，再经宿主
-    /// invokeCommand 完成单插件定位、按需激活与命令分发；链路无
-    /// 输出面，故成功到达此处时仍以 dependencyUnavailable 失败，
-    /// 绝不以空值冒充节点输出供下游引用（与执行器参数映射条款
-    /// 一致：引用目标未成功不得以空值冒充）。
+    /// JSON 版 invokeCommand 完成单插件定位、按需激活与命令分发，
+    /// 并原样返回命令的 JSONValue 输出供下游引用（与执行器参数
+    /// 映射条款一致：引用目标未成功即抛错，不得以空值冒充）。
     func executeNode(
         commandID: CommandID,
         params: [String: JSONValue],

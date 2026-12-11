@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCROLL || MACTOOL_UI_TEST_HOST
 import ApplicationServices
 import Foundation
 import PluginSDK
@@ -33,10 +34,10 @@ extension ScrollController {
             accessibility: AXIsProcessTrusted(),
             creationFailed: AppPermissions.shared.inputListenerFailed
         )
+        // 状态只留输入监听：绑定条数与列表标题计数重复。
         return PluginManagementDescriptor(
             status: [
                 .init(key: "state", label: "输入监听", value: status.title),
-                .init(key: "rules", label: "按键绑定", value: "\(settings.configuration.rules.count) 条"),
             ],
             actions: [.init(key: "reconnect", title: "重新启用输入监听")],
             lists: [rulesList()]
@@ -52,9 +53,13 @@ extension ScrollController {
                 .init(key: "trigger", title: "触发键", kind: .inputChord),
                 .init(key: "action", title: "动作", kind: .enumeration, required: true,
                       enumValues: actions, enumTitles: titles),
-                .init(key: "output", title: "输出快捷键", kind: .inputChord),
-                .init(key: "path", title: "文件绝对路径", kind: .string),
-                .init(key: "arguments", title: "参数（每行一项）", kind: .stringArray),
+                // 显隐与旧窗编辑器一致：输出键仅自定义快捷键、路径仅打开/脚本、参数仅脚本。
+                .init(key: "output", title: "输出快捷键", kind: .inputChord,
+                      visibleWhen: .init(field: "action", equals: .string("shortcut"))),
+                .init(key: "path", title: "文件绝对路径", kind: .string,
+                      visibleWhen: .init(field: "action", equalsValues: [.string("open"), .string("script")])),
+                .init(key: "arguments", title: "参数（每行一项）", kind: .stringArray,
+                      visibleWhen: .init(field: "action", equals: .string("script"))),
                 .init(key: "enabled", title: "启用", kind: .bool),
             ],
             items: settings.configuration.rules.map { rule in
@@ -107,3 +112,5 @@ extension ScrollController {
         return descriptor().jsonValue
     }
 }
+
+#endif

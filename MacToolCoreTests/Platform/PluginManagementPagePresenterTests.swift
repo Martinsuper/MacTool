@@ -453,7 +453,7 @@ final class PluginManagementPagePresenterTests: XCTestCase {
 
     // MARK: 分组/检索/排序
 
-    /// 分组（启用/停用/仅保留数据）+ 检索（ID/显示名）+ 确定性排序。
+    /// 分组（已安装/仅保留数据）+ 检索（ID/显示名）+ 确定性排序。
     func testGroupingSearchAndSortingDeterministic() async throws {
         let counter = ResourceCounter()
         let handler = T42FakeHandler()
@@ -480,13 +480,14 @@ final class PluginManagementPagePresenterTests: XCTestCase {
         await presenter.load()
 
         let sections = await presenter.sections
-        XCTAssertEqual(sections.map(\.group), [.enabled, .disabled, .retainedOnly])
-        XCTAssertEqual(sections[0].entries, [alpha, beta])
+        XCTAssertEqual(sections.map(\.group), [.installed, .retainedOnly])
+        // 已安装组不再按启用意图拆组：全部按显示名固定排序，启停不换位。
         XCTAssertEqual(
-            sections[1].entries.map(\.pluginID.rawValue),
-            ["com.example.gamma", "com.example.omega", "com.example.zeta"]
+            sections[0].entries.map(\.pluginID.rawValue),
+            ["com.example.alpha", "com.example.beta", "com.example.gamma",
+             "com.example.omega", "com.example.zeta"]
         )
-        XCTAssertEqual(sections[2].entries, [retained])
+        XCTAssertEqual(sections[1].entries, [retained])
 
         // 按显示名检索（大小写不敏感）。
         await MainActor.run { presenter.searchText = "ALPHA" }

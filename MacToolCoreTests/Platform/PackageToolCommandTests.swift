@@ -15,6 +15,7 @@
 //
 
 import CoreTypes
+import CryptoKit
 import Foundation
 import PluginKernel
 import PluginSDK
@@ -560,6 +561,50 @@ final class PackageToolCommandTests: XCTestCase {
                 try tool.run(arguments: arguments)
             }
         }
+    }
+
+    /// Ed25519 真实签名往返：正确公钥 verify 通过；错误公钥与篡改均拒绝。
+    func testEd25519SignedPackageVerifiesAndTamperFails() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        // 固定测试种子（32 字节），仅测试夹具，绝不用于发布签名。
+        let seed = Data((0 ..< 32).map { UInt8($0) })
+        let signer = try XCTUnwrap(PackageSigning.signer(seed: seed))
+        let privateKey = try Curve25519.Signing.PrivateKey(rawRepresentation: seed)
+        let verifier = try XCTUnwrap(PackageSigning.verifier(publicKeyRaw: privateKey.publicKey.rawRepresentation))
+        let tool = PackageTool(
+            hostArchitecture: hostArchitecture,
+            signer: signer,
+            signatureVerifier: verifier
+        )
+        let outputURL = try packageStandard(storage, tool: tool, output: "pkg-signed")
+
+        let integrityText = try readText(storage, "pkg-signed/integrity.json")
+        XCTAssertTrue(integrityText.contains(PackageSigning.algorithm), integrityText)
+
+        let summary = try tool.run(arguments: ["verify", outputURL.path])
+        XCTAssertTrue(summary.contains("ok"), summary)
+
+        // 错误公钥（另一测试种子派生）必须拒绝同一签名包。
+        let otherSeed = Data((0 ..< 32).map { UInt8(255 - $0) })
+        let otherKey = try Curve25519.Signing.PrivateKey(rawRepresentation: otherSeed)
+        let wrongVerifier = try XCTUnwrap(
+            PackageSigning.verifier(publicKeyRaw: otherKey.publicKey.rawRepresentation)
+        )
+        let wrongTool = PackageTool(
+            hostArchitecture: hostArchitecture,
+            signer: signer,
+            signatureVerifier: wrongVerifier
+        )
+        XCTAssertThrowsError(try wrongTool.run(arguments: ["verify", outputURL.path]))
+
+        // 篡改已包文件后（正确公钥）同样必须拒绝。
+        try storage.write(Data("tampered".utf8), to: "pkg-signed/resources/readme.txt")
+        XCTAssertThrowsError(try tool.run(arguments: ["verify", outputURL.path]))
     }
 
     func testHelpOutputsUsage() throws {

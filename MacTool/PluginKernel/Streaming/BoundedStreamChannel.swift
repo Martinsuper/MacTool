@@ -414,15 +414,16 @@ public final class BoundedStreamChannel: @unchecked Sendable, CustomStringConver
                 }
             }
             if let chunk { return chunk }
-            lock.lock()
-            let hasBuffered = !buffer.isEmpty
-            let isTerminal: Bool
-            switch terminal {
-            case .aborted, .completed: isTerminal = true
-            case .open, .closing: isTerminal = false
+            let snapshot: (hasBuffered: Bool, isTerminal: Bool) = lock.withLock {
+                let hasBuffered = !buffer.isEmpty
+                let isTerminal: Bool
+                switch terminal {
+                case .aborted, .completed: isTerminal = true
+                case .open, .closing: isTerminal = false
+                }
+                return (hasBuffered, isTerminal)
             }
-            lock.unlock()
-            if isTerminal && !hasBuffered { return nil }
+            if snapshot.isTerminal && !snapshot.hasBuffered { return nil }
         }
     }
 

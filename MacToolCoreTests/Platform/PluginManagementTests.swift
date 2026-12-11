@@ -81,6 +81,46 @@ final class PluginManagementTests: XCTestCase {
         XCTAssertEqual(PluginManagementDescriptor(json: descriptor.jsonValue), descriptor)
     }
 
+    func testVisibleWhenAndURLKeyRoundTripAndEvaluation() {
+        let list = PluginManagementList(
+            key: "rules", title: "规则",
+            fields: [
+                .init(key: "action", title: "动作", kind: .enumeration, required: true,
+                      enumValues: [.string("shortcut"), .string("open"), .string("copy")]),
+                .init(key: "output", title: "输出", kind: .inputChord,
+                      visibleWhen: .init(field: "action", equals: .string("shortcut"))),
+                .init(key: "path", title: "路径", kind: .string,
+                      visibleWhen: .init(field: "action", equalsValues: [.string("open"), .string("script")])),
+            ],
+            items: [PluginManagementItem(id: "1", values: ["action": .string("open"), "path": .string("/tmp/x")])],
+            summaryKeys: ["action"], urlKey: "path"
+        )
+        XCTAssertEqual(PluginManagementList(json: list.jsonValue), list)
+        // 单值走 equals、多值走 oneOf 的 JSON 形态。
+        guard case .object(let shortcutObject)? = list.fields[1].visibleWhen?.jsonValue,
+              case .object(let pathObject)? = list.fields[2].visibleWhen?.jsonValue else {
+            return XCTFail("visibleWhen JSON 形态缺失")
+        }
+        XCTAssertEqual(shortcutObject["equals"], .string("shortcut"))
+        XCTAssertNil(pathObject["equals"])
+        XCTAssertEqual(pathObject["oneOf"], .array([.string("open"), .string("script")]))
+
+        let outputCondition = list.fields[1].visibleWhen
+        XCTAssertTrue(outputCondition?.isSatisfied(by: ["action": .string("shortcut")]) ?? false)
+        XCTAssertFalse(outputCondition?.isSatisfied(by: ["action": .string("open")]) ?? true)
+        XCTAssertFalse(outputCondition?.isSatisfied(by: [:]) ?? true)
+        let pathCondition = list.fields[2].visibleWhen
+        XCTAssertTrue(pathCondition?.isSatisfied(by: ["action": .string("script")]) ?? false)
+
+        // 畸形条件解码为无条件（宽容旧插件），不使整字段丢失。
+        let malformed = PluginManagementField(json: .object([
+            "key": .string("output"), "title": .string("输出"), "kind": .string("inputChord"),
+            "visibleWhen": .object(["field": .string("action")]),
+        ]))
+        XCTAssertNil(malformed?.visibleWhen)
+        XCTAssertEqual(malformed?.key, "output")
+    }
+
     func testStatusItemFractionRoundTripAndClamping() {
         let withFraction = PluginManagementStatusItem(key: "quota", label: "AI 额度", value: "剩余 42%", fraction: 0.42)
         XCTAssertEqual(PluginManagementStatusItem(json: withFraction.jsonValue), withFraction)

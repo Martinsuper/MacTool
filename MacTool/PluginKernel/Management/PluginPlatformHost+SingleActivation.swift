@@ -83,12 +83,13 @@ extension PluginPlatformHost {
         }
     }
 
-    /// 按命令 ID 的调用入口（T40）：先由描述目录定位命令归属插件
-    /// （目录未登记时经既有单插件装配路径逐个装配启用意图插件再
-    /// 定位）；目标插件未激活时先经单插件激活入口休眠激活，失败
+    /// 按命令 ID 的无参调用入口（T40）：先由描述目录定位命令归属
+    /// 插件（目录未登记时经既有单插件装配路径逐个装配启用意图插件
+    /// 再定位）；目标插件未激活时先经单插件激活入口休眠激活，失败
     /// 结构化透传且不执行命令；已激活直接执行。执行最终经激活器
-    /// 缝隙的 executeCommand 分发，未接入执行链时以结构化
-    /// dependencyUnavailable 诚实拒绝（缺省实现保证）。
+    /// 缝隙的无参 executeCommand 分发（生产激活器桥接到 JSON 版并
+    /// 丢弃输出）；需要命令输出的调用方应使用带 JSON 版重载。
+    /// 未重写该面的激活器命中协议缺省实现的结构化拒绝。
     public func invokeCommand(commandID: CommandID) async throws {
         guard !isShutdown else {
             throw PluginError.invalidState(

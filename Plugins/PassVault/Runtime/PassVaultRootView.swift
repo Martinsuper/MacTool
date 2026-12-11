@@ -798,7 +798,6 @@ struct PassVaultRootView: View {
                 } else {
                     syncEnableForm
                 }
-                // TODO: 中继轮换（sync_relay_update）暂不在 UI 提供，后续迭代补表单。
             }
             .padding(16)
             .frame(maxWidth: 680, alignment: .leading)
@@ -829,6 +828,29 @@ struct PassVaultRootView: View {
                     PassVaultFormRow("设备名称") {
                         TextField("本机名称", text: $syncDeviceName)
                     }
+                    relayFields
+                }
+                .padding(16)
+            }
+
+            HStack(spacing: 8) {
+                Button("启用同步") {
+                    Task {
+                        await viewModel.enableSync(deviceName: syncDeviceName, relay: makeRelayJSON())
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.busy || !syncEnableFormValid)
+                Text("启用同步需要通过 Touch ID 确认（守护进程侧审批）。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    /// 中继配置字段（启用同步与轮换中继共用同一表单状态）。
+    private var relayFields: some View {
+        VStack(alignment: .leading, spacing: 12) {
                     PassVaultFormRow("中继类型") {
                         Picker("", selection: $relayKind) {
                             ForEach(RelayKind.allCases) { kind in
@@ -863,27 +885,10 @@ struct PassVaultRootView: View {
                             SecureField("secret key", text: $s3SecretKey)
                         }
                     }
-                }
-                .padding(16)
-            }
-
-            HStack(spacing: 8) {
-                Button("启用同步") {
-                    Task {
-                        await viewModel.enableSync(deviceName: syncDeviceName, relay: makeRelayJSON())
-                    }
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(viewModel.busy || !syncEnableFormValid)
-                Text("启用同步需要通过 Touch ID 确认（守护进程侧审批）。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
         }
     }
 
-    private var syncEnableFormValid: Bool {
-        guard !syncDeviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    private var relayFormValid: Bool {
         switch relayKind {
         case .fs:
             return !fsPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -891,6 +896,10 @@ struct PassVaultRootView: View {
             return ![s3Endpoint, s3Region, s3Bucket, s3AccessKey, s3SecretKey]
                 .allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         }
+    }
+
+    private var syncEnableFormValid: Bool {
+        !syncDeviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && relayFormValid
     }
 
     private func makeRelayJSON() -> JSONValue {
@@ -928,6 +937,29 @@ struct PassVaultRootView: View {
                     LabeledContent("轮询间隔（秒）", value: syncStatusText("poll_secs"))
                     LabeledContent("元数据版本", value: syncStatusText("meta_version"))
                     LabeledContent("待推送操作", value: syncStatusText("queued_ops"))
+                }
+                .padding(14)
+            }
+
+            PassVaultCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("更换中继", systemImage: "arrow.triangle.2.circlepath")
+                        .font(.headline)
+                    Text("轮换中继凭据后，旧配对码作废；其他设备需按新中继重新配对。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    relayFields
+                    HStack(spacing: 8) {
+                        Button("更新中继") {
+                            Task { await viewModel.updateRelay(makeRelayJSON()) }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(viewModel.busy || !relayFormValid)
+                        Text("更新需要通过 Touch ID 确认（守护进程侧审批）。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(14)
             }

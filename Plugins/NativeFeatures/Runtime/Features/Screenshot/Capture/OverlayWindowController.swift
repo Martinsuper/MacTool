@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 // Classic screenshot module restored from v1.0.6: its pre-existing size/complexity
 // predates the M0 lint baseline. Structural refactor tracked as follow-up.
 // swiftlint:disable file_length
@@ -1142,3 +1143,5 @@ extension OverlayWindowController: SelectionViewDelegate {
         return ScreenCapturer.crop(from: preSnapshot, captureRect: captureRect, screen: screen)
     }
 }
+
+#endif

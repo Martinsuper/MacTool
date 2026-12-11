@@ -18,6 +18,10 @@ settings:
     DEAD_CODE_STRIPPING: true
     CODE_SIGN_STYLE: Automatic
     SWIFT_EMIT_LOC_STRINGS: true
+    # 发布者公钥（十六进制 Ed25519 原始公钥）：默认空 = 未注入（开发模式）；
+    # 正式发布经环境/构建设置注入后写入 Info.plist MacToolPluginPublicKey，
+    # 宿主据此切换 release 强制验签（见 ProductionPluginPlatform）。
+    MACTOOL_PLUGIN_PUBLIC_KEY_HEX: ""
   configs:
     Release:
       CODE_SIGN_INJECT_BASE_ENTITLEMENTS: false
@@ -40,10 +44,12 @@ targets:
         # 插件进程由宿主直接 exec 时，系统按 responsible process（宿主）为其定性 TCC；
         # 插件若访问蓝牙，宿主缺用途描述会被 SIGKILL——宿主作为插件平台在此统一声明。
         NSBluetoothAlwaysUsageDescription: "MacTool 是插件平台，已安装插件可能需要通过蓝牙连接外设（例如语音输入设备）并接收数据，以完成其功能。"
+        MacToolPluginPublicKey: "$(MACTOOL_PLUGIN_PUBLIC_KEY_HEX)"
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: MacToolIcon
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
+        SWIFT_VERSION: '6'
     sources:
     - path: MacTool/App
     dependencies:
@@ -88,11 +94,17 @@ targets:
   CoreTypes:
     type: library.static
     platform: macOS
+    settings:
+      base:
+        SWIFT_VERSION: '6'
     sources:
     - path: MacTool/CoreTypes
   ServiceContracts:
     type: library.static
     platform: macOS
+    settings:
+      base:
+        SWIFT_VERSION: '6'
     sources:
     - path: MacTool/ServiceContracts
     dependencies:
@@ -100,6 +112,9 @@ targets:
   PluginSDK:
     type: library.static
     platform: macOS
+    settings:
+      base:
+        SWIFT_VERSION: '6'
     sources:
     - path: MacTool/PluginSDK
     dependencies:
@@ -108,6 +123,9 @@ targets:
   PluginKernel:
     type: library.static
     platform: macOS
+    settings:
+      base:
+        SWIFT_VERSION: '6'
     sources:
     - path: MacTool/PluginKernel
     dependencies:
@@ -129,6 +147,9 @@ targets:
   PluginUI:
     type: library.static
     platform: macOS
+    settings:
+      base:
+        SWIFT_VERSION: '6'
     sources:
     - path: MacTool/PluginUI
     dependencies:
@@ -136,10 +157,17 @@ targets:
   PlatformServices:
     type: library.static
     platform: macOS
+    settings:
+      base:
+        SWIFT_VERSION: '6'
     sources:
     - path: MacTool/PlatformServices
     dependencies:
     - target: PluginSDK
+  # 仍为 Swift 5 语言模式：其余平台库已迁 Swift 6；本库
+  # ExternalPluginProcessEntry 存在跨 actor 发送非 Sendable 实例的
+  # 区域隔离问题（makeInstance 工厂在 actor 上下文间传递），待以
+  # MainActor 化装配流程专项迁移，迁移前保持全局 Swift 5 模式。
   ExtensionTransport:
     type: library.static
     platform: macOS
@@ -256,9 +284,76 @@ targets:
     - path: Plugins/NativeFeatures/Contracts
     dependencies:
     - target: PluginSDK
+  # Feature 隔离：四个插件各自一个同源运行时 Target，以
+  # MACTOOL_FEATURE_<NAME> 编译条件排除其他 Feature 的文件
+  # （守卫见 Scripts/feature-file-guards.py）；NativeFeatureRuntime
+  # 保留给 UI 测试宿主（MACTOOL_UI_TEST_HOST，装配全部四 Feature）。
   NativeFeatureRuntime:
     type: library.static
     platform: macOS
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_UI_TEST_HOST"
+    sources:
+    - path: Plugins/NativeFeatures/Runtime
+      excludes:
+      - Features/Screenshot/Resources/**
+    dependencies:
+    - target: PluginSDK
+    - target: PluginUI
+    - target: ExtensionTransport
+    - target: NativeFeatureContracts
+  NativeFeatureClipboardRuntime:
+    type: library.static
+    platform: macOS
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_CLIPBOARD"
+    sources:
+    - path: Plugins/NativeFeatures/Runtime
+      excludes:
+      - Features/Screenshot/Resources/**
+    dependencies:
+    - target: PluginSDK
+    - target: PluginUI
+    - target: ExtensionTransport
+    - target: NativeFeatureContracts
+  NativeFeatureScreenshotRuntime:
+    type: library.static
+    platform: macOS
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_SCREENSHOT"
+    sources:
+    - path: Plugins/NativeFeatures/Runtime
+      excludes:
+      - Features/Screenshot/Resources/**
+    dependencies:
+    - target: PluginSDK
+    - target: PluginUI
+    - target: ExtensionTransport
+    - target: NativeFeatureContracts
+  NativeFeatureLauncherRuntime:
+    type: library.static
+    platform: macOS
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_LAUNCHER"
+    sources:
+    - path: Plugins/NativeFeatures/Runtime
+      excludes:
+      - Features/Screenshot/Resources/**
+    dependencies:
+    - target: PluginSDK
+    - target: PluginUI
+    - target: ExtensionTransport
+    - target: NativeFeatureContracts
+  NativeFeatureScrollRuntime:
+    type: library.static
+    platform: macOS
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_SCROLL"
     sources:
     - path: Plugins/NativeFeatures/Runtime
       excludes:
@@ -285,6 +380,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.clipboard
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_CLIPBOARD"
         MARKETING_VERSION: 2.0.3
         CURRENT_PROJECT_VERSION: '1'
     entitlements:
@@ -294,10 +390,8 @@ targets:
     sources:
     - path: Plugins/NativeFeatures/Runner
     - path: MacTool/App/Assets.xcassets
-    - path: Plugins/NativeFeatures/Runtime/Features/Screenshot/Resources
-      buildPhase: resources
     dependencies:
-    - target: NativeFeatureRuntime
+    - target: NativeFeatureClipboardRuntime
     - target: NativeFeatureContracts
     - target: ExtensionTransport
     - target: PluginSDK
@@ -321,6 +415,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.screenshot
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_SCREENSHOT"
         MARKETING_VERSION: 2.0.3
         CURRENT_PROJECT_VERSION: '1'
     entitlements:
@@ -333,7 +428,7 @@ targets:
     - path: Plugins/NativeFeatures/Runtime/Features/Screenshot/Resources
       buildPhase: resources
     dependencies:
-    - target: NativeFeatureRuntime
+    - target: NativeFeatureScreenshotRuntime
     - target: NativeFeatureContracts
     - target: ExtensionTransport
     - target: PluginSDK
@@ -357,6 +452,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.launcher
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_LAUNCHER"
         MARKETING_VERSION: 2.0.3
         CURRENT_PROJECT_VERSION: '1'
     entitlements:
@@ -366,10 +462,8 @@ targets:
     sources:
     - path: Plugins/NativeFeatures/Runner
     - path: MacTool/App/Assets.xcassets
-    - path: Plugins/NativeFeatures/Runtime/Features/Screenshot/Resources
-      buildPhase: resources
     dependencies:
-    - target: NativeFeatureRuntime
+    - target: NativeFeatureLauncherRuntime
     - target: NativeFeatureContracts
     - target: ExtensionTransport
     - target: PluginSDK
@@ -393,6 +487,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.scroll
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_FEATURE_SCROLL"
         MARKETING_VERSION: 2.0.3
         CURRENT_PROJECT_VERSION: '1'
     entitlements:
@@ -402,10 +497,8 @@ targets:
     sources:
     - path: Plugins/NativeFeatures/Runner
     - path: MacTool/App/Assets.xcassets
-    - path: Plugins/NativeFeatures/Runtime/Features/Screenshot/Resources
-      buildPhase: resources
     dependencies:
-    - target: NativeFeatureRuntime
+    - target: NativeFeatureScrollRuntime
     - target: NativeFeatureContracts
     - target: ExtensionTransport
     - target: PluginSDK
@@ -499,6 +592,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.native-test-host
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MACTOOL_UI_TEST_HOST"
         MARKETING_VERSION: 2.0.3
         CURRENT_PROJECT_VERSION: '1'
     entitlements:

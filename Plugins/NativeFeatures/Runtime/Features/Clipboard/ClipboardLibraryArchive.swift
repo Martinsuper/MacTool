@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import Foundation
 
 /// 剪贴板归档：导出/导入历史、置顶、集合与短语。
@@ -93,3 +94,5 @@ extension ClipboardLibrary {
         return summary
     }
 }
+
+#endif

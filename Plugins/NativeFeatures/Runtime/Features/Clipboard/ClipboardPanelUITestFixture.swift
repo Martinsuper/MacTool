@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import AppKit
 
 extension ClipboardController {
@@ -22,3 +23,5 @@ extension ClipboardController {
         _ = try library?.importArchive(ClipboardArchive(entries: rows))
     }
 }
+
+#endif

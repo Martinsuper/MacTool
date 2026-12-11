@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import Foundation
 import Observation
 
@@ -86,3 +87,5 @@ final class UploadHistory {
         }
     }
 }
+
+#endif

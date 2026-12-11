@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import Foundation
 
 /// Turns clipboard titles into FTS5 friendly text and user queries into MATCH
@@ -86,3 +87,5 @@ enum ClipboardSearchTokenizer {
         CharacterSet.nonBaseCharacters.contains(scalar)
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import Foundation
 
 /// Adaptive policy for polling `NSPasteboard.changeCount`.
@@ -64,3 +65,5 @@ enum ClipboardPastePlanner {
             .joined(separator: separator)
     }
 }
+
+#endif

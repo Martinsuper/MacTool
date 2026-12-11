@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import Foundation
 
 /// Owns at most one import per editor window. Every result is gated by a
@@ -107,3 +108,5 @@ final class EditorImageImportCoordinator {
         lock.unlock()
     }
 }
+
+#endif

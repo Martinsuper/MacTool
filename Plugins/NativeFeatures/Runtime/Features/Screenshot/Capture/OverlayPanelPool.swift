@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 //  OverlayPanelPool.swift
 //  MacTool
 //
@@ -383,3 +384,5 @@ final class OverlayPanel: NSPanel, NSWindowDelegate {
 
     override var canBecomeKey: Bool { true }
 }
+
+#endif

@@ -2,16 +2,21 @@
 // HostSettingsPageView.swift
 // MacTool App · PluginPlatform（应用组装面，不引用任何业务 Controller）
 //
-// 宿主统一设置页：聚合全部已登记插件的设置入口到一个窗口——
+// 宿主统一设置页：聚合全部已启用插件的设置入口到一个窗口——
 // - 清单声明了设置贡献（route/title/schema）的插件：详情区内嵌
 //   声明式设置表单（DeclarativeSettingsFormView），经生产保存缝隙
-//   读写宿主真实设置存储，无需拉起插件进程，停用期间同样可编辑；
+//   读写宿主真实设置存储，无需拉起插件进程；
 // - 仅声明了「<插件ID>.settings」命令的进程插件：详情区只提供
 //   「打开插件设置页面」入口（点击经宿主命令转发到插件自身窗口，
-//   进程插件的自定义界面无法嵌入宿主窗口）。未启用/未激活时禁用，
-//   与插件管理页行内设置按钮同口径。
+//   进程插件的自定义界面无法嵌入宿主窗口），与插件管理页行内
+//   设置按钮同口径（已激活或已启用意图时可调起）。
 // - 侧栏首项为宿主固定页「状态栏菜单」：逐插件定制状态栏菜单的折叠、
 //   展示与顺序（StatusMenuSettingsView），窗口默认停在该页。
+// - 「插件管理」页内嵌原独立管理窗口的列表（PluginManagementPageView）：
+//   安装/启停/更新/卸载；启用状态变化后切走即按最新启用集重载插件区段。
+// 已停用（启用意图为假）的插件不在侧栏出现：目录仍登记其静态描述
+// （供管理页展示），但设置页只呈现当前启用的插件，重新启用后
+// 再次打开设置页即恢复可见。
 // 本文件属 App 接线层，允许导入 SwiftUI/AppKit 与平台模块。
 //
 
@@ -21,7 +26,7 @@ import PluginSDK
 import PluginUI
 import SwiftUI
 
-/// 统一设置页条目：清单中声明了设置贡献或设置命令的插件（纯值快照）。
+/// 统一设置页条目：已启用且清单中声明了设置贡献或设置命令的插件（纯值快照）。
 private struct HostSettingsEntry: Identifiable {
     /// 插件 ID（选择标识）。
     let pluginID: PluginID
@@ -51,9 +56,14 @@ private struct HostSettingsEntry: Identifiable {
         }
     }
 
-    /// 由目录清单集合派生条目：按展示名再插件 ID 确定性排序。
-    static func entries(from manifests: [PluginManifest]) -> [HostSettingsEntry] {
+    /// 由目录清单集合派生条目：仅保留启用意图为真的插件（已停用插件
+    /// 不在设置页出现），按展示名再插件 ID 确定性排序。
+    static func entries(
+        from manifests: [PluginManifest],
+        enabledPluginIDs: Set<PluginID>
+    ) -> [HostSettingsEntry] {
         manifests
+            .filter { enabledPluginIDs.contains($0.id) }
             .compactMap { manifest in
                 let commandID = manifest.contributions.commands
                     .first { $0.id.rawValue == manifest.id.rawValue + ".settings" }?.id
@@ -78,9 +88,10 @@ private struct HostSettingsEntry: Identifiable {
     }
 }
 
-/// 侧栏选择：宿主固定页（状态栏菜单自定义、权限与系统）或某插件的设置页。
+/// 侧栏选择：宿主固定页（状态栏菜单自定义、插件管理、权限与系统）或某插件的设置页。
 enum HostSettingsSelection: Hashable {
     case statusMenu
+    case pluginManagement
     case permissions
     case plugin(PluginID)
 }
@@ -94,9 +105,9 @@ final class HostSettingsSelectionModel {
     var selection: HostSettingsSelection? = .statusMenu
 }
 
-/// 宿主统一设置页：侧栏含宿主固定页「状态栏菜单」与插件列表，
-/// 详情区呈现状态栏菜单自定义（StatusMenuSettingsView）或选中插件的
-/// 全部设置贡献表单与（若有）设置命令入口。
+/// 宿主统一设置页：侧栏含宿主固定页（状态栏菜单、插件管理、权限与系统）
+/// 与插件列表，详情区呈现对应宿主页或选中插件的全部设置贡献表单
+/// 与（若有）设置命令入口。
 struct HostSettingsPageView: View {
     /// 平台对象图（目录/宿主/管理存储/保存缝隙工厂的同一实例）。
     let platform: ProductionPluginPlatform
@@ -111,6 +122,18 @@ struct HostSettingsPageView: View {
     @State private var commandAvailablePluginIDs: Set<PluginID> = []
     @State private var commandErrorPluginID: PluginID?
     @State private var commandErrorCategory: String?
+    /// 插件管理页 Presenter（窗口生命周期内仅创建一次，与原独立管理窗口
+    /// 同为常驻复用；数据在管理视图显形时重载）。
+    @State private var managementPresenter: PluginManagementPagePresenter?
+
+    /// 管理页条目签名（插件 ID + 启用意图 + 是否有设置入口）：停留在管理
+    /// tab 时启停/安装/卸载也会实时改变它，触发侧边栏条目跟随重载——
+    /// 否则停用后侧边栏仍显示该插件的设置入口，直到切 tab 或重开窗。
+    private var managementPluginSignature: String {
+        managementPresenter?.entries
+            .map { "\($0.id.rawValue)\($0.enabledIntent ? 1 : 0)\($0.hasSettings ? 1 : 0)" }
+            .joined(separator: ",") ?? ""
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -118,10 +141,16 @@ struct HostSettingsPageView: View {
         } detail: {
             detail
         }
-        .frame(minWidth: 720, minHeight: 480)
+        .frame(minWidth: 680, minHeight: 440)
         .task { await load() }
         // 窗口常驻复用、重开不换内容视图：显形时重载条目（补齐开窗后才登记的插件）。
         .onAppear { Task { await load() } }
+        // 切 tab 时重载条目：在「插件管理」页内停用/启用插件后，切到该插件
+        // 设置 tab 立即按最新启用集呈现（管理页启停不触发设置窗显形重载）。
+        .onChange(of: selectionModel.selection) { _, _ in Task { await load() } }
+        // 管理页条目变化（启停/安装/卸载）时立即重载：停留在管理 tab 时
+        // 侧边栏也同步增减插件设置入口，无需切 tab 或重开窗。
+        .onChange(of: managementPluginSignature) { _, _ in Task { await load() } }
     }
 
     /// 侧栏：宿主固定页「状态栏菜单」+ 插件列表（选中项决定详情区内容）。
@@ -134,6 +163,8 @@ struct HostSettingsPageView: View {
             Section("宿主") {
                 Label("状态栏菜单", systemImage: "menubar.rectangle")
                     .tag(HostSettingsSelection.statusMenu)
+                Label("插件管理", systemImage: "puzzlepiece.extension")
+                    .tag(HostSettingsSelection.pluginManagement)
                 Label("权限与系统", systemImage: "lock.shield")
                     .tag(HostSettingsSelection.permissions)
             }
@@ -155,15 +186,26 @@ struct HostSettingsPageView: View {
                 }
             }
         }
-        .navigationSplitViewColumnWidth(min: 180, ideal: 220)
+        .navigationSplitViewColumnWidth(min: 170, ideal: 200)
     }
 
-    /// 详情区：选中宿主页时呈现状态栏菜单自定义，选中插件时呈现其
-    /// 设置贡献表单与设置命令入口；取消选择时回退宿主页。
+    /// 详情区：选中宿主页时呈现其页面（状态栏菜单自定义/插件管理/权限与系统），
+    /// 选中插件时呈现其设置贡献表单与设置命令入口；取消选择时回退宿主页。
     @ViewBuilder private var detail: some View {
         if case .plugin(let pluginID) = selection,
            let entry = entries.first(where: { $0.pluginID == pluginID }) {
             pluginDetail(entry: entry)
+        } else if selection == .pluginManagement {
+            if let managementPresenter {
+                PluginManagementPageView(presenter: managementPresenter)
+            } else {
+                SettingsDesignEmptyState(
+                    symbol: "puzzlepiece.extension",
+                    title: "正在加载…",
+                    message: "正在准备插件管理。"
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         } else if selection == .permissions {
             HostPermissionsPageView()
         } else if selection == nil || selection == .statusMenu {
@@ -178,23 +220,16 @@ struct HostSettingsPageView: View {
         }
     }
 
-    /// 插件详情：页头固定（图标/名称/版本副题/启用状态片/溢出菜单），正文滚动区
-    /// 按共享分节卡片组织（声明式表单、管理区）。「打开插件设置页面」收进页头
-    /// 溢出菜单（仅已激活或已启用意图时可调起），不再占正文底部一块。
+    /// 插件详情：页头固定（图标/名称/版本副题/启用状态片/打开设置直显按钮），
+    /// 正文滚动区按共享分节卡片组织（声明式表单、管理区）。插件自有设置窗口
+    /// 入口在页头直显（仅已激活或已启用意图时可调起，未启用时按钮禁用）。
     private func pluginDetail(entry: HostSettingsEntry) -> some View {
         let isAvailable = commandAvailablePluginIDs.contains(entry.pluginID)
         return VStack(alignment: .leading, spacing: 0) {
             pluginHeader(entry: entry, isAvailable: isAvailable)
                 .padding(.horizontal, SettingsDesignMetrics.pagePadding)
                 .padding(.top, SettingsDesignMetrics.pagePadding)
-                .padding(.bottom, 12)
-            if entry.settingsCommandID != nil, !isAvailable {
-                Text("先在插件管理中启用并启动此插件，即可打开其设置页面。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, SettingsDesignMetrics.pagePadding)
-                    .padding(.bottom, 8)
-            }
+                .padding(.bottom, 8)
             if commandErrorPluginID == entry.pluginID, let category = commandErrorCategory {
                 Label("打开失败（类别 \(category)）", systemImage: "exclamationmark.triangle")
                     .font(.caption)
@@ -233,13 +268,14 @@ struct HostSettingsPageView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// 固定页头：图标瓦片 + 名称 + 版本/ID 副题；右侧启用状态片与溢出菜单
-    /// （打开插件设置页面 / 在插件管理页中打开）。
+    /// 固定页头：图标瓦片 + 名称 + 版本副题（插件 ID 收进悬停提示）；
+    /// 右侧启用状态片，声明了自有设置命令时再加直显「打开插件设置…」按钮
+    /// （未启用时禁用；不再用溢出菜单收纳该入口）。
     private func pluginHeader(entry: HostSettingsEntry, isAvailable: Bool) -> some View {
         SettingsDesignPageHeader(
             symbol: HostSettingsEntry.symbolName(for: entry.pluginID),
             title: entry.displayName,
-            subtitle: "版本 \(entry.versionDescription) · \(entry.pluginID.rawValue)"
+            subtitle: "版本 \(entry.versionDescription)"
         ) {
             HStack(spacing: 8) {
                 Label(
@@ -248,24 +284,18 @@ struct HostSettingsPageView: View {
                 )
                 .font(.caption.weight(.medium))
                 .foregroundStyle(isAvailable ? Color(nsColor: .systemGreen) : Color.secondary)
-                Menu {
-                    if let commandID = entry.settingsCommandID {
-                        Button("打开插件设置页面") {
-                            openSettingsCommand(entry: entry, commandID: commandID)
-                        }
-                        .disabled(!isAvailable)
+                if let commandID = entry.settingsCommandID {
+                    Button("打开插件设置…") {
+                        openSettingsCommand(entry: entry, commandID: commandID)
                     }
-                    Button("在插件管理页中打开…") {
-                        PluginManagementPageWindow.present(platform: platform)
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    .controlSize(.small)
+                    .disabled(!isAvailable)
+                    .help(isAvailable ? "打开插件自有设置窗口" : "先在插件管理中启用并启动此插件")
                 }
-                .menuStyle(.borderlessButton)
-                .help("更多操作")
             }
             .padding(.top, 4)
         }
+        .help(entry.pluginID.rawValue)
     }
 
     /// 加载条目与命令可用性（清单/激活集/启用意图均为只读副本）。
@@ -274,10 +304,30 @@ struct HostSettingsPageView: View {
     /// （与管理页 Handler 先 bootstrap 再取激活集同口径）。
     private func load() async {
         _ = await platform.host.bootstrap()
-        entries = HostSettingsEntry.entries(from: platform.catalog.allManifests)
         let enabled = (try? platform.managementStore.allRecords())
             .map { Set($0.filter(\.enabledIntent).map(\.pluginID)) } ?? []
-        commandAvailablePluginIDs = Set(platform.host.activatedPluginIDs()).union(enabled)
+        // 已停用插件不在设置页出现（目录仍登记其静态描述供管理页展示）：
+        // 条目只从启用意图为真的插件派生，无管理记录者按停用处理，
+        // 与管理页条目映射（record?.enabledIntent ?? false）同口径。
+        entries = HostSettingsEntry.entries(
+            from: platform.catalog.allManifests,
+            enabledPluginIDs: enabled
+        )
+        commandAvailablePluginIDs = Set(await platform.host.activatedPluginIDs()).union(enabled)
+        // 选中插件若已停用（或被直达参数指向停用插件），回退宿主页，
+        // 避免详情区停在空状态。
+        await MainActor.run {
+            if case .plugin(let pluginID) = selectionModel.selection,
+               !entries.contains(where: { $0.pluginID == pluginID }) {
+                selectionModel.selection = .statusMenu
+            }
+            // 管理页 Presenter 仅创建一次（与原独立窗口同为常驻复用）。
+            if managementPresenter == nil {
+                managementPresenter = PluginManagementPagePresenter(
+                    handler: platform.makePluginManagementPageHandler()
+                )
+            }
+        }
         isLoaded = true
     }
 
@@ -349,24 +399,30 @@ enum HostSettingsPageWindow {
     private static var retainedSelectionModel: HostSettingsSelectionModel?
 
     /// 呈现设置页窗口；已有窗口仅激活前置，不重复创建。
-    /// selectedPluginID 非 nil 时切换到该插件 tab（菜单「设置…」声明式分流用）。
-    static func present(platform: ProductionPluginPlatform, selectedPluginID: PluginID? = nil) {
+    /// selectedPluginID 非 nil 时切换到该插件 tab（菜单「设置…」声明式分流用）；
+    /// selection 非 nil 时切换到指定宿主页 tab（如「插件管理…」入口）。
+    static func present(
+        platform: ProductionPluginPlatform,
+        selectedPluginID: PluginID? = nil,
+        selection: HostSettingsSelection? = nil
+    ) {
+        let targetSelection = selectedPluginID.map { HostSettingsSelection.plugin($0) } ?? selection
         if let window = retainedWindow {
-            if let selectedPluginID {
-                retainedSelectionModel?.selection = .plugin(selectedPluginID)
+            if let targetSelection {
+                retainedSelectionModel?.selection = targetSelection
             }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
         let selectionModel = HostSettingsSelectionModel()
-        if let selectedPluginID { selectionModel.selection = .plugin(selectedPluginID) }
+        if let targetSelection { selectionModel.selection = targetSelection }
         retainedSelectionModel = selectionModel
         let hostingView = NSHostingView(
             rootView: HostSettingsPageView(platform: platform, selectionModel: selectionModel)
         )
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 860, height: 600),
+            contentRect: NSRect(x: 0, y: 0, width: 800, height: 540),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false

@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import AppKit
 import CryptoKit
 import NativeFeatureContracts
@@ -31,6 +32,10 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     private(set) var searchResults: [ClipEntry]?
     private(set) var lastSearchDuration: TimeInterval = 0
     private var activeQuery = ""
+    /// 异步搜索代次：旧查询迟到时丢弃，避免覆盖新查询结果。
+    private var searchGeneration = 0
+    /// 异步采集在飞标记：串行化 record，避免轮询重叠并发写。
+    var captureInFlight = false
     var operationError: String?
     var noticeMessage: String?
     var fullHistory = false
@@ -197,7 +202,7 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         presentationID = UUID()
         updateSearch("")
         if monitoring { capturePendingChange() }
-        if entriesStale { reload() }
+        if entriesStale { reloadAsync() }
         let frontmost = NSWorkspace.shared.frontmostApplication
         if frontmost?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             priorApplication = frontmost
@@ -265,8 +270,71 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         lastSearchDuration = ProcessInfo.processInfo.systemUptime - started
     }
 
+    /// 异步刷新：快照在库串行队列读取，主线程只在结果回来后赋值。
+    /// 同步 `reload()` 保留给管理协议/测试的同步语义路径。
+    func reloadAsync() {
+        guard let library else { return }
+        Task { [weak self, library] in
+            guard let self else { return }
+            do {
+                let snapshot = try await library.loadSnapshotAsync()
+                entries = snapshot.entries
+                collections = snapshot.collections
+                relations = snapshot.membership
+                phrases = snapshot.phrases
+                entriesStale = false
+                if !activeQuery.isEmpty { updateSearchAsync(activeQuery) }
+            } catch {
+                operationError = error.localizedDescription
+            }
+        }
+    }
+
+    /// 异步搜索：带代次校验，旧查询结果不覆盖新查询。
+    func updateSearchAsync(_ query: String) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        activeQuery = trimmed
+        searchGeneration += 1
+        let generation = searchGeneration
+        guard !trimmed.isEmpty else {
+            searchResults = nil
+            lastSearchDuration = 0
+            return
+        }
+        guard let library else {
+            searchResults = []
+            return
+        }
+        let started = ProcessInfo.processInfo.systemUptime
+        Task { [weak self, library] in
+            guard let self else { return }
+            do {
+                let result = try await library.searchAsync(trimmed)
+                guard generation == searchGeneration else { return }
+                searchResults = result
+                lastSearchDuration = ProcessInfo.processInfo.systemUptime - started
+            } catch {
+                guard generation == searchGeneration else { return }
+                searchResults = []
+                operationError = error.localizedDescription
+                lastSearchDuration = ProcessInfo.processInfo.systemUptime - started
+            }
+        }
+    }
+
     func applyRetention() {
-        change { try $0.trim(limit: historyLimit, retentionDays: retentionDays) }
+        guard let library else { return }
+        let limit = historyLimit
+        let days = retentionDays
+        Task { [weak self, library] in
+            guard let self else { return }
+            do {
+                try await library.trimAsync(limit: limit, retentionDays: days)
+                reloadAsync()
+            } catch {
+                operationError = error.localizedDescription
+            }
+        }
     }
 
     func pin(_ entry: ClipEntry) { change { try $0.pin(entry) } }
@@ -562,3 +630,5 @@ struct ClipboardCapture {
         return Self(items: result, title: title.isEmpty ? kind.name : String(title.prefix(1500)), kind: kind, fingerprint: digest)
     }
 }
+
+#endif

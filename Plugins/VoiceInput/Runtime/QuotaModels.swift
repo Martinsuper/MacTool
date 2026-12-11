@@ -10,7 +10,7 @@ enum QuotaProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     var displayName: String {
         switch self {
         case .gpt: return "GPT"
-        case .antigravity: return "反重力"
+        case .antigravity: return "Gemini"
         case .opencodeGo: return "OpenCode Go"
         }
     }
@@ -18,7 +18,7 @@ enum QuotaProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     var detailTitle: String {
         switch self {
         case .gpt: return "GPT（Codex）"
-        case .antigravity: return "反重力（Antigravity）"
+        case .antigravity: return "Gemini（Antigravity）"
         case .opencodeGo: return "OpenCode Go"
         }
     }

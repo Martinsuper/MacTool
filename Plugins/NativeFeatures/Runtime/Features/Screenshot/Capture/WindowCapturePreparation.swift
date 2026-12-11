@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 
 /// One document's pending silhouette. Drafts retain this object across editor
@@ -81,3 +82,5 @@ final class WindowCapturePreparation {
         }
     }
 }
+
+#endif

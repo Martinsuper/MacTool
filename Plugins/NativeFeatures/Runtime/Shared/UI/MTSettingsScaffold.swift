@@ -18,7 +18,7 @@ enum MTSettingsMetrics {
   static let windowContentHeight: CGFloat = 560
 
   /// 分组之间的垂直间距（同共享设计系统 SettingsDesignMetrics.sectionSpacing）。
-  static let sectionSpacing: CGFloat = 14
+  static let sectionSpacing: CGFloat = 12
 
   /// 内容区四周内边距。
   static let contentPadding: CGFloat = 16

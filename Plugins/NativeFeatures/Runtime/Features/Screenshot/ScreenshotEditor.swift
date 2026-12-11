@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 import Observation
 import SwiftUI
@@ -202,7 +203,7 @@ final class ScreenshotSession: NSObject, NSWindowDelegate {
                 if let event = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1,
                                        wheel1: -source.suggestedScrollDistance, wheel2: 0, wheel3: 0) {
                     event.location = location
-                    ScrollController.postSynthetic(event)
+                    SyntheticEventPoster.postSynthetic(event)
                 }
                 try await Task.sleep(for: .milliseconds(320))
                 let preceding = self.frameCount
@@ -458,3 +459,5 @@ private struct ScrollCaptureToolbar: View {
         .frame(width: 320, alignment: .leading)
     }
 }
+
+#endif

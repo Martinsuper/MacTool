@@ -21,7 +21,7 @@ Scripts/build-voiceinput-plugin.sh --debug        # Debug arm64 快速验证
 Scripts/build-voiceinput-plugin.sh --output DIR   # 指定产物目录（默认 dist/voiceinput-plugin）
 ```
 
-产物为 `voiceinput.mactool-plugin/` 与同名 `.zip`，在 MacTool 菜单栏「插件管理… → 安装插件…」中选择该 ZIP 安装。脚本流程与 `Scripts/build-passvault-plugin.sh` 一致：xcodegen 生成工程 → 构建插件与 `MacToolPluginTool`（同工程同次构建，不复用旧工具二进制）→ `--print-manifest` → `validate` / `package` / `verify`。
+产物为 `voiceinput.mactool-plugin/` 与同名 `.zip`，在 MacTool 菜单栏「设置…」进入「插件管理」页后选择该 ZIP 安装。脚本流程与 `Scripts/build-passvault-plugin.sh` 一致：xcodegen 生成工程 → 构建插件与 `MacToolPluginTool`（同工程同次构建，不复用旧工具二进制）→ `--print-manifest` → `validate` / `package` / `verify`。
 
 ## 测试
 

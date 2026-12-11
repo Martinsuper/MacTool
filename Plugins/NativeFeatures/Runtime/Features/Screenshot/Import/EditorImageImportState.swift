@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import Foundation
 
 /// Controller-owned state for a single editor image import.
@@ -41,3 +42,5 @@ struct EditorImageImportState {
         placement = nil
     }
 }
+
+#endif

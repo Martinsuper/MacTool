@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import Foundation
 import SQLite3
 
@@ -62,3 +63,5 @@ enum SQLiteBackup {
         }
     }
 }
+
+#endif

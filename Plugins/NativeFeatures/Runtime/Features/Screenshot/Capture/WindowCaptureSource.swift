@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 //  WindowCaptureSource.swift
 //  MacTool
 //
@@ -56,3 +57,5 @@ enum WindowCaptureTask {
         }
     }
 }
+
+#endif

@@ -11,19 +11,24 @@ import AppKit
 import SwiftUI
 
 /// 共享设计度量：页面内边距、分节间距、卡片圆角与内边距的单一来源。
+/// 紧凑档：横向比纵向略宽，行高由控件本身决定，页面只收外围留白。
 public enum SettingsDesignMetrics {
     /// 详情页四周内边距。
-    public static let pagePadding: CGFloat = 20
+    public static let pagePadding: CGFloat = 16
     /// 分组卡片之间的垂直间距。
-    public static let sectionSpacing: CGFloat = 14
+    public static let sectionSpacing: CGFloat = 12
     /// 卡片圆角半径。
-    public static let cardRadius: CGFloat = 10
-    /// 卡片内边距（四周一致）。
-    public static let cardPadding: CGFloat = 14
+    public static let cardRadius: CGFloat = 8
+    /// 卡片横向内边距。
+    public static let cardPaddingHorizontal: CGFloat = 12
+    /// 卡片纵向内边距。
+    public static let cardPaddingVertical: CGFloat = 10
     /// 卡片内行间距。
-    public static let rowSpacing: CGFloat = 8
+    public static let rowSpacing: CGFloat = 6
     /// 页头图标瓦片尺寸。
-    public static let headerIconSize: CGFloat = 36
+    public static let headerIconSize: CGFloat = 28
+    /// 表单标签列宽：左对齐固定宽，使各行控件左边缘对齐。
+    public static let labelColumnWidth: CGFloat = 160
 }
 
 /// 分节标题：11pt 半粗、次级色、大写追踪（中文不受大写变换影响，仅拉开字距）。
@@ -59,14 +64,15 @@ public struct SettingsDesignSectionCard<Content: View>: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 4) {
             if let title {
                 SettingsDesignSectionLabel(title)
             }
             VStack(alignment: .leading, spacing: SettingsDesignMetrics.rowSpacing) {
                 content
             }
-            .padding(SettingsDesignMetrics.cardPadding)
+            .padding(.horizontal, SettingsDesignMetrics.cardPaddingHorizontal)
+            .padding(.vertical, SettingsDesignMetrics.cardPaddingVertical)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 Color(nsColor: .controlBackgroundColor).opacity(0.85),
@@ -92,7 +98,8 @@ public struct SettingsDesignCardModifier: ViewModifier {
 
     public func body(content: Content) -> some View {
         content
-            .padding(SettingsDesignMetrics.cardPadding)
+            .padding(.horizontal, SettingsDesignMetrics.cardPaddingHorizontal)
+            .padding(.vertical, SettingsDesignMetrics.cardPaddingVertical)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 Color(nsColor: .controlBackgroundColor).opacity(0.85),
@@ -132,25 +139,25 @@ public struct SettingsDesignPageHeader<Actions: View>: View {
     }
 
     public var body: some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .top, spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 16, weight: .semibold))
+                .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.primary)
                 .frame(width: SettingsDesignMetrics.headerIconSize, height: SettingsDesignMetrics.headerIconSize)
                 .background(
                     Color(nsColor: .controlBackgroundColor),
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .strokeBorder(Color(nsColor: .separatorColor).opacity(0.3), lineWidth: 0.5)
                 }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.callout)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -243,7 +250,8 @@ public struct SettingsDesignStatCard: View {
                 .font(.callout.weight(.semibold))
                 .lineLimit(1)
         }
-        .padding(10)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             Color(nsColor: .controlBackgroundColor).opacity(0.85),
@@ -279,7 +287,7 @@ public struct SettingsDesignEmptyState<Action: View>: View {
     public var body: some View {
         VStack(spacing: 8) {
             Image(systemName: symbol)
-                .font(.system(size: 28))
+                .font(.system(size: 24))
                 .foregroundStyle(.tertiary)
             Text(title)
                 .font(.headline)
@@ -293,7 +301,7 @@ public struct SettingsDesignEmptyState<Action: View>: View {
             action
                 .padding(.top, 4)
         }
-        .padding(.vertical, 28)
+        .padding(.vertical, 20)
         .frame(maxWidth: .infinity)
     }
 }

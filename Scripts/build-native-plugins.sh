@@ -39,6 +39,32 @@ while read -r kind product; do
   "$TOOL" validate "$source"
   lipo "$app/Contents/MacOS/$product" -verify_arch arm64
   lipo "$app/Contents/MacOS/$product" -verify_arch x86_64
+  # Feature 隔离断言：产物只能包含自身 Feature 的控制器符号。
+  # （依赖 project.yml 中各插件 Target 的 MACTOOL_FEATURE_* 编译条件
+  # 与 Scripts/feature-file-guards.py 的文件守卫；任一其他控制器类名
+  # 出现在 strings 输出中即失败，防止再次全量打包。）
+  case "$kind" in
+    clipboard) own=ClipboardController; others="ScreenshotController LauncherController ScrollController" ;;
+    screenshot) own=ScreenshotController; others="ClipboardController LauncherController ScrollController" ;;
+    launcher) own=LauncherController; others="ClipboardController ScreenshotController ScrollController" ;;
+    scroll) own=ScrollController; others="ClipboardController ScreenshotController LauncherController" ;;
+    *) echo "Unknown plugin kind: $kind" >&2; exit 2 ;;
+  esac
+  strings "$app/Contents/MacOS/$product" > "$STAGING/$kind.strings.txt"
+  # Debug 构建把代码拆进 .debug.dylib，一并纳入隔离断言。
+  for extra in "$app/Contents/MacOS/$product.debug.dylib"; do
+    [ -f "$extra" ] && strings "$extra" >> "$STAGING/$kind.strings.txt"
+  done
+  if ! grep -q "$own" "$STAGING/$kind.strings.txt"; then
+    echo "FAIL: $product 缺少自身控制器符号 $own（编译条件未生效？）" >&2
+    exit 1
+  fi
+  for other in $others; do
+    if grep -q "$other" "$STAGING/$kind.strings.txt"; then
+      echo "FAIL: $product 混入了其他 Feature 的控制器符号 $other（全量打包回归）" >&2
+      exit 1
+    fi
+  done
   "$TOOL" package "$source" "$destination" --arch macos-universal
   "$TOOL" verify "$destination"
   ditto -c -k --keepParent "$destination" "$OUTPUT/$kind.mactool-plugin.zip"

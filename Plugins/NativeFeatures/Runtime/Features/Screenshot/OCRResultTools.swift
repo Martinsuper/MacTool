@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 import Foundation
 
@@ -130,3 +131,5 @@ struct OCRResultModel: Equatable {
         ScreenshotSearch.open(displayed, using: engine)
     }
 }
+
+#endif

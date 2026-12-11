@@ -7,7 +7,7 @@ import XCTest
 final class CleanHostTests: XCTestCase {
     func testEmptyHostMenuHasOnlyHostControls() {
         XCTAssertEqual(MacToolAppDelegate().buildMenu().items.map(\.title),
-            ["插件管理…", "设置…", "关于 MacTool", "退出 MacTool"])
+            ["设置…", "退出 MacTool"])
     }
 
     func testHostControlItemsHaveDistinctActions() {
@@ -16,12 +16,11 @@ final class CleanHostTests: XCTestCase {
         XCTAssertEqual(Set(actions).count, actions.count, "宿主菜单项不应有两个入口指向同一动作")
     }
 
-    func testManagementAndSettingsItemsDisabledWhenPlatformUnavailable() {
-        // 测试宿主未装配平台：两项无页面可开应禁用，关于/退出仍可用。
+    func testSettingsItemDisabledWhenPlatformUnavailable() {
+        // 测试宿主未装配平台：设置项无页面可开应禁用，退出仍可用。
         let enabledByTitle = Dictionary(
             uniqueKeysWithValues: MacToolAppDelegate().buildMenu().items.map { ($0.title, $0.isEnabled) }
         )
-        XCTAssertEqual(enabledByTitle["插件管理…"], false)
         XCTAssertEqual(enabledByTitle["设置…"], false)
         XCTAssertEqual(enabledByTitle["退出 MacTool"], true)
     }

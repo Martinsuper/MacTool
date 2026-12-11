@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import Foundation
 
 /// 剪贴板数据库的新版本兼容与自愈。
@@ -174,3 +175,5 @@ enum ClipboardDataError: LocalizedError {
         }
     }
 }
+
+#endif

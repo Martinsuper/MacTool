@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 import Foundation
 import UniformTypeIdentifiers
@@ -83,3 +84,5 @@ struct ClipboardImageSnapshot: Sendable {
         )
     }
 }
+
+#endif

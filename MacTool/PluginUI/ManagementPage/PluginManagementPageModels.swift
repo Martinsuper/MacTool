@@ -136,12 +136,13 @@ public struct PluginManagementEntry: Sendable, Hashable, Identifiable {
         self.availableUpdateVersion = availableUpdateVersion
     }
 
-    /// 所属分组：无记录且有保留数据归仅保留数据组；其余按启用意图。
+    /// 所属分组：无记录且有保留数据归仅保留数据组；其余（有管理记录）归
+    /// 已安装组——启停不改变分组与位置，列表按名称固定顺序呈现。
     public var group: PluginManagementGroup {
         if !hasManagementRecord && hasRetainedData {
             return .retainedOnly
         }
-        return enabledIntent ? .enabled : .disabled
+        return .installed
     }
 
     /// 动作可用性纯判定（见 PluginManagementAction 规则表）。
@@ -152,20 +153,19 @@ public struct PluginManagementEntry: Sendable, Hashable, Identifiable {
 
 // MARK: - 分组
 
-/// 管理页分组：组序恒定（已启用 → 已停用 → 仅保留数据）。
+/// 管理页分组：组序恒定（已安装 → 仅保留数据）。有管理记录的插件
+/// 不再按启用意图分组：启停只改状态与开关、不改变行位置，避免禁用
+/// 后条目跳到底部的列表不稳定感。
 public enum PluginManagementGroup: String, Sendable, Equatable, CaseIterable {
-    /// 已启用意图（可含休眠未激活者）。
-    case enabled
-    /// 已停用意图。
-    case disabled
+    /// 已安装（有管理记录，含已启用与已停用意图）。
+    case installed
     /// 仅保留数据（已卸载、无管理记录、有保留条目）。
     case retainedOnly
 
     /// 组标题。
     public var title: String {
         switch self {
-        case .enabled: return "已启用"
-        case .disabled: return "已停用"
+        case .installed: return "已安装"
         case .retainedOnly: return "仅保留数据"
         }
     }
@@ -173,9 +173,8 @@ public enum PluginManagementGroup: String, Sendable, Equatable, CaseIterable {
     /// 组间排序键（越小越靠前）。
     public var order: Int {
         switch self {
-        case .enabled: return 0
-        case .disabled: return 1
-        case .retainedOnly: return 2
+        case .installed: return 0
+        case .retainedOnly: return 1
         }
     }
 }
@@ -195,7 +194,8 @@ public struct PluginManagementSection: Sendable, Hashable {
 
     /// 分组 + 检索 + 排序纯函数：搜索文本经空白裁剪与小写归一化后
     /// 按插件 ID 原始值或显示名子串过滤（空文本不过滤）；组内按
-    /// 「显示名（小写）→ 插件 ID」排序；空组省略，组序恒定。
+    /// 「显示名（小写）→ 插件 ID」排序；空组省略，组序恒定。启用意图
+    /// 不参与排序，启停时行位置恒定（状态变化只改条目字段）。
     public static func grouped(
         entries: [PluginManagementEntry],
         searchText: String

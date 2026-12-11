@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 //  ScreenSnapshotProvider.swift
 //  MacTool
 //
@@ -393,3 +394,5 @@ private enum ScreenSnapshotProviderError: LocalizedError {
         }
     }
 }
+
+#endif

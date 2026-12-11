@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 //  ResizeHandleCursor.swift
 //  MacTool
 //
@@ -48,3 +49,5 @@ enum ResizeHandleCursor {
         }
     }
 }
+
+#endif

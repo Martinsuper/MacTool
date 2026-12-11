@@ -1,10 +1,11 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import Foundation
 
 /// Portable clipboard history archive. Everything needed to restore pinned
 /// entries, collections, membership and quick phrases is included; pasteboard
 /// payloads are stored base64 encoded by `JSONEncoder`.
-struct ClipboardArchive: Codable {
-    struct Entry: Codable {
+struct ClipboardArchive: Codable, Sendable {
+    struct Entry: Codable, Sendable {
         var id: String
         var title: String
         var source: String
@@ -16,17 +17,17 @@ struct ClipboardArchive: Codable {
         var formats: [[String: Data]]
     }
 
-    struct Collection: Codable {
+    struct Collection: Codable, Sendable {
         var id: String
         var name: String
     }
 
-    struct Membership: Codable {
+    struct Membership: Codable, Sendable {
         var collection: String
         var entry: String
     }
 
-    struct Phrase: Codable {
+    struct Phrase: Codable, Sendable {
         var id: String
         var trigger: String
         var values: [String]
@@ -78,7 +79,7 @@ struct ClipboardArchive: Codable {
     }
 }
 
-struct ClipboardImportSummary: Equatable {
+struct ClipboardImportSummary: Equatable, Sendable {
     var entries = 0
     var collections = 0
     var phrases = 0
@@ -87,3 +88,5 @@ struct ClipboardImportSummary: Equatable {
         "导入 \(entries) 条记录、\(collections) 个集合、\(phrases) 条短语"
     }
 }
+
+#endif

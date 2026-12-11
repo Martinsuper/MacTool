@@ -218,6 +218,8 @@ final class ProductionPluginPlatformDiagnosticsSink: PluginPlatformDiagnosticsSi
 /// 生产插件平台装配持有者：持有宿主组装核心及其依赖对象图与有界
 /// 关闭期限常量。由 MacToolAppDelegate 在启动守卫内创建、持有至
 /// 终止关闭；不引用任何业务 Controller。
+/// 全部使用方均在主线程（AppDelegate/设置窗口/菜单），故 @MainActor 隔离。
+@MainActor
 final class ProductionPluginPlatform {
     /// 有界关闭屏障总期限（毫秒）：AppDelegate 同步等待上限与此
     /// 值一致（见 MacToolAppDelegate.applicationWillTerminate）。
@@ -262,11 +264,26 @@ final class ProductionPluginPlatform {
         self.settingsStore = settingsStore
     }
 
+    /// 发布者公钥（十六进制 Ed25519 原始公钥）来源：宿主 Info.plist
+    /// 的 `MacToolPluginPublicKey`（发布构建经构建设置注入，见
+    /// project.yml）；本地开发可用环境变量 `MACTOOL_PLUGIN_PUBLIC_KEY_HEX`
+    /// 覆盖。存在且合法 ⇒ 注入真实验签器并强制 release 模式（未签名/
+    /// 验签失败一律拒绝）；缺失 ⇒ development 模式（未签名只记诊断），
+    /// 与未签名 ad-hoc 分发兼容。绝不在日志中回显公钥内容。
+    static var publisherPublicKeyHex: String? {
+        let plistValue = Bundle.main.object(forInfoDictionaryKey: "MacToolPluginPublicKey") as? String
+        let candidate = (plistValue?.isEmpty == false ? plistValue : nil)
+            ?? ProcessInfo.processInfo.environment["MACTOOL_PLUGIN_PUBLIC_KEY_HEX"]
+        guard let candidate, !candidate.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        return candidate
+    }
+
     /// 组装生产平台对象图；任一派生/构造失败返回 nil（仅脱敏日志
     /// 一行），调用方据此跳过平台启动，宿主其余功能不受影响。
-    /// 验证模式：开发口径——未签名报告放行并记录诊断（报告明确
-    /// 标记开发未签名），签名存在而验签器未配置时拒绝该插件；
-    /// 待真实签名生态接入后切换为发布模式并注入真实验签器。
+    /// 验证模式：注入发布者公钥时为发布模式 + Ed25519 真实验签；
+    /// 未注入时为开发口径（未签名报告放行并记录诊断，报告明确标记）。
     @MainActor
     static func makeIfAvailable() -> ProductionPluginPlatform? {
         do {
@@ -294,8 +311,15 @@ final class ProductionPluginPlatform {
                 operationClock: clock,
                 managementStore: store
             )
+            let signatureVerifier: any PackageSignatureVerifier =
+                Self.publisherPublicKeyHex
+                .flatMap(PackageSigning.decodingHex)
+                .flatMap(PackageSigning.verifier)
+                ?? UnconfiguredPackageSignatureVerifier()
+            let signingEnforced = signatureVerifier is Ed25519PackageSignatureVerifier
             let verifier = ProductionPluginPackageVerifier(
-                hostArchitecture: ProductionHostArchitecture.value
+                hostArchitecture: ProductionHostArchitecture.value,
+                signatureVerifier: signatureVerifier
             )
             let host = PluginPlatformHost(
                 platformDirectory: platformDirectory,
@@ -303,7 +327,7 @@ final class ProductionPluginPlatform {
                 managementStore: store,
                 dependencyResolver: resolver,
                 packageVerifier: verifier,
-                verificationMode: .development,
+                verificationMode: signingEnforced ? .release : .development,
                 activator: activator,
                 diagnostics: sink,
                 clock: ProductionPluginPlatformClock(monotonicClock: clock),

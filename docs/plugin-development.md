@@ -297,6 +297,8 @@ H --> U : 显示预览与宿主复制动作
 
 输入、输出及设置采用 JSON Schema 2020-12 的受限子集：对象、数组、基本类型、必填、枚举和长度数值约束；禁止远程 `$ref`。Schema 校验与 SDK 解码共同执行，JSON 字符串长度按 Unicode 码点计算，与帧的 UTF-8 字节额度分别限制。
 
+设置表单另支持仅影响呈现、不参与校验的扩展元数据键：`title`/`description` 展示标题与说明，`x-fieldOrder` 字段顺序，`x-enumTitles` 枚举选项标题，`x-group` 字段分组标题，`x-widget` 偏好控件（`segmented` 仅枚举、`slider` 仅有上下界的数值、`textarea` 仅字符串，不兼容时清单拒绝），`x-density` 行密度（`regular`/`compact`，根 schema 声明对全表生效），`x-icon` 字段行 SF Symbol 图标名，`x-visibleWhen` 显隐条件（`{"field": "<同级字段>", "equals": <值>}`，草稿值相等时字段可见，隐藏字段的值仍随表单提交保留）。布局与控件外观由宿主按共享设计系统渲染，插件不直接提供样式代码。
+
 ### 5.2 领域逻辑示例
 
 以下为独立于 SDK 的 Swift 实现：

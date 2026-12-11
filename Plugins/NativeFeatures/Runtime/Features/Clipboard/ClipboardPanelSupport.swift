@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import AppKit
 import SwiftUI
 
@@ -85,3 +86,5 @@ struct ClipboardRowHover: NSViewRepresentable {
         }
     }
 }
+
+#endif

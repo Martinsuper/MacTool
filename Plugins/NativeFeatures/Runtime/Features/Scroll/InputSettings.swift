@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCROLL || MACTOOL_UI_TEST_HOST
 import AppKit
 import Observation
 
@@ -158,3 +159,5 @@ final class InputSettings {
         }
     }
 }
+
+#endif

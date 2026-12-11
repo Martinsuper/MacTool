@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 
 /// Pure geometry for the trigger-time insertion snapshot. Kept separate from
@@ -51,3 +52,5 @@ enum InsertionGeometry {
         return result
     }
 }
+
+#endif

@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import Foundation
 import PluginSDK
 
@@ -22,6 +23,8 @@ extension ScreenshotController {
     }
 
     private func descriptor() -> PluginManagementDescriptor {
+        // 状态只留两个服务配置项（宿主页唯一可见处）：上传条数与列表标题计数重复，
+        // 屏幕录制权限在宿主权限页集中呈现且此处不可操作，均不重复成卡。
         PluginManagementDescriptor(
             status: [
                 .init(key: "ocr", label: "识别服务",
@@ -29,9 +32,6 @@ extension ScreenshotController {
                         .map(\.label) ?? "Apple Vision"),
                 .init(key: "uploader", label: "默认上传服务",
                       value: SCDefaults.defaultUploadProviderKind?.displayName ?? "未配置"),
-                .init(key: "history", label: "上传历史", value: "\(UploadHistory.shared.records.count) 条"),
-                .init(key: "permission", label: "屏幕录制权限",
-                      value: AppPermissions.shared.screenRecording ? "已授予" : "未授予"),
             ],
             actions: [
                 .init(key: "clearUploadHistory", title: "清除上传历史", destructive: true, needsConfirmation: true),
@@ -51,25 +51,24 @@ extension ScreenshotController {
     }
 
     private func uploadHistoryList() -> PluginManagementList {
+        // 仅摘要三键：大小/时间原不在摘要键内且无编辑入口（只读死字段），删之；
+        // 副题取服务商与链接（链接长文本由行截断）。
         PluginManagementList(
             key: "uploadHistory", title: "上传历史",
             fields: [
                 .init(key: "fileName", title: "文件名", kind: .string, readonly: true),
                 .init(key: "provider", title: "服务商", kind: .string, readonly: true),
                 .init(key: "url", title: "链接", kind: .string, readonly: true),
-                .init(key: "byteCount", title: "大小（字节）", kind: .integer, readonly: true),
-                .init(key: "createdAt", title: "时间", kind: .string, readonly: true),
             ],
             items: UploadHistory.shared.records.map { record in
                 PluginManagementItem(id: record.id.uuidString, values: [
                     "fileName": .string(record.fileName),
                     "provider": .string(record.providerLabel),
                     "url": .string(record.url),
-                    "byteCount": .number(.int(Int64(record.byteCount))),
-                    "createdAt": .string(record.createdAt.formatted(date: .abbreviated, time: .shortened)),
                 ])
             },
-            canDelete: true, summaryKeys: ["fileName", "url"], emptyText: "还没有上传记录"
+            canDelete: true, summaryKeys: ["fileName", "provider", "url"], emptyText: "还没有上传记录",
+            urlKey: "url"
         )
     }
 
@@ -103,3 +102,5 @@ extension ScreenshotController {
         return descriptor().jsonValue
     }
 }
+
+#endif

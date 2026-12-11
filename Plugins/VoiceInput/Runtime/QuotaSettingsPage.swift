@@ -78,7 +78,7 @@ struct QuotaSettingsView: View {
                         }
                     }
                     .disabled(!draft.enabled)
-                    Picker("固件端反重力模型池", selection: $draft.antigravityFirmwarePool) {
+                    Picker("固件端 Gemini 模型池", selection: $draft.antigravityFirmwarePool) {
                         Text("自动（剩余最低）").tag(QuotaMonitorConfig.lowestPoolID)
                         ForEach(availableAntigravityPools) { pool in
                             Text(pool.displayName).tag(pool.id)
@@ -88,7 +88,7 @@ struct QuotaSettingsView: View {
                 } header: {
                     Text("监控")
                 } footer: {
-                    Text("定时在后台查询本机 Codex、Antigravity 与 OpenCode Go 额度；蓝牙连接就绪时于设备屏幕常驻三家进度条，仅在额度变化时推送一次，不影响待机续航。硬件小屏仅展示 1 组反重力进度条，默认取剩余最低池。")
+                    Text("定时在后台查询本机 Codex、Antigravity 与 OpenCode Go 额度；蓝牙连接就绪时于设备屏幕常驻三家进度条，仅在额度变化时推送一次，不影响待机续航。硬件小屏仅展示 1 组 Gemini 进度条，默认取剩余最低池。")
                 }
 
                 Section {

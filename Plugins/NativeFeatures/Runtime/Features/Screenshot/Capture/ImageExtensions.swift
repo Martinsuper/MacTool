@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 //  ImageExtensions.swift
 //  MacTool
 //
@@ -88,3 +89,5 @@ extension NSImage {
         return data as Data
     }
 }
+
+#endif

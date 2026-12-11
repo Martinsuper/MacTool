@@ -320,6 +320,51 @@ public enum PluginManagementFieldKind: String, Sendable, Equatable, CaseIterable
     case applicationPath
 }
 
+/// 管理字段显隐条件：编辑器草稿中条件字段的值 ∈ equalsValues 时本字段可见，
+/// 否则隐藏（隐藏字段的值仍随表单原样提交，不清空）。JSON 形态：
+/// 单值 {"field": F, "equals": V}，多值 {"field": F, "oneOf": [V...]}。
+public struct PluginManagementVisibleWhen: Sendable, Equatable {
+    /// 条件所指字段名（同列表字段 key）。
+    public let field: String
+    /// 草稿值须命中其一的目标值集（非空）。
+    public let equalsValues: [JSONValue]
+
+    public init(field: String, equals: JSONValue) {
+        self.field = field
+        self.equalsValues = [equals]
+    }
+
+    public init(field: String, equalsValues: [JSONValue]) {
+        self.field = field
+        self.equalsValues = equalsValues
+    }
+
+    /// 对编辑器草稿求值：条件字段缺失视为不满足（不可见）。
+    public func isSatisfied(by values: [String: JSONValue]) -> Bool {
+        guard let current = values[field] else { return false }
+        return equalsValues.contains(current)
+    }
+
+    public init?(json: JSONValue) {
+        guard case .object(let object) = json,
+              case .string(let field)? = object["field"], !field.isEmpty else { return nil }
+        if let equals = object["equals"] {
+            self.init(field: field, equals: equals)
+        } else if case .array(let candidates)? = object["oneOf"], !candidates.isEmpty {
+            self.init(field: field, equalsValues: candidates)
+        } else {
+            return nil
+        }
+    }
+
+    public var jsonValue: JSONValue {
+        if equalsValues.count == 1 {
+            return .object(["field": .string(field), "equals": equalsValues[0]])
+        }
+        return .object(["field": .string(field), "oneOf": .array(equalsValues)])
+    }
+}
+
 /// 列表字段：条目编辑表单的一项。
 public struct PluginManagementField: Sendable, Equatable, Identifiable {
     public var id: String { key }
@@ -333,11 +378,14 @@ public struct PluginManagementField: Sendable, Equatable, Identifiable {
     public let enumValues: [JSONValue]
     /// 枚举展示标题（值字符串形态 → 标题）。
     public let enumTitles: [String: String]
+    /// 显隐条件（nil 表示恒可见；见 PluginManagementVisibleWhen）。
+    public let visibleWhen: PluginManagementVisibleWhen?
 
     public init(
         key: String, title: String, kind: PluginManagementFieldKind,
         required: Bool = false, readonly: Bool = false,
-        enumValues: [JSONValue] = [], enumTitles: [String: String] = [:]
+        enumValues: [JSONValue] = [], enumTitles: [String: String] = [:],
+        visibleWhen: PluginManagementVisibleWhen? = nil
     ) {
         self.key = key
         self.title = title
@@ -346,6 +394,7 @@ public struct PluginManagementField: Sendable, Equatable, Identifiable {
         self.readonly = readonly
         self.enumValues = enumValues
         self.enumTitles = enumTitles
+        self.visibleWhen = visibleWhen
     }
 
     public init?(json: JSONValue) {
@@ -363,7 +412,8 @@ public struct PluginManagementField: Sendable, Equatable, Identifiable {
             key: key, title: title, kind: kind,
             required: json["required"]?.managementBool ?? false,
             readonly: json["readonly"]?.managementBool ?? false,
-            enumValues: values, enumTitles: titles
+            enumValues: values, enumTitles: titles,
+            visibleWhen: json["visibleWhen"].flatMap(PluginManagementVisibleWhen.init(json:))
         )
     }
 
@@ -376,6 +426,7 @@ public struct PluginManagementField: Sendable, Equatable, Identifiable {
         if !enumTitles.isEmpty {
             object["enumTitles"] = .object(enumTitles.mapValues { .string($0) })
         }
+        if let visibleWhen { object["visibleWhen"] = visibleWhen.jsonValue }
         return .object(object)
     }
 }
@@ -421,6 +472,8 @@ public struct PluginManagementList: Sendable, Equatable, Identifiable {
     public let summaryKeys: [String]
     /// 空列表提示。
     public let emptyText: String
+    /// 链接字段键（nil 表示无）：该字段为字符串值时宿主行尾提供一键复制按钮。
+    public let urlKey: String?
 
     public init(
         key: String, title: String,
@@ -428,7 +481,8 @@ public struct PluginManagementList: Sendable, Equatable, Identifiable {
         canCreate: Bool = false, canUpdate: Bool = false,
         canDelete: Bool = false, canMove: Bool = false,
         deleteTitle: String = "删除", createTitle: String = "添加",
-        summaryKeys: [String] = [], emptyText: String = "暂无条目"
+        summaryKeys: [String] = [], emptyText: String = "暂无条目",
+        urlKey: String? = nil
     ) {
         self.key = key
         self.title = title
@@ -442,6 +496,7 @@ public struct PluginManagementList: Sendable, Equatable, Identifiable {
         self.createTitle = createTitle
         self.summaryKeys = summaryKeys
         self.emptyText = emptyText
+        self.urlKey = urlKey
     }
 
     public init?(json: JSONValue) {
@@ -469,12 +524,13 @@ public struct PluginManagementList: Sendable, Equatable, Identifiable {
             deleteTitle: json["deleteTitle"]?.managementString ?? "删除",
             createTitle: json["createTitle"]?.managementString ?? "添加",
             summaryKeys: summary,
-            emptyText: json["emptyText"]?.managementString ?? "暂无条目"
+            emptyText: json["emptyText"]?.managementString ?? "暂无条目",
+            urlKey: json["urlKey"]?.managementString
         )
     }
 
     public var jsonValue: JSONValue {
-        .object([
+        var object: [String: JSONValue] = [
             "id": .string(key), "title": .string(title),
             "fields": .array(fields.map(\.jsonValue)),
             "items": .array(items.map(\.jsonValue)),
@@ -483,7 +539,9 @@ public struct PluginManagementList: Sendable, Equatable, Identifiable {
             "deleteTitle": .string(deleteTitle), "createTitle": .string(createTitle),
             "summaryKeys": .array(summaryKeys.map { .string($0) }),
             "emptyText": .string(emptyText),
-        ])
+        ]
+        if let urlKey { object["urlKey"] = .string(urlKey) }
+        return .object(object)
     }
 }
 

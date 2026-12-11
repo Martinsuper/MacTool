@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_LAUNCHER || MACTOOL_UI_TEST_HOST
 import AppKit
 import NativeFeatureContracts
 import Observation
@@ -308,3 +309,5 @@ final class LauncherController: NSObject, Feature {
         refreshShortcuts()
     }
 }
+
+#endif

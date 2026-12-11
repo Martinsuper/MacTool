@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 //  MainRunLoopScheduler.swift
 //  MacTool
 //
@@ -21,3 +22,5 @@ enum MainRunLoopScheduler {
         CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 }
+
+#endif

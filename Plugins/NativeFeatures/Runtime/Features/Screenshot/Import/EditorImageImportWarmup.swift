@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 import CoreGraphics
 import Foundation
@@ -115,3 +116,5 @@ enum EditorImageImportWarmup {
         }
     }
 }
+
+#endif

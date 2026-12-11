@@ -18,7 +18,8 @@ extension JSONSchema {
         "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum",
         "multipleOf", "items", "minItems", "maxItems", "uniqueItems",
         "properties", "required", "additionalProperties", "default",
-        "title", "description", "x-fieldOrder", "x-enumTitles"
+        "title", "description", "x-fieldOrder", "x-enumTitles",
+        "x-widget", "x-group", "x-density", "x-icon", "x-visibleWhen"
     ]
 
     /// 由 JSONValue 构造 schema；结构非法即抛错，`$ref` 与未知关键字
@@ -76,9 +77,15 @@ extension JSONSchema {
             title: try tryString("title", in: object, path: path),
             description: try tryString("description", in: object, path: path),
             fieldOrder: try parseFieldOrder(object, path: path),
-            enumTitles: try parseEnumTitles(object, path: path)
+            enumTitles: try parseEnumTitles(object, path: path),
+            widget: try parseWidget(object, path: path),
+            group: try parseNonEmptyString("x-group", in: object, path: path),
+            density: try parseDensity(object, path: path),
+            icon: try parseNonEmptyString("x-icon", in: object, path: path),
+            visibleWhen: try parseVisibleWhen(object, path: path)
         )
         try checkCrossLimits(schema, path: path)
+        try checkWidgetCompatibility(schema, path: path)
         return schema
     }
 
@@ -270,6 +277,108 @@ extension JSONSchema {
             titles[key] = title
         }
         return titles
+    }
+
+    /// `x-widget`：枚举字符串（取值须在受限集合内）。
+    private static func parseWidget(
+        _ object: [String: JSONValue], path: JSONPath
+    ) throws -> JSONSchemaWidget? {
+        guard let raw = try tryString("x-widget", in: object, path: path) else { return nil }
+        guard let widget = JSONSchemaWidget(rawValue: raw) else {
+            throw JSONSchemaParseFailure(
+                path: path.appending(key: "x-widget"),
+                reason: .invalidValue(expected: "x-widget 必须是 default/segmented/slider/textarea 之一")
+            )
+        }
+        return widget
+    }
+
+    /// `x-density`：枚举字符串（取值须在受限集合内）。
+    private static func parseDensity(
+        _ object: [String: JSONValue], path: JSONPath
+    ) throws -> JSONSchemaDensity? {
+        guard let raw = try tryString("x-density", in: object, path: path) else { return nil }
+        guard let density = JSONSchemaDensity(rawValue: raw) else {
+            throw JSONSchemaParseFailure(
+                path: path.appending(key: "x-density"),
+                reason: .invalidValue(expected: "x-density 必须是 regular/compact 之一")
+            )
+        }
+        return density
+    }
+
+    /// 呈现提示类非空字符串键（x-group/x-icon）。
+    private static func parseNonEmptyString(
+        _ key: String, in object: [String: JSONValue], path: JSONPath
+    ) throws -> String? {
+        guard let raw = try tryString(key, in: object, path: path) else { return nil }
+        guard !raw.isEmpty else {
+            throw JSONSchemaParseFailure(
+                path: path.appending(key: key),
+                reason: .invalidValue(expected: "\(key) 必须是非空字符串")
+            )
+        }
+        return raw
+    }
+
+    /// `x-visibleWhen`：对象 {field: 非空字符串, equals: 任意值}，未知子键拒绝。
+    private static func parseVisibleWhen(
+        _ object: [String: JSONValue], path: JSONPath
+    ) throws -> JSONSchemaVisibleWhen? {
+        guard let value = object["x-visibleWhen"] else { return nil }
+        let basePath = path.appending(key: "x-visibleWhen")
+        guard case .object(let condition) = value else {
+            throw JSONSchemaParseFailure(
+                path: basePath,
+                reason: .invalidValue(expected: "x-visibleWhen 必须是 {field, equals} 对象")
+            )
+        }
+        for key in condition.keys where key != "field" && key != "equals" {
+            throw JSONSchemaParseFailure(
+                path: basePath.appending(key: key), reason: .invalidValue(expected: "x-visibleWhen 仅允许 field/equals 子键")
+            )
+        }
+        guard case .string(let field)? = condition["field"], !field.isEmpty else {
+            throw JSONSchemaParseFailure(
+                path: basePath.appending(key: "field"),
+                reason: .invalidValue(expected: "x-visibleWhen.field 必须是非空字符串")
+            )
+        }
+        guard let equals = condition["equals"] else {
+            throw JSONSchemaParseFailure(
+                path: basePath.appending(key: "equals"),
+                reason: .invalidValue(expected: "x-visibleWhen.equals 必须存在（任意 JSON 值）")
+            )
+        }
+        return JSONSchemaVisibleWhen(field: field, equals: equals)
+    }
+
+    /// x-widget 与字段种类的兼容性：segmented 仅枚举、slider 仅有界数值、
+    /// textarea 仅字符串；不兼容在解析期拒绝（绝不静默降级）。
+    private static func checkWidgetCompatibility(
+        _ schema: JSONSchema, path: JSONPath
+    ) throws {
+        guard let widget = schema.widget, widget != .default else { return }
+        let candidates = schema.types.filter { $0 != .null }
+        let derivedKind: JSONSchemaType? = candidates.count == 1 ? candidates[0] : nil
+        let compatible: Bool
+        switch widget {
+        case .default:
+            compatible = true
+        case .segmented:
+            compatible = schema.enum != nil
+        case .slider:
+            compatible = (derivedKind == .integer || derivedKind == .number)
+                && schema.minimum != nil && schema.maximum != nil
+        case .textarea:
+            compatible = derivedKind == .string && schema.enum == nil
+        }
+        guard compatible else {
+            throw JSONSchemaParseFailure(
+                path: path.appending(key: "x-widget"),
+                reason: .invalidValue(expected: "x-widget=\(widget.rawValue) 与字段种类/约束不兼容")
+            )
+        }
     }
 
     private static func parseChild(

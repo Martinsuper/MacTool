@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 //  WindowDetector.swift
 //  MacTool
 //
@@ -204,3 +205,5 @@ class WindowDetector {
         }
     }
 }
+
+#endif

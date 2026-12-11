@@ -502,6 +502,114 @@ final class DeclarativeUIFormTests: XCTestCase {
         assertNoLeaks(counter)
     }
 
+    /// 呈现提示（x-group/x-widget/x-density/x-icon/x-visibleWhen）：
+    /// 字段承载、草稿求值显隐（隐藏字段值保留入净化草稿）、分组连续段切分、
+    /// 根密度传播；程序化构造的不兼容控件降级 default。
+    func testPresentationHintsCarriedAndVisibilityEvaluated() throws {
+        let counter = ResourceCounter()
+        func hintedFieldOrder() -> JSONValue {
+            .array(["toggle", "dependent", "grouped1", "grouped2", "mode", "level", "note"].map { .string($0) })
+        }
+        func hintedContribution(rootDensity: String?) throws -> SettingsContribution {
+            var schemaObject: [String: JSONValue] = [
+                "type": .string("object"),
+                "x-fieldOrder": hintedFieldOrder(),
+                "properties": t41Object(
+                    ("toggle", t41Object(
+                        ("type", .string("boolean")),
+                        ("default", .bool(false))
+                    )),
+                    ("dependent", t41Object(
+                        ("type", .string("string")),
+                        ("default", .string("x")),
+                        ("x-visibleWhen", t41Object(
+                            ("field", .string("toggle")),
+                            ("equals", .bool(true))
+                        ))
+                    )),
+                    ("grouped1", t41Object(
+                        ("type", .string("boolean")),
+                        ("x-group", .string("第一组"))
+                    )),
+                    ("grouped2", t41Object(
+                        ("type", .string("integer")),
+                        ("x-group", .string("第一组")),
+                        ("x-density", .string("compact"))
+                    )),
+                    ("mode", t41Object(
+                        ("type", .string("string")),
+                        ("enum", .array([.string("a"), .string("b")])),
+                        ("x-widget", .string("segmented"))
+                    )),
+                    ("level", t41Object(
+                        ("type", .string("integer")),
+                        ("minimum", .number(.int(0))),
+                        ("maximum", .number(.int(10))),
+                        ("x-widget", .string("slider")),
+                        ("x-icon", .string("gauge"))
+                    )),
+                    ("note", t41Object(
+                        ("type", .string("string")),
+                        ("x-widget", .string("textarea"))
+                    ))
+                ),
+            ]
+            if let rootDensity {
+                schemaObject["x-density"] = .string(rootDensity)
+            }
+            return try SettingsContribution(
+                json: t41Object(
+                    ("route", .string("com.example.hints.general")),
+                    ("title", .string("提示表单")),
+                    ("schema", .object(schemaObject))
+                ),
+                path: .root
+            )
+        }
+
+        let form = DeclarativeSettingsFormModel(contribution: try hintedContribution(rootDensity: nil))
+        let byName = Dictionary(uniqueKeysWithValues: form.fields.map { ($0.name, $0) })
+        XCTAssertEqual(byName["grouped1"]?.group, "第一组")
+        XCTAssertEqual(byName["mode"]?.widget, .segmented)
+        XCTAssertEqual(byName["level"]?.widget, .slider)
+        XCTAssertEqual(byName["level"]?.iconName, "gauge")
+        XCTAssertEqual(byName["note"]?.widget, .textarea)
+        XCTAssertEqual(
+            byName["dependent"]?.visibility,
+            DeclarativeFieldVisibility(field: "toggle", equals: .bool(true))
+        )
+        // 渲染防御：不兼容控件降级 default。
+        let mismatched = DeclarativeSettingsField(name: "s", kind: .string, isRequired: false, widget: .slider)
+        XCTAssertEqual(mismatched.widget, .default)
+
+        // 根密度缺省时仅字段级紧凑生效；根密度 compact 时全表紧凑。
+        XCTAssertFalse(form.usesCompactDensity)
+        let grouped2 = try XCTUnwrap(byName["grouped2"])
+        XCTAssertTrue(form.isCompactRow(grouped2))
+        XCTAssertFalse(form.isCompactRow(try XCTUnwrap(byName["toggle"])))
+        let compactForm = DeclarativeSettingsFormModel(contribution: try hintedContribution(rootDensity: "compact"))
+        XCTAssertTrue(compactForm.usesCompactDensity)
+
+        // 显隐：toggle 为 false 时 dependent 不可见；隐藏期间设值仍保留入草稿。
+        let dependent = try XCTUnwrap(byName["dependent"])
+        XCTAssertFalse(form.isFieldVisible(dependent))
+        form.setValue(.string("保留"), for: "dependent")
+        XCTAssertEqual(form.sanitizedDraft().values["dependent"], .string("保留"))
+        XCTAssertEqual(form.visibleGroups().flatMap(\.fields).map(\.name).contains("dependent"), false)
+
+        // toggle 打开后 dependent 可见，分组按连续段切分（nil 段无标题）。
+        form.setValue(.bool(true), for: "toggle")
+        XCTAssertTrue(form.isFieldVisible(dependent))
+        let groups = form.visibleGroups()
+        XCTAssertEqual(groups.map { $0.title ?? "" }, ["", "第一组", ""])
+        XCTAssertEqual(groups.map { $0.fields.map(\.name) }, [
+            ["toggle", "dependent"],
+            ["grouped1", "grouped2"],
+            ["mode", "level", "note"],
+        ])
+        assertNoLeaks(counter)
+    }
+
     // MARK: 草稿校验
 
     /// 逐字段错误映射：过短字符串、越界整数、枚举外值、类型不符

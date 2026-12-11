@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import Foundation
 
 enum ClipPhraseError: LocalizedError {
@@ -92,3 +93,5 @@ extension ClipboardController {
         }
     }
 }
+
+#endif

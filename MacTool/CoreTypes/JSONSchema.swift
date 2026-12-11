@@ -11,7 +11,9 @@
 //   （全部限定安全数字）、数组 items/minItems/maxItems/uniqueItems、
 //   对象 properties/required/additionalProperties（仅 bool）。
 // - default 仅作为元数据保留与读取；校验器绝不自动注入默认值或改写
-//   输入，缺失字段由配置层显式应用（文档第 5.1 节）。
+//   输入，缺失字段由配置层显式应用（文档第 5.1 节）；展示元数据
+//   （title/description）与呈现提示（x-fieldOrder/x-enumTitles/x-widget/
+//   x-group/x-density/x-icon/x-visibleWhen）同为仅元数据，校验不使用。
 // - 明确拒绝 $ref（远程与本地引用均不支持）与一切未知关键字，
 //   绝不让会改变校验语义的关键字被静默忽略。
 // - 结构错误带 JSON Path（如 $.properties.text）；校验失败类型与
@@ -111,6 +113,41 @@ public struct JSONSchemaParseFailure: Error, Equatable, Sendable, CustomStringCo
     }
 }
 
+/// `x-widget` 呈现提示：插件声明偏好的编辑控件形态（仅元数据，校验不使用；
+/// 与字段实际种类不兼容时解析期拒绝，见 JSONSchemaParser）。
+public enum JSONSchemaWidget: String, Sendable, Equatable, CaseIterable {
+    /// 宿主按种类默认选择（缺省口径）。
+    case `default`
+    /// 分段选择器（仅枚举字段）。
+    case segmented
+    /// 滑杆（仅有上下界的数值字段）。
+    case slider
+    /// 多行文本（仅字符串字段）。
+    case textarea
+}
+
+/// `x-density` 呈现提示：字段行密度（仅元数据，校验不使用）。
+public enum JSONSchemaDensity: String, Sendable, Equatable, CaseIterable {
+    /// 常规行距（缺省口径）。
+    case regular
+    /// 紧凑行距。
+    case compact
+}
+
+/// `x-visibleWhen` 呈现提示：字段显隐条件——当另一字段的草稿值等于
+/// `equals` 时本字段可见（仅元数据，校验不使用；条件由宿主对草稿求值）。
+public struct JSONSchemaVisibleWhen: Sendable, Equatable, Hashable {
+    /// 条件所指字段名（须为同级属性名，语义校验由表单层负责）。
+    public let field: String
+    /// 草稿值须等于的目标值（可为 null 之外的任意 JSON 值形态）。
+    public let equals: JSONValue
+
+    public init(field: String, equals: JSONValue) {
+        self.field = field
+        self.equals = equals
+    }
+}
+
 /// 受限 JSON Schema 2020-12 子集。不可变引用类型（items 递归要求
 /// 类的间接存储）；相等语义为结构相等（按 JSON 表示逐字段比较），
 /// 全部属性为 let，构造后不可修改，可安全跨并发域传递。
@@ -162,6 +199,17 @@ public final class JSONSchema: Sendable, Codable, Hashable {
     public let fieldOrder: [String]?
     /// `x-enumTitles` 扩展：枚举值字符串 → 展示标题（仅元数据，校验不使用）。
     public let enumTitles: [String: String]?
+    /// `x-widget` 扩展：偏好编辑控件形态（仅元数据，校验不使用）。
+    public let widget: JSONSchemaWidget?
+    /// `x-group` 扩展：字段分组标题（仅元数据，校验不使用；同组字段宜连续）。
+    public let group: String?
+    /// `x-density` 扩展：字段行密度（仅元数据，校验不使用；根 schema 声明对全表生效）。
+    public let density: JSONSchemaDensity?
+    /// `x-icon` 扩展：字段行图标的 SF Symbol 名（仅元数据，校验不使用；
+    /// 符号存在性由呈现层校验，不存在时图标省略）。
+    public let icon: String?
+    /// `x-visibleWhen` 扩展：字段显隐条件（仅元数据，校验不使用）。
+    public let visibleWhen: JSONSchemaVisibleWhen?
 
     /// 以子集字段构造；全部可选，缺省即不施加对应约束。
     public init(
@@ -187,7 +235,12 @@ public final class JSONSchema: Sendable, Codable, Hashable {
         title: String? = nil,
         description: String? = nil,
         fieldOrder: [String]? = nil,
-        enumTitles: [String: String]? = nil
+        enumTitles: [String: String]? = nil,
+        widget: JSONSchemaWidget? = nil,
+        group: String? = nil,
+        density: JSONSchemaDensity? = nil,
+        icon: String? = nil,
+        visibleWhen: JSONSchemaVisibleWhen? = nil
     ) {
         self.types = types
         self.enum = allowedValues
@@ -212,6 +265,11 @@ public final class JSONSchema: Sendable, Codable, Hashable {
         self.description = description
         self.fieldOrder = fieldOrder
         self.enumTitles = enumTitles
+        self.widget = widget
+        self.group = group
+        self.density = density
+        self.icon = icon
+        self.visibleWhen = visibleWhen
     }
 
     /// 结构相等：由 JSON 表示唯一决定（表示对所有子集字段单射），
@@ -265,7 +323,12 @@ public final class JSONSchema: Sendable, Codable, Hashable {
             title: source.title,
             description: source.description,
             fieldOrder: source.fieldOrder,
-            enumTitles: source.enumTitles
+            enumTitles: source.enumTitles,
+            widget: source.widget,
+            group: source.group,
+            density: source.density,
+            icon: source.icon,
+            visibleWhen: source.visibleWhen
         )
     }
 
@@ -315,6 +378,16 @@ extension JSONSchema {
         if let fieldOrder { object["x-fieldOrder"] = .array(fieldOrder.map { .string($0) }) }
         if let enumTitles {
             object["x-enumTitles"] = .object(enumTitles.mapValues { .string($0) })
+        }
+        if let widget { object["x-widget"] = .string(widget.rawValue) }
+        if let group { object["x-group"] = .string(group) }
+        if let density { object["x-density"] = .string(density.rawValue) }
+        if let icon { object["x-icon"] = .string(icon) }
+        if let visibleWhen {
+            object["x-visibleWhen"] = .object([
+                "field": .string(visibleWhen.field),
+                "equals": visibleWhen.equals,
+            ])
         }
         return .object(object)
     }

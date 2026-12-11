@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_LAUNCHER || MACTOOL_UI_TEST_HOST
 import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
@@ -87,3 +88,5 @@ struct LauncherGeneralView: View {
         .disabled(!hotkeysEnabled)
     }
 }
+
+#endif

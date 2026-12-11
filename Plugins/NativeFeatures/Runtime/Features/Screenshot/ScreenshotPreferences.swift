@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 import SwiftUI
 import Translation
@@ -552,3 +553,5 @@ struct FinderUploadPanel: View {
 private final class FinderUploadStatus {
     var progress: Double?
 }
+
+#endif

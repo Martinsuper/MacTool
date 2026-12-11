@@ -425,23 +425,22 @@ final class AppState: ObservableObject {
             enumValues: [.string("software"), .string("input_method")],
             enumTitles: ["software": "软件自带听写", "input_method": "外部输入法"]
         )
+        // 状态精简：删音频（与设备状态同叙事）、当前快捷键（下方默认快捷键列表
+        // 摘要重复）、密码填充条目（去插件窗的指路牌，与打开设置操作重复）、
+        // AI 额度总览（三家分行已在，且总览仅为标题槽备选行，页内不再成卡）。
         return PluginManagementDescriptor(
             status: [
                 .init(key: "phase", label: "设备状态", value: primaryTitle),
                 .init(key: "device", label: "设备", value: deviceInfo),
-                .init(key: "audio", label: "音频", value: audioStatus),
-                .init(key: "hotkey", label: "当前快捷键", value: hotkeyText),
-                .init(key: "passwords", label: "密码填充条目", value: "\(passwordProfileCount) 项（插件窗口管理）"),
-                .init(key: "quota", label: "AI 额度", value: quotaSummaryText(), fraction: quotaSummaryFraction()),
                 .init(key: "quotaGPT", label: "GPT 额度", value: quotaValueText(for: quotaMonitor.gpt),
                       fraction: quotaFraction(for: quotaMonitor.gpt), fractions: quotaFractions(for: quotaMonitor.gpt),
                       fractionLabels: quotaFractionLabels(for: quotaMonitor.gpt), iconLabel: "GPT"),
-                .init(key: "quotaAntigravity", label: "反重力额度", value: quotaValueText(for: quotaMonitor.antigravity),
+                .init(key: "quotaAntigravity", label: "Gemini 额度", value: quotaValueText(for: quotaMonitor.antigravity),
                       fraction: quotaFraction(for: quotaMonitor.antigravity), fractions: quotaFractions(for: quotaMonitor.antigravity),
                       fractionLabels: quotaFractionLabels(for: quotaMonitor.antigravity), iconLabel: "Gemini"),
                 .init(key: "quotaOpenCodeGo", label: "OpenCode Go 额度", value: quotaValueText(for: quotaMonitor.opencodeGo),
                       fraction: quotaFraction(for: quotaMonitor.opencodeGo), fractions: quotaFractions(for: quotaMonitor.opencodeGo),
-                      fractionLabels: quotaFractionLabels(for: quotaMonitor.opencodeGo), iconLabel: "opencode"),
+                      fractionLabels: quotaFractionLabels(for: quotaMonitor.opencodeGo), iconLabel: "OpenCode"),
             ],
             actions: [
                 .init(key: "reconnect", title: "重新连接设备"),
@@ -467,7 +466,8 @@ final class AppState: ObservableObject {
                         .init(key: "name", title: "名称", kind: .string, required: true),
                         .init(key: "hotkeyKey", title: "快捷键", kind: .keySpec, required: true),
                         modeField,
-                        .init(key: "stopHotkeyKey", title: "停止快捷键（点击模式）", kind: .keySpec),
+                        .init(key: "stopHotkeyKey", title: "停止快捷键（点击模式）", kind: .keySpec,
+                              visibleWhen: .init(field: "hotkeyMode", equals: .string("tap"))),
                         sourceField,
                     ],
                     items: config.appShortcuts.map { shortcut in
@@ -497,29 +497,9 @@ final class AppState: ObservableObject {
         return "剩余 \(lowest)%"
     }
 
-    /// 总览行值（供宿主状态栏标题槽）：三家可用额度短名拼接，如「GPT 42% · 反重力 15%」。
-    private func quotaSummaryText() -> String {
-        guard quotaMonitor.config.enabled else { return "未开启" }
-        let parts = [quotaMonitor.gpt, quotaMonitor.antigravity, quotaMonitor.opencodeGo]
-            .compactMap { snapshot -> String? in
-                guard let lowest = lowestRemainingPercent(of: snapshot) else { return nil }
-                let name = snapshot.provider == .opencodeGo ? "Go" : snapshot.provider.displayName
-                return "\(name) \(lowest)%"
-            }
-        return parts.isEmpty ? "暂不可用" : parts.joined(separator: " · ")
-    }
-
     /// 单行 fraction（0...1）：该家全部窗口剩余最低值；不可用/未开启为 nil（宿主回退图标）。
     private func quotaFraction(for snapshot: ProviderQuotaSnapshot) -> Double? {
         lowestRemainingPercent(of: snapshot).map { Double($0) / 100 }
-    }
-
-    /// 总览 fraction：三家可用额度里最紧（剩余最低）的比例，与总览文案口径一致。
-    private func quotaSummaryFraction() -> Double? {
-        [quotaMonitor.gpt, quotaMonitor.antigravity, quotaMonitor.opencodeGo]
-            .compactMap { lowestRemainingPercent(of: $0) }
-            .min()
-            .map { Double($0) / 100 }
     }
 
     /// 多层圆环层值（外→内：5 小时 / 7 天 / 30 天窗口的剩余比例，跨池该窗口取最低；无此窗口 -1）。

@@ -76,18 +76,13 @@ private final class NativeFeatureInstance: PluginModule, NativePlugin {
         if !testMode {
             try await NativeFeatureStorage.migrateLegacyData(for: kind)
             try Task.checkCancellation()
-            let feature = controller.prepare(kind)
-            self.feature = feature
-            if let clipboard = feature as? ClipboardController {
-                await clipboard.attachSettings(context.settings)
-            } else if let screenshot = feature as? ScreenshotController {
-                await screenshot.attachSettings(context.settings)
-            } else if let launcher = feature as? LauncherController {
-                await launcher.attachSettings(context.settings)
-            } else if let scroll = feature as? ScrollController {
-                await scroll.attachSettings(context.settings)
+            guard let feature = controller.prepare(kind) else {
+                throw PluginError.invalidState("插件装配不可用：\(kind.rawValue)")
             }
-            if kind == .screenshot { EditorImageImportWarmup.warm() }
+            self.feature = feature
+            if let attachable = feature as? SettingsAttachable {
+                await attachable.attachSettings(context.settings)
+            }
             feature.start()
         }
         active = true
@@ -111,23 +106,8 @@ private final class NativeFeatureInstance: PluginModule, NativePlugin {
         guard kind.actions.contains(where: { $0.id == action }) else { throw PluginError.invalidState("未声明的功能命令") }
         if !testMode, let feature {
             if action == "settings" { feature.openSettings() }
-            else if let clipboard = feature as? ClipboardController { clipboard.togglePopup() }
-            else if let screenshot = feature as? ScreenshotController {
-                if action == "open" { screenshot.beginClassicCapture() }
-                else {
-                    let selectors = ["editor": "beginCapture", "edit-clipboard": "editClipboardImage", "pick-color": "pickColor",
-                                     "pin-images": "pinFinderImages", "upload-files": "uploadFinderFiles", "upload-history": "showUploadHistory"]
-                    guard let name = selectors[action], let item = screenshot.imageToolsMenuItem().submenu?.items.first(where: {
-                        $0.action.map(NSStringFromSelector) == name
-                    }), let selector = item.action else { throw PluginError.invalidState("工具入口不可用") }
-                    _ = NSApp.sendAction(selector, to: item.target, from: item)
-                }
-            } else if let launcher = feature as? LauncherController, let menu = launcher.menuActions().first?.submenu {
-                DispatchQueue.main.async {
-                    NSApp.activate(ignoringOtherApps: true)
-                    menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
-                }
-            } else { feature.openSettings() }
+            else if action == "open" { feature.performPrimaryAction() }
+            else if !feature.invokeToolAction(action) { feature.performPrimaryAction() }
         }
         return .object(["feature": .string(kind.rawValue), "active": .bool(active), "testMode": .bool(testMode),
                         "processID": .number(.int(Int64(ProcessInfo.processInfo.processIdentifier)))])

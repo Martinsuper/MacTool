@@ -1,7 +1,8 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import AppKit
 import SQLite3
 
-struct ClipEntry: Identifiable, Equatable {
+struct ClipEntry: Identifiable, Equatable, Sendable {
     var id: String
     var title: String
     var source: String
@@ -16,19 +17,22 @@ struct ClipEntry: Identifiable, Equatable {
     }
 }
 
-struct ClipCollection: Identifiable, Equatable {
+struct ClipCollection: Identifiable, Equatable, Sendable {
     var id: String
     var name: String
 }
 
-struct ClipPhrase: Identifiable, Equatable {
+struct ClipPhrase: Identifiable, Equatable, Sendable {
     var id: String
     var trigger: String
     var values: [String]
 }
 
-@MainActor
-final class ClipboardLibrary {
+/// 线程模型：类本身无隔离标注，所有数据库访问经 `SQLiteDatabase` 的
+/// 串行队列 confined（见下方说明），因此同步 API 可从任意线程调用，
+/// 高频路径另有 async 包装把等待移出主线程。实例状态在 init 后不变
+/// （`recoveryNotice` 仅 init 时赋值），故按 `@unchecked Sendable` 处理。
+final class ClipboardLibrary: @unchecked Sendable {
     static var directory: URL { NativeFeatureStorage.directory(for: .clipboard) }
 
     let database: SQLiteDatabase
@@ -374,8 +378,13 @@ final class ClipboardLibrary {
     }
 }
 
-@MainActor
-final class SQLiteDatabase {
+/// SQLite 连接的串行队列 confined 层：句柄只在 `queue` 上使用，
+/// 公开方法是同步外观（调用方线程经 queue.sync 等待），同一队列上
+/// 的嵌套调用（事务内再调 exec/run/rows）经 queueSpecific 直通执行；
+/// 这样 `@MainActor` 库与后台 async 包装共用同一条串行执行路径。
+/// `@unchecked Sendable` 的前提是所有访问都走本类公开方法（或 init
+/// 期间的单线程探查），不得绕过队列直摸 `handle`。
+final class SQLiteDatabase: @unchecked Sendable {
     enum Value {
         case text(String), real(Double), integer(Int64), blob(Data), null
     }
@@ -397,6 +406,9 @@ final class SQLiteDatabase {
 
     private let handle: OpaquePointer
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    /// 串行执行队列：句柄的全部使用（语句准备/步进/执行）都发生在该队列上。
+    private let queue = DispatchQueue(label: "com.mactool.clipboard.sqlite", qos: .userInitiated)
+    private static let queueSpecificKey = DispatchSpecificKey<UInt8>()
 
     init(path: String, flags: Int32) throws {
         var db: OpaquePointer?
@@ -407,29 +419,44 @@ final class SQLiteDatabase {
         }
         handle = db
         sqlite3_busy_timeout(db, 1200)
+        queue.setSpecific(key: Self.queueSpecificKey, value: 1)
     }
 
     deinit { sqlite3_close(handle) }
 
+    /// 在串行队列上执行；已在队列内（事务/嵌套调用）则直通，避免自死锁。
+    private func perform<T>(_ operation: () throws -> T) throws -> T {
+        if queue.getSpecific(key: Self.queueSpecificKey) != nil {
+            return try operation()
+        }
+        return try queue.sync { try operation() }
+    }
+
     func validate() throws {
-        let checks = try rows("PRAGMA quick_check") { $0.string(0) }
-        guard checks == ["ok"], try scalar("SELECT count(*) FROM pragma_foreign_key_check") == 0 else {
-            throw Failure(code: SQLITE_CORRUPT)
+        try perform {
+            let checks = try rows("PRAGMA quick_check") { $0.string(0) }
+            guard checks == ["ok"], try scalar("SELECT count(*) FROM pragma_foreign_key_check") == 0 else {
+                throw Failure(code: SQLITE_CORRUPT)
+            }
         }
     }
 
     func exec(_ sql: String) throws {
-        try require(sqlite3_exec(handle, sql, nil, nil, nil))
+        try perform {
+            try require(sqlite3_exec(handle, sql, nil, nil, nil))
+        }
     }
 
     func transaction(_ operation: () throws -> Void) throws {
-        try exec("BEGIN IMMEDIATE")
-        do {
-            try operation()
-            try exec("COMMIT")
-        } catch {
-            try? exec("ROLLBACK")
-            throw error
+        try perform {
+            try exec("BEGIN IMMEDIATE")
+            do {
+                try operation()
+                try exec("COMMIT")
+            } catch {
+                try? exec("ROLLBACK")
+                throw error
+            }
         }
     }
 
@@ -442,6 +469,10 @@ final class SQLiteDatabase {
     }
 
     func rows<T>(_ sql: String, _ values: [Value] = [], _ transform: (Row) -> T) throws -> [T] {
+        try perform { try rowsLocked(sql, values, transform) }
+    }
+
+    private func rowsLocked<T>(_ sql: String, _ values: [Value], _ transform: (Row) -> T) throws -> [T] {
         var statement: OpaquePointer?
         try require(sqlite3_prepare_v2(handle, sql, -1, &statement, nil))
         guard let statement else { throw Failure(code: SQLITE_ERROR) }
@@ -482,3 +513,5 @@ final class SQLiteDatabase {
         var errorDescription: String? { "无法访问剪贴板数据库（SQLite \(code)）。" }
     }
 }
+
+#endif

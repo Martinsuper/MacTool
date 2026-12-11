@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import CoreGraphics
 import Foundation
 
@@ -45,3 +46,5 @@ struct ImageDisplayPreview: @unchecked Sendable {
         return ImageDisplayPreview(image: image, memoryLease: lease)
     }
 }
+
+#endif

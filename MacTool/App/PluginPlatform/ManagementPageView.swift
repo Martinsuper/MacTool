@@ -13,6 +13,9 @@ struct PluginManagementPageView: View {
 
     init(presenter: PluginManagementPagePresenter) {
         _presenter = State(initialValue: presenter)
+        // 切 tab 回访时视图重建：搜索框初值取 Presenter 检索文本，避免列表
+        // 按旧检索过滤而输入框为空的错位（onChange 持续回写保持双向一致）。
+        _searchText = State(initialValue: presenter.searchText)
     }
 
     var body: some View {
@@ -67,7 +70,8 @@ struct PluginManagementPageView: View {
             .font(.caption).foregroundStyle(.secondary)
         }
         .padding(16)
-        .frame(minWidth: 600, minHeight: 420)
+        // 内嵌设置页详情列呈现：尺寸由详情区驱动，不再自带窗口最小尺寸。
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .overlay {
             if isDropTargeted {
                 RoundedRectangle(cornerRadius: 12).stroke(.tint, style: StrokeStyle(lineWidth: 2, dash: [8]))
@@ -127,7 +131,8 @@ struct PluginManagementPageView: View {
 
     private func row(for entry: PluginManagementEntry) -> some View {
         HStack(spacing: 12) {
-            Image(systemName: entry.symbol).font(.title2).foregroundStyle(.tint)
+            Image(systemName: entry.symbol).font(.title2)
+                .foregroundStyle(entry.enabledIntent ? Color.accentColor : Color.secondary)
                 .frame(width: 36, height: 40).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 8) {
@@ -139,6 +144,8 @@ struct PluginManagementPageView: View {
                 Text(entry.summary.isEmpty ? "独立安装的功能插件" : entry.summary)
                     .font(.callout).foregroundStyle(.secondary).lineLimit(2)
             }
+            // 已停用行弱化呈现（位置固定不跳位，靠状态文字与此弱化区分）。
+            .opacity(entry.enabledIntent ? 1 : 0.6)
             Spacer(minLength: 8)
             if presenter.currentAction?.pluginID == entry.id { ProgressView().controlSize(.small) }
             if presenter.isAvailable(.activate(entry.id)) {
@@ -245,40 +252,5 @@ struct PluginManagementPageView: View {
     }
 }
 
-/// 管理页窗口静态呈现入口（供 AppDelegate 后续一行接线）。
-@MainActor
-enum PluginManagementPageWindow {
-    /// 窗口常驻复用（进程生命周期内至多一个）：关闭不释放、重开不换
-    /// 内容视图（关窗释放与重开换视图均曾引发 objc_release/objc_retain
-    /// 段错误，症状为关窗即整应用退出；见 HostSettingsPageWindow 注释）；
-    /// 数据在视图 onAppear 时重载。
-    private static var retainedWindow: NSWindow?
-
-    /// 呈现管理页窗口；已有窗口仅激活前置，不重复创建。
-    static func present(platform: ProductionPluginPlatform) {
-        if let window = retainedWindow {
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-        let presenter = PluginManagementPagePresenter(
-            handler: platform.makePluginManagementPageHandler()
-        )
-        let hostingView = NSHostingView(
-            rootView: PluginManagementPageView(presenter: presenter)
-        )
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 780, height: 560),
-            styleMask: [.titled, .closable, .resizable],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "插件管理"
-        window.contentView = hostingView
-        window.center()
-        window.isReleasedWhenClosed = false
-        retainedWindow = window
-        window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-}
+// 插件管理页现为宿主统一设置页的「插件管理」tab（HostSettingsPageView
+// 内嵌本视图），不再单独开窗；窗口常驻复用与显形重载口径见 HostSettingsPageWindow。

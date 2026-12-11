@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 import CoreImage
 import CoreImage.CIFilterBuiltins
@@ -431,3 +432,5 @@ enum CaptureFiles {
         ] as CFDictionary)
     }
 }
+
+#endif

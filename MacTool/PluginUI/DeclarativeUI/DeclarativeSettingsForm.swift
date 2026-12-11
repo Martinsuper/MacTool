@@ -6,7 +6,8 @@
 // - 由 SettingsContribution（route/title/schema）与当前值生成字段
 //   模型：顺序由 schema x-fieldOrder 决定（未列入者按名排序追加）；
 //   字段种类由 schema 类型与 enum 推导（字符串/布尔/整数/数值/枚举/
-//   数组/对象/任意），title/description/x-enumTitles 仅作展示元数据；
+//   数组/对象/任意），title/description/x-enumTitles 与呈现提示
+//   x-group/x-widget/x-density/x-icon/x-visibleWhen 仅作展示元数据；
 //   当前值优先于 schema defaultValue 成为草稿初值；
 // - 草稿校验经同一 schema 的 validate 产出逐字段错误映射（字段名
 //   → 类别令牌）；提交仅包含 schema 内属性的已净化对象（未知键
@@ -60,6 +61,32 @@ public enum DeclarativeSettingsFieldKind: String, Sendable, Equatable, CaseItera
     }
 }
 
+/// 编辑控件形态呈现提示（schema `x-widget`；与字段种类不兼容时由解析层拒绝，
+/// 本层构造入口另行降级为 default，保证程序化构造的字段恒可渲染）。
+public enum DeclarativeSettingsWidget: String, Sendable, Equatable, CaseIterable {
+    /// 按种类默认控件。
+    case `default`
+    /// 分段选择器（枚举）。
+    case segmented
+    /// 滑杆（有界数值）。
+    case slider
+    /// 多行文本（字符串）。
+    case textarea
+}
+
+/// 字段显隐条件（schema `x-visibleWhen`）：草稿中条件字段等于目标值时可见。
+public struct DeclarativeFieldVisibility: Sendable, Equatable, Hashable {
+    /// 条件所指字段名。
+    public let field: String
+    /// 草稿值须等于的目标值。
+    public let equals: JSONValue
+
+    public init(field: String, equals: JSONValue) {
+        self.field = field
+        self.equals = equals
+    }
+}
+
 /// 设置字段模型：字段名即稳定标识，其余为推导元信息（纯值类型）。
 public struct DeclarativeSettingsField: Sendable, Hashable, Identifiable {
     /// 字段标识（即 schema 属性名）。
@@ -85,6 +112,16 @@ public struct DeclarativeSettingsField: Sendable, Hashable, Identifiable {
     public let description: String?
     /// 枚举展示标题映射（x-enumTitles；键为枚举值字符串形态）。
     public let enumTitles: [String: String]?
+    /// 分组标题（x-group；nil 表示无组，与相邻同组行连续呈现）。
+    public let group: String?
+    /// 偏好控件形态（x-widget；与种类不兼容时降级 default）。
+    public let widget: DeclarativeSettingsWidget
+    /// 字段行是否紧凑（x-density=compact；与表单根密度取并集生效）。
+    public let isCompact: Bool
+    /// 行图标 SF Symbol 名（x-icon；呈现层校验不存在时省略）。
+    public let iconName: String?
+    /// 显隐条件（x-visibleWhen；nil 表示恒可见）。
+    public let visibility: DeclarativeFieldVisibility?
 
     /// 公开构造（纯组装）。
     public init(
@@ -97,7 +134,12 @@ public struct DeclarativeSettingsField: Sendable, Hashable, Identifiable {
         maximum: Double? = nil,
         title: String? = nil,
         description: String? = nil,
-        enumTitles: [String: String]? = nil
+        enumTitles: [String: String]? = nil,
+        group: String? = nil,
+        widget: DeclarativeSettingsWidget = .default,
+        isCompact: Bool = false,
+        iconName: String? = nil,
+        visibility: DeclarativeFieldVisibility? = nil
     ) {
         self.name = name
         self.kind = kind
@@ -109,6 +151,32 @@ public struct DeclarativeSettingsField: Sendable, Hashable, Identifiable {
         self.title = title
         self.description = description
         self.enumTitles = enumTitles
+        self.group = group
+        // 渲染防御：程序化构造绕过解析层时，不兼容提示降级为默认控件。
+        self.widget = Self.compatibleWidget(widget, kind: kind, enumValues: enumValues, minimum: minimum, maximum: maximum)
+        self.isCompact = isCompact
+        self.iconName = iconName
+        self.visibility = visibility
+    }
+
+    /// 控件兼容裁决（与 JSONSchemaParser.checkWidgetCompatibility 同口径）。
+    private static func compatibleWidget(
+        _ widget: DeclarativeSettingsWidget,
+        kind: DeclarativeSettingsFieldKind,
+        enumValues: [JSONValue]?,
+        minimum: Double?,
+        maximum: Double?
+    ) -> DeclarativeSettingsWidget {
+        switch widget {
+        case .default:
+            return widget
+        case .segmented:
+            return kind == .enumeration && enumValues != nil ? widget : .default
+        case .slider:
+            return (kind == .integer || kind == .number) && minimum != nil && maximum != nil ? widget : .default
+        case .textarea:
+            return kind == .string ? widget : .default
+        }
     }
 
     /// 展示标题：schema title 优先，缺失回退字段名。
@@ -238,6 +306,8 @@ public final class DeclarativeSettingsFormModel {
     public let title: String
     /// 字段列表（x-fieldOrder 优先，其余按属性名排序）。
     public let fields: [DeclarativeSettingsField]
+    /// 表单根密度（根 schema x-density=compact 时为 true；字段级紧凑与其取并集）。
+    public let usesCompactDensity: Bool
 
     /// 草稿值（键可含 schema 外键，提交时净化并计数）。
     public private(set) var draftValues: [String: JSONValue]
@@ -268,6 +338,7 @@ public final class DeclarativeSettingsFormModel {
     ) {
         self.route = contribution.route
         self.title = contribution.title
+        self.usesCompactDensity = contribution.schema.density == .compact
         self.schema = contribution.schema
         self.saver = saver
         self.baselineRevision = baselineRevision
@@ -293,7 +364,14 @@ public final class DeclarativeSettingsFormModel {
                 maximum: subSchema.maximum?.doubleValue,
                 title: subSchema.title,
                 description: subSchema.description,
-                enumTitles: subSchema.enumTitles
+                enumTitles: subSchema.enumTitles,
+                group: subSchema.group,
+                widget: subSchema.widget.flatMap { DeclarativeSettingsWidget(rawValue: $0.rawValue) } ?? .default,
+                isCompact: subSchema.density == .compact,
+                iconName: subSchema.icon,
+                visibility: subSchema.visibleWhen.map {
+                    DeclarativeFieldVisibility(field: $0.field, equals: $0.equals)
+                }
             )
         }
         var currentObject: [String: JSONValue] = [:]
@@ -388,6 +466,31 @@ public final class DeclarativeSettingsFormModel {
             draftValues.removeValue(forKey: name)
         }
         fieldErrors.removeValue(forKey: name)
+    }
+
+    /// 字段是否可见（x-visibleWhen 对当前草稿求值；无条件恒可见）。
+    /// 条件字段指向未知字段或草稿缺失时视为不可见（哨兵不泄露）。
+    public func isFieldVisible(_ field: DeclarativeSettingsField) -> Bool {
+        guard let visibility = field.visibility else { return true }
+        return draftValues[visibility.field] == visibility.equals
+    }
+
+    /// 字段行是否紧凑（字段级密度与表单根密度取并集）。
+    public func isCompactRow(_ field: DeclarativeSettingsField) -> Bool {
+        field.isCompact || usesCompactDensity
+    }
+
+    /// 当前可见字段按分组连续段切分（group 变更处新段；未设 group 的段 title 为 nil）。
+    public func visibleGroups() -> [(title: String?, fields: [DeclarativeSettingsField])] {
+        var groups: [(title: String?, fields: [DeclarativeSettingsField])] = []
+        for field in fields where isFieldVisible(field) {
+            if let last = groups.last, last.title == field.group {
+                groups[groups.count - 1].fields.append(field)
+            } else {
+                groups.append((title: field.group, fields: [field]))
+            }
+        }
+        return groups
     }
 
     /// 草稿是否与基线不同（未保存变更存在）。

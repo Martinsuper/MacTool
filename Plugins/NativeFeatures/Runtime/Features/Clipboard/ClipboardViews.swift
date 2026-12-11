@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_CLIPBOARD || MACTOOL_UI_TEST_HOST
 import AppKit
 import SwiftUI
 
@@ -110,7 +111,7 @@ struct ClipboardPanelView: View {
         .onChange(of: query) {
             selection.removeAll()
             hoveredID = nil
-            controller.updateSearch(query)
+            controller.updateSearchAsync(query)
         }
         .onChange(of: kind) { selection.removeAll(); hoveredID = nil }
         .onChange(of: group) { selection.removeAll(); hoveredID = nil }
@@ -290,3 +291,5 @@ struct ClipboardPanelView: View {
         else if let first = matched.first { controller.copy(first) }
     }
 }
+
+#endif

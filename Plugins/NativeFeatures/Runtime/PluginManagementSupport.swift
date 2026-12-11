@@ -52,32 +52,7 @@ enum PluginManagementSupport {
             "modifiers": intJSON(Int(hotkey.modifiers)),
         ])
     }
-
-    /// 输入绑定组合对象 → InputChord。
-    static func chord(from value: JSONValue?) -> InputChord?? {
-        guard let value else { return nil }
-        if case .null = value { return .some(nil) }
-        guard case .object(let object) = value,
-              case .object(let keyObject)? = object["key"],
-              let type = string(keyObject["type"]),
-              let code = jsonInt(keyObject["code"]), code >= 0, code <= 65535,
-              type == "keyboard" || type == "mouse" else { return nil }
-        let modifiers = jsonInt(object["modifiers"]) ?? 0
-        guard modifiers >= 0 else { return nil }
-        return .some(InputChord(
-            key: InputKey(kind: type == "mouse" ? .mouse : .keyboard, code: UInt16(code)),
-            modifiers: UInt64(modifiers)
-        ))
-    }
-
-    static func chordJSON(_ chord: InputChord?) -> JSONValue {
-        guard let chord else { return .null }
-        return .object([
-            "key": .object([
-                "type": .string(chord.key.kind.rawValue),
-                "code": intJSON(Int(chord.key.code)),
-            ]),
-            "modifiers": .number(.int(Int64(clamping: chord.modifiers))),
-        ])
-    }
 }
+
+// InputChord 的 JSON 转换位于滚动 Feature 库（Features/Scroll/InputChordJSON.swift），
+// 本文件只保留与具体 Feature 无关的通用字段转换。

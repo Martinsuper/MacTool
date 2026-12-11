@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCROLL || MACTOOL_UI_TEST_HOST
 import AppKit
 import NativeFeatureContracts
 import Observation
@@ -23,7 +24,6 @@ final class ScrollController: NSObject, Feature {
     private var recording: ((InputChord?) -> Void)?
     private var localRecorder: Any?
     private var recordingTimeout: Task<Void, Never>?
-    private static let marker: Int64 = 0x4d54_4c49_4e50_5554
     private(set) var tapActive = false
 
     var isEnabled: Bool {
@@ -200,7 +200,7 @@ final class ScrollController: NSObject, Feature {
             reconnect()
             return original
         }
-        guard event.getIntegerValueField(.eventSourceUserData) != Self.marker else { return original }
+        guard !SyntheticEventPoster.isSynthetic(event) else { return original }
         if type == .scrollWheel { return scroll(event) ? nil : original }
         guard let key = key(for: type, event: event) else { return original }
         let flags = event.flags.intersection(InputChord.usedModifiers)
@@ -349,8 +349,7 @@ final class ScrollController: NSObject, Feature {
     }
 
     static func postSynthetic(_ event: CGEvent) {
-        event.setIntegerValueField(.eventSourceUserData, value: marker)
-        event.post(tap: .cgSessionEventTap)
+        SyntheticEventPoster.postSynthetic(event)
     }
 
     private struct Axis {
@@ -468,3 +467,5 @@ final class WheelDelivery {
         if impulses.isEmpty { cancel() }
     }
 }
+
+#endif

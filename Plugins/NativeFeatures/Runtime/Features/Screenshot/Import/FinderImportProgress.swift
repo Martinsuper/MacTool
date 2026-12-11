@@ -1,3 +1,4 @@
+#if MACTOOL_FEATURE_SCREENSHOT || MACTOOL_UI_TEST_HOST
 import AppKit
 
 @MainActor
@@ -72,3 +73,5 @@ final class FinderImportProgressPanel: NSObject, FinderImportProgressPresenting 
         self.indicator = indicator
     }
 }
+
+#endif

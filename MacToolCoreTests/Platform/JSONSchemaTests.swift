@@ -220,6 +220,89 @@ final class JSONSchemaTests: XCTestCase {
         )
     }
 
+    /// 呈现提示键（x-widget/x-group/x-density/x-icon/x-visibleWhen）合法接收并往返；
+    /// 取值越界、与种类不兼容、visibleWhen 结构残缺显式拒绝。
+    func testPresentationHintKeywordsAcceptedAndRoundTrip() throws {
+        let schema = try JSONSchema.parse(
+            #"{"type":"object","x-density":"compact","properties":{"a":{"type":"number","minimum":0,"maximum":10,"x-widget":"slider","x-group":"外观","x-icon":"gauge"},"b":{"type":"string","enum":["x"],"x-widget":"segmented"},"c":{"type":"string","x-widget":"textarea"},"d":{"type":"string","x-visibleWhen":{"field":"a","equals":1}}}}"#
+        )
+        XCTAssertEqual(schema.density, .compact)
+        XCTAssertEqual(schema.properties?["a"]?.widget, .slider)
+        XCTAssertEqual(schema.properties?["a"]?.group, "外观")
+        XCTAssertEqual(schema.properties?["a"]?.icon, "gauge")
+        XCTAssertEqual(schema.properties?["b"]?.widget, .segmented)
+        XCTAssertEqual(schema.properties?["c"]?.widget, .textarea)
+        XCTAssertEqual(
+            schema.properties?["d"]?.visibleWhen,
+            JSONSchemaVisibleWhen(field: "a", equals: .number(.int(1)))
+        )
+        XCTAssertEqual(try JSONSchema.parse(schema.jsonRepresentation), schema)
+
+        parseFails(
+            #"{"x-widget":"sparkles"}"#,
+            expected: JSONSchemaParseFailure(
+                path: path("x-widget"),
+                reason: .invalidValue(expected: "x-widget 必须是 default/segmented/slider/textarea 之一")
+            )
+        )
+        parseFails(
+            #"{"x-density":"roomy"}"#,
+            expected: JSONSchemaParseFailure(
+                path: path("x-density"),
+                reason: .invalidValue(expected: "x-density 必须是 regular/compact 之一")
+            )
+        )
+        parseFails(
+            #"{"type":"integer","minimum":0,"x-widget":"slider"}"#,
+            expected: JSONSchemaParseFailure(
+                path: path("x-widget"),
+                reason: .invalidValue(expected: "x-widget=slider 与字段种类/约束不兼容")
+            )
+        )
+        parseFails(
+            #"{"type":"string","x-widget":"segmented"}"#,
+            expected: JSONSchemaParseFailure(
+                path: path("x-widget"),
+                reason: .invalidValue(expected: "x-widget=segmented 与字段种类/约束不兼容")
+            )
+        )
+        parseFails(
+            #"{"type":"integer","x-widget":"textarea"}"#,
+            expected: JSONSchemaParseFailure(
+                path: path("x-widget"),
+                reason: .invalidValue(expected: "x-widget=textarea 与字段种类/约束不兼容")
+            )
+        )
+        parseFails(
+            #"{"x-group":""}"#,
+            expected: JSONSchemaParseFailure(
+                path: path("x-group"),
+                reason: .invalidValue(expected: "x-group 必须是非空字符串")
+            )
+        )
+        parseFails(
+            #"{"x-visibleWhen":{"field":"a"}}"#,
+            expected: JSONSchemaParseFailure(
+                path: path("x-visibleWhen", "equals"),
+                reason: .invalidValue(expected: "x-visibleWhen.equals 必须存在（任意 JSON 值）")
+            )
+        )
+        parseFails(
+            #"{"x-visibleWhen":{"field":"a","equals":1,"notEquals":2}}"#,
+            expected: JSONSchemaParseFailure(
+                path: path("x-visibleWhen", "notEquals"),
+                reason: .invalidValue(expected: "x-visibleWhen 仅允许 field/equals 子键")
+            )
+        )
+        parseFails(
+            #"{"x-visibleWhen":{"field":"","equals":1}}"#,
+            expected: JSONSchemaParseFailure(
+                path: path("x-visibleWhen", "field"),
+                reason: .invalidValue(expected: "x-visibleWhen.field 必须是非空字符串")
+            )
+        )
+    }
+
     // MARK: 约束取值校验
 
     func testNegativeAndWrongTypedLimitsAreRejected() {

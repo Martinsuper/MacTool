@@ -100,7 +100,7 @@ struct MenuBarQuotaCard: View {
                     VoiceTheme.divider
                         .padding(.horizontal, 12)
                     providerRow(
-                        name: "反重力",
+                        name: "Gemini",
                         snapshot: monitor.antigravity,
                         summary: monitor.firmwareAntigravitySummary
                     )
