@@ -24,6 +24,8 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>MacTool 是插件平台，已安装插件可能需要通过蓝牙连接外设（例如语音输入设备）并接收数据，以完成其功能。</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>© 2026 MacTool. All rights reserved.</string>
 	<key>NSPrincipalClass</key>

@@ -37,6 +37,9 @@ targets:
         LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
         NSHumanReadableCopyright: "© 2026 MacTool. All rights reserved."
         NSPrincipalClass: NSApplication
+        # 插件进程由宿主直接 exec 时，系统按 responsible process（宿主）为其定性 TCC；
+        # 插件若访问蓝牙，宿主缺用途描述会被 SIGKILL——宿主作为插件平台在此统一声明。
+        NSBluetoothAlwaysUsageDescription: "MacTool 是插件平台，已安装插件可能需要通过蓝牙连接外设（例如语音输入设备）并接收数据，以完成其功能。"
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: MacToolIcon
@@ -437,9 +440,11 @@ targets:
     - path: Plugins/PassVault/Contracts
     - path: Plugins/PassVault/Bridge
     - path: MacTool/App/Assets.xcassets
-    # 包内 pwb 助手（mcp/cli），由 Scripts/build-passvault-plugin.sh 构建后放入 Lib/
+    # 包内 pwb 助手（mcp/cli），由 Scripts/build-passvault-plugin.sh 构建后放入 Lib/；
+    # 干净检出中不存在该构建产物，optional 使宿主构建的 xcodegen 生成不失败。
     - path: Plugins/PassVault/Lib/pwb
       buildPhase: resources
+      optional: true
     dependencies:
     - target: ExtensionTransport
     - target: PluginSDK
