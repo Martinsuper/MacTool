@@ -1,5 +1,7 @@
 import AppKit
+import NativeFeatureContracts
 import Observation
+import PluginSDK
 import QuartzCore
 
 @MainActor
@@ -8,6 +10,10 @@ final class ScrollController: NSObject, Feature {
     let id: FeatureID = .scroll
     let title = String(localized: "鼠标与滚动")
     let settings = InputSettings(persistent: AppRuntime.shouldRunAppStartupSideEffects)
+    /// 滚动标量设置同步层（平滑/速度/反转，见 SettingsMirrorSync）：
+    /// 读写直接落到 settings.configuration.wheel（didSet 持久化整份配置），
+    /// 按键绑定规则仍只在插件窗口编辑。
+    var settingsSync: SettingsMirrorSync?
     private let wheel = WheelDelivery()
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
@@ -37,7 +43,40 @@ final class ScrollController: NSObject, Feature {
         reconnect()
     }
 
+    /// 注入宿主设置存储并启动同步（激活时由 NativeFeatureInstance 调用）。
+    func attachSettings(_ access: any SettingsAccess) async {
+        let settings = self.settings
+        typealias Field = SettingsMirrorSync.Field
+        guard let sync = try? SettingsMirrorSync(
+            access: access,
+            routeRaw: NativeFeatureCatalog.scrollSettingsRouteRaw,
+            fields: [
+                Field(
+                    shortKey: "smoothScrolling", kind: .bool, isPresent: { true },
+                    read: { .bool(settings.configuration.wheel.smooth) },
+                    write: { if case .bool(let value) = $0 { settings.configuration.wheel.smooth = value } }
+                ),
+                Field(
+                    shortKey: "scrollSpeed", kind: .number, isPresent: { true },
+                    read: { (try? JSONNumber(settings.configuration.wheel.gain)).map(JSONValue.number) },
+                    write: { if case .number(let number) = $0 { settings.configuration.wheel.gain = number.doubleValue } }
+                ),
+                Field(
+                    shortKey: "reverseScrolling", kind: .bool, isPresent: { true },
+                    read: { .bool(settings.configuration.wheel.reverse) },
+                    write: { if case .bool(let value) = $0 { settings.configuration.wheel.reverse = value } }
+                )
+            ],
+            pollInterval: 5
+        ) else { return }
+        settingsSync?.stop()
+        settingsSync = sync
+        await sync.start()
+    }
+
     func stop() {
+        settingsSync?.stop()
+        settingsSync = nil
         if let activeObserver { NotificationCenter.default.removeObserver(activeObserver) }
         activeObserver = nil
         finishRecording(nil)

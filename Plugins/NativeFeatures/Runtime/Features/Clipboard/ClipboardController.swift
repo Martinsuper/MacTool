@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import NativeFeatureContracts
 import Observation
 import PluginSDK
 import SwiftUI
@@ -46,9 +47,9 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     var schedule = ClipboardPollPolicy()
     var lastPasteboardChange = -1
     let preferences = UserDefaults.standard
-    /// 标量设置同步层（宿主存储 ↔ UserDefaults，见 ClipboardSettingsSync）：
+    /// 标量设置同步层（宿主存储 ↔ UserDefaults，见 SettingsMirrorSync）：
     /// 激活时由进程入口注入 context.settings 后创建，未注入时全部设置仍走本地缺省。
-    var settingsSync: ClipboardSettingsSync?
+    var settingsSync: SettingsMirrorSync?
     let pasteboard = NSPasteboard.general
     private let pasteActivation = PasteActivationWaiter()
 
@@ -103,10 +104,33 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     /// 注入宿主设置存储并启动双向同步（激活时由 NativeFeatureInstance 调用）：
     /// 先把 UserDefaults 既有显式值迁入存储，再镜像存储值回本地并开始监听两侧变化。
     func attachSettings(_ access: any SettingsAccess) async {
-        guard let sync = try? ClipboardSettingsSync(access: access) else { return }
+        guard let sync = try? SettingsMirrorSync(
+            access: access,
+            routeRaw: NativeFeatureCatalog.clipboardSettingsRouteRaw,
+            fields: Self.declarativeFields(defaults: preferences),
+            onApply: { [weak self] in self?.settingsDidChangeFromStore() }
+        ) else { return }
         settingsSync?.stop()
         settingsSync = sync
-        await sync.start(controller: self)
+        await sync.start()
+    }
+
+    /// 声明式标量字段：短键（存储/表单）→ 本地 UserDefaults 键（与既有读取点一致）。
+    private static func declarativeFields(defaults: UserDefaults) -> [SettingsMirrorSync.Field] {
+        typealias Field = SettingsMirrorSync.Field
+        return [
+            SettingsMirrorSync.defaultsField(shortKey: "pauseRecording", defaultsKey: "ignoreEvents", kind: .bool, defaults: defaults),
+            SettingsMirrorSync.defaultsField(shortKey: "pasteByDefault", defaultsKey: "pasteByDefault", kind: .bool, defaults: defaults),
+            SettingsMirrorSync.defaultsField(shortKey: "pasteSequenceInterval", defaultsKey: "mactool.clipboard.pasteSequenceInterval", kind: .number, defaults: defaults),
+            SettingsMirrorSync.defaultsField(shortKey: "checkInterval", defaultsKey: "clipboardCheckInterval", kind: .number, defaults: defaults),
+            SettingsMirrorSync.defaultsField(shortKey: "historySize", defaultsKey: "historySize", kind: .integer, defaults: defaults),
+            SettingsMirrorSync.defaultsField(shortKey: "retentionDays", defaultsKey: "mactool.clipboard.retention", kind: .integer, defaults: defaults),
+            SettingsMirrorSync.defaultsField(shortKey: "clearOnQuit", defaultsKey: "clearOnQuit", kind: .bool, defaults: defaults),
+            SettingsMirrorSync.defaultsField(shortKey: "clearSystemClipboard", defaultsKey: "clearSystemClipboard", kind: .bool, defaults: defaults),
+            SettingsMirrorSync.defaultsField(shortKey: "onlyRecordListedApps", defaultsKey: "ignoreAllAppsExceptListed", kind: .bool, defaults: defaults),
+            SettingsMirrorSync.defaultsField(shortKey: "popupPosition", defaultsKey: "popupPosition", kind: .string, defaults: defaults),
+            SettingsMirrorSync.defaultsField(shortKey: "compactCount", defaultsKey: "mactool.clipboard.compactCount", kind: .integer, defaults: defaults)
+        ]
     }
 
     /// 存储值镜像进 UserDefaults 后回调：间隔与保留策略立即按新值生效。

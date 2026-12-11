@@ -12,6 +12,9 @@ import SwiftUI
 @MainActor
 final class VoiceInputInstance: PluginModule, NativePlugin {
     private var appState: AppState?
+    /// 标量设置同步层（外观/输入来源/链接通知，见 SettingsMirrorSync）：
+    /// 写入经 AppState 整份校验保存，生效走既有配置热生效轮询。
+    private var settingsSync: SettingsMirrorSync?
     private var panel: NSPanel?
     private var active = false
     private var standaloneConflict = false
@@ -47,6 +50,7 @@ final class VoiceInputInstance: PluginModule, NativePlugin {
                 let state = AppState()
                 appState = state
                 state.start()
+                await attachSettings(state, context: context)
             }
         }
         active = true
@@ -55,9 +59,36 @@ final class VoiceInputInstance: PluginModule, NativePlugin {
     func deactivate(reason: DeactivationReason) async {
         guard active else { return }
         active = false
+        settingsSync?.stop()
+        settingsSync = nil
         closePanel()
         appState?.stop()
         appState = nil
+    }
+
+    /// 注入宿主设置存储并启动同步：字段读写经 AppState 声明式读写面落盘。
+    private func attachSettings(_ state: AppState, context: any PluginContext) async {
+        typealias Field = SettingsMirrorSync.Field
+        func field(_ key: String, _ kind: SettingsMirrorSync.Kind) -> Field {
+            Field(
+                shortKey: key, kind: kind, isPresent: { true },
+                read: { state.declarativeSettingValue(for: key) },
+                write: { state.setDeclarativeSetting(key, $0) }
+            )
+        }
+        guard let sync = try? SettingsMirrorSync(
+            access: context.settings,
+            routeRaw: VoiceInputCatalog.settingsRouteRaw,
+            fields: [
+                field("appearance", .string),
+                field("inputSource", .string),
+                field("notifyLinkChanges", .bool)
+            ],
+            pollInterval: 5
+        ) else { return }
+        settingsSync?.stop()
+        settingsSync = sync
+        await sync.start()
     }
 
     private func invoke(_ action: String) throws -> JSONValue {

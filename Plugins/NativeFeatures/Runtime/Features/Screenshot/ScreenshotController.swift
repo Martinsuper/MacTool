@@ -1,4 +1,6 @@
 import AppKit
+import NativeFeatureContracts
+import PluginSDK
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -19,6 +21,8 @@ final class ScreenshotController: NSObject, Feature, NSMenuItemValidation {
         set { FeatureFlags.setEnabled(id, newValue) }
     }
 
+    /// 标量设置同步层（保存到桌面/复制 Markdown/搜索引擎/词典模式，见 SettingsMirrorSync）。
+    var settingsSync: SettingsMirrorSync?
     private var overlay: ScreenSelectionOverlay?
     private var captureTask: Task<Void, Never>?
     private var editor: NSWindow?
@@ -33,7 +37,34 @@ final class ScreenshotController: NSObject, Feature, NSMenuItemValidation {
 
     func start() { GlobalHotkeys.shared.enable(.screenshotCapture) }
 
+    /// 注入宿主设置存储并启动同步（激活时由 NativeFeatureInstance 调用）：
+    /// 服务商选择/凭据/快捷键等仍只在插件窗口，本同步只覆盖声明的标量字段。
+    func attachSettings(_ access: any SettingsAccess) async {
+        typealias Field = SettingsMirrorSync.Field
+        guard let sync = try? SettingsMirrorSync(
+            access: access,
+            routeRaw: NativeFeatureCatalog.screenshotSettingsRouteRaw,
+            fields: [
+                SettingsMirrorSync.defaultsField(shortKey: "saveToDesktop", defaultsKey: "screenshot.savePNGToDesktop", kind: .bool),
+                SettingsMirrorSync.defaultsField(shortKey: "copyAsMarkdown", defaultsKey: "uploader.copyAsMarkdown", kind: .bool),
+                SettingsMirrorSync.defaultsField(shortKey: "searchEngine", defaultsKey: SearchEngine.defaultsKey, kind: .string),
+                Field(
+                    shortKey: "dictionaryMode", kind: .bool,
+                    isPresent: { UserDefaults.standard.object(forKey: "translation.dictionaryMode") != nil },
+                    read: { .bool(SCDefaults.translationDictionaryMode) },
+                    write: { if case .bool(let bool) = $0 { SCDefaults.translationDictionaryMode = bool } }
+                )
+            ],
+            pollInterval: 5
+        ) else { return }
+        settingsSync?.stop()
+        settingsSync = sync
+        await sync.start()
+    }
+
     func stop() {
+        settingsSync?.stop()
+        settingsSync = nil
         GlobalHotkeys.shared.disable(.screenshotCapture)
         FinderPinImportCoordinator.shared.cancel(showSummary: false)
         classicOverlay?.cancel()

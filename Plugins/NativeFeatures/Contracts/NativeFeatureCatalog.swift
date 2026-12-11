@@ -48,8 +48,14 @@ public enum NativeFeatureCatalog {
     public static let version = "2.0.0"
 
     /// 剪贴板标量设置路由（宿主声明式表单与插件内同步层共用同一路由），
-    /// 字段短名与插件 UserDefaults 键的映射在运行时 ClipboardSettingsSync。
+    /// 字段短名与插件 UserDefaults 键的映射在运行时 ClipboardController。
     public static let clipboardSettingsRouteRaw = "com.mactool.feature.clipboard.general"
+    /// 截图标量设置路由（服务商选择/凭据/快捷键录制仍只在插件窗口）。
+    public static let screenshotSettingsRouteRaw = "com.mactool.feature.screenshot.general"
+    /// 启动器标量设置路由（应用列表与逐应用快捷键仍只在插件窗口）。
+    public static let launcherSettingsRouteRaw = "com.mactool.feature.launcher.general"
+    /// 输入增强（滚动）标量设置路由（按键绑定规则仍只在插件窗口）。
+    public static let scrollSettingsRouteRaw = "com.mactool.feature.scroll.general"
 
     /// 剪贴板声明式设置贡献：仅标量字段（开关/数值/枚举）进宿主统一页；
     /// 快捷键录制、规则、固定、短语、导入导出、清空等操作仍留在插件窗口。
@@ -116,12 +122,127 @@ public enum NativeFeatureCatalog {
         ])
     }
 
+    /// 按功能分发的声明式设置贡献：仅标量字段进宿主统一页，复杂/敏感项
+    /// （快捷键录制、服务商凭据、规则编辑、应用列表管理）保留插件窗口。
+    private static func settingsContribution(for kind: NativeFeatureKind) throws -> JSONValue? {
+        switch kind {
+        case .clipboard:
+            return try clipboardSettingsContribution()
+        case .screenshot:
+            return try screenshotSettingsContribution()
+        case .launcher:
+            return try launcherSettingsContribution()
+        case .scroll:
+            return try scrollSettingsContribution()
+        }
+    }
+
+    private static func screenshotSettingsContribution() throws -> JSONValue {
+        func prop(_ type: String, title: String, _ defaultValue: JSONValue, description: String? = nil) -> JSONValue {
+            var object: [String: JSONValue] = ["type": .string(type), "default": defaultValue, "title": .string(title)]
+            if let description { object["description"] = .string(description) }
+            return .object(object)
+        }
+        let properties: [String: JSONValue] = [
+            "saveToDesktop": prop("boolean", title: "保存 PNG 到桌面", .bool(false),
+                description: "复制截图时同时保存一份 PNG 到桌面。"),
+            "copyAsMarkdown": prop("boolean", title: "复制为 Markdown 链接", .bool(false),
+                description: "上传成功后复制 Markdown 图片标签而非裸链接。"),
+            "searchEngine": .object([
+                "type": .string("string"),
+                "title": .string("识别结果搜索引擎"),
+                "description": .string("在识别结果页用浏览器搜索文字时使用。"),
+                "enum": .array([.string("bing"), .string("google"), .string("baidu")]),
+                "x-enumTitles": .object([
+                    "bing": .string("Bing"), "google": .string("Google"), "baidu": .string("百度")
+                ]),
+                "default": .string("bing")
+            ]),
+            "dictionaryMode": prop("boolean", title: "词典模式", .bool(false),
+                description: "翻译结果以词典形式展示。")
+        ]
+        return .object([
+            "route": .string(screenshotSettingsRouteRaw),
+            "title": .string("通用设置"),
+            "schema": .object([
+                "type": .string("object"),
+                "additionalProperties": .bool(false),
+                "x-fieldOrder": .array(["saveToDesktop", "copyAsMarkdown", "searchEngine", "dictionaryMode"].map { .string($0) }),
+                "properties": .object(properties)
+            ])
+        ])
+    }
+
+    private static func launcherSettingsContribution() throws -> JSONValue {
+        func prop(_ type: String, title: String, _ defaultValue: JSONValue, description: String? = nil, minimum: JSONValue? = nil, maximum: JSONValue? = nil) -> JSONValue {
+            var object: [String: JSONValue] = ["type": .string(type), "default": defaultValue, "title": .string(title)]
+            if let description { object["description"] = .string(description) }
+            if let minimum { object["minimum"] = minimum }
+            if let maximum { object["maximum"] = maximum }
+            return .object(object)
+        }
+        let properties: [String: JSONValue] = [
+            "enableShortcut": prop("boolean", title: "启用应用启动快捷键", .bool(true)),
+            "enableDeactivateKey": prop("boolean", title: "双击修饰键时暂停快捷键", .bool(false),
+                description: "短时间内连续按两次所选修饰键，快捷键会在设定的延时后恢复。"),
+            "deactivateKey": .object([
+                "type": .string("integer"),
+                "title": .string("暂停修饰键"),
+                "enum": .array([.number(.int(0)), .number(.int(1)), .number(.int(2)), .number(.int(3))]),
+                "x-enumTitles": .object([
+                    "0": .string("Control"), "1": .string("Option"),
+                    "2": .string("Command"), "3": .string("Shift")
+                ]),
+                "default": .number(.int(0))
+            ]),
+            "delayInterval": prop("number", title: "恢复延时（秒）", .number(try JSONNumber(1.0)),
+                minimum: .number(try JSONNumber(0.1)), maximum: .number(try JSONNumber(2.0)))
+        ]
+        return .object([
+            "route": .string(launcherSettingsRouteRaw),
+            "title": .string("通用设置"),
+            "schema": .object([
+                "type": .string("object"),
+                "additionalProperties": .bool(false),
+                "x-fieldOrder": .array(["enableShortcut", "enableDeactivateKey", "deactivateKey", "delayInterval"].map { .string($0) }),
+                "properties": .object(properties)
+            ])
+        ])
+    }
+
+    private static func scrollSettingsContribution() throws -> JSONValue {
+        func prop(_ type: String, title: String, _ defaultValue: JSONValue, description: String? = nil, minimum: JSONValue? = nil, maximum: JSONValue? = nil) -> JSONValue {
+            var object: [String: JSONValue] = ["type": .string(type), "default": defaultValue, "title": .string(title)]
+            if let description { object["description"] = .string(description) }
+            if let minimum { object["minimum"] = minimum }
+            if let maximum { object["maximum"] = maximum }
+            return .object(object)
+        }
+        let properties: [String: JSONValue] = [
+            "smoothScrolling": prop("boolean", title: "平滑滚动", .bool(true),
+                description: "适用于普通鼠标，触控板沿用系统设置。"),
+            "scrollSpeed": prop("number", title: "滚动速度", .number(try JSONNumber(2.7)),
+                minimum: .number(try JSONNumber(1.0)), maximum: .number(try JSONNumber(10.0))),
+            "reverseScrolling": prop("boolean", title: "反转滚轮方向", .bool(false),
+                description: "仅影响鼠标的上下滚动。")
+        ]
+        return .object([
+            "route": .string(scrollSettingsRouteRaw),
+            "title": .string("通用设置"),
+            "schema": .object([
+                "type": .string("object"),
+                "additionalProperties": .bool(false),
+                "x-fieldOrder": .array(["smoothScrolling", "scrollSpeed", "reverseScrolling"].map { .string($0) }),
+                "properties": .object(properties)
+            ])
+        ])
+    }
+
     public static func manifest(for kind: NativeFeatureKind) throws -> PluginManifest {
         let pluginID = try kind.pluginID
         let executable = kind.productName + ".app/Contents/MacOS/" + kind.productName
         let schema: JSONValue = .object(["type": .string("object")])
-        let settingsContribution: JSONValue?
-        if kind == .clipboard { settingsContribution = try clipboardSettingsContribution() } else { settingsContribution = nil }
+        let settingsContribution = try settingsContribution(for: kind)
         return try PluginManifest(json: .object([
             "manifestVersion": .number(.int(1)), "id": .string(pluginID.rawValue), "name": .string(kind.title),
             "version": .string(version), "hostAPI": .string(">=1.0.0 <2.0.0"),

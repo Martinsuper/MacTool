@@ -80,6 +80,12 @@ private final class NativeFeatureInstance: PluginModule, NativePlugin {
             self.feature = feature
             if let clipboard = feature as? ClipboardController {
                 await clipboard.attachSettings(context.settings)
+            } else if let screenshot = feature as? ScreenshotController {
+                await screenshot.attachSettings(context.settings)
+            } else if let launcher = feature as? LauncherController {
+                await launcher.attachSettings(context.settings)
+            } else if let scroll = feature as? ScrollController {
+                await scroll.attachSettings(context.settings)
             }
             if kind == .screenshot { EditorImageImportWarmup.warm() }
             feature.start()

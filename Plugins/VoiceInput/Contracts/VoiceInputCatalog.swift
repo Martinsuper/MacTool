@@ -8,6 +8,53 @@ enum VoiceInputCatalog {
     static let version = "1.0.0"
     static let feature = "voiceinput"
 
+    /// 标量设置路由（宿主声明式表单与插件内同步层共用），字段短名与
+    /// AppConfig 属性的映射在运行时 AppState.declarativeSettingValue/setDeclarativeSetting。
+    static let settingsRouteRaw = "com.folo.voiceinput.general"
+
+    /// 声明式设置贡献：仅外观/输入来源/链接通知三项标量进宿主统一页；
+    /// 快捷键、应用快捷键、密码填充、配额监控、声卡与凭据仍只在插件窗口。
+    static func settingsContribution() -> JSONValue {
+        .object([
+            "route": .string(settingsRouteRaw),
+            "title": .string("通用设置"),
+            "schema": .object([
+                "type": .string("object"),
+                "additionalProperties": .bool(false),
+                "x-fieldOrder": .array(["appearance", "inputSource", "notifyLinkChanges"].map { .string($0) }),
+                "properties": .object([
+                    "appearance": .object([
+                        "type": .string("string"),
+                        "title": .string("外观"),
+                        "enum": .array([.string("system"), .string("light"), .string("dark")]),
+                        "x-enumTitles": .object([
+                            "system": .string("跟随系统"),
+                            "light": .string("浅色"),
+                            "dark": .string("深色")
+                        ]),
+                        "default": .string("system")
+                    ]),
+                    "inputSource": .object([
+                        "type": .string("string"),
+                        "title": .string("输入来源"),
+                        "enum": .array([.string("software"), .string("input_method")]),
+                        "x-enumTitles": .object([
+                            "software": .string("软件自带听写"),
+                            "input_method": .string("外部输入法")
+                        ]),
+                        "default": .string("software")
+                    ]),
+                    "notifyLinkChanges": .object([
+                        "type": .string("boolean"),
+                        "title": .string("链接变化通知"),
+                        "description": .string("蓝牙连接状态变化时显示通知。"),
+                        "default": .bool(true)
+                    ])
+                ])
+            ])
+        ])
+    }
+
     /// 宿主命令：action 后缀即命令 ID 的最后一段（与 register 侧分发口径一致）。
     static let actions: [(id: String, title: String)] = [
         ("open", "打开面板"),
@@ -54,6 +101,7 @@ enum VoiceInputCatalog {
                         "command": .string(pluginID.rawValue + "." + action.id),
                     ])
                 }),
+                "settings": .array([settingsContribution()]),
             ]),
         ]))
     }

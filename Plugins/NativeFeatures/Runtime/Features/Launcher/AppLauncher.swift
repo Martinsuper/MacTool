@@ -1,5 +1,7 @@
 import AppKit
+import NativeFeatureContracts
 import Observation
+import PluginSDK
 
 struct LaunchTarget: Identifiable, Codable, Equatable {
     let location: URL
@@ -31,6 +33,8 @@ final class LauncherController: NSObject, Feature {
     ]
 
     private let preferences = UserDefaults.standard
+    /// 标量设置同步层（启用快捷键/暂停修饰键/恢复延时，见 SettingsMirrorSync）。
+    var settingsSync: SettingsMirrorSync?
     private let file = NativeFeatureStorage.directory(for: .launcher).appendingPathComponent("apps.json")
     private(set) var targets: [LaunchTarget] = []
     private(set) var readError: String?
@@ -68,7 +72,34 @@ final class LauncherController: NSObject, Feature {
         refreshShortcuts()
     }
 
+    /// 注入宿主设置存储并启动同步（激活时由 NativeFeatureInstance 调用）：
+    /// 应用列表与逐应用快捷键管理仍只在插件窗口，本同步只覆盖声明标量字段。
+    func attachSettings(_ access: any SettingsAccess) async {
+        typealias Field = SettingsMirrorSync.Field
+        let preferences = self.preferences
+        guard let sync = try? SettingsMirrorSync(
+            access: access,
+            routeRaw: NativeFeatureCatalog.launcherSettingsRouteRaw,
+            fields: [
+                SettingsMirrorSync.defaultsField(shortKey: "enableShortcut", defaultsKey: "EnableShortcut", kind: .bool, defaults: preferences),
+                SettingsMirrorSync.defaultsField(shortKey: "enableDeactivateKey", defaultsKey: "EnableDeactivateKey", kind: .bool, defaults: preferences),
+                SettingsMirrorSync.defaultsField(shortKey: "deactivateKey", defaultsKey: "DeactivateKey", kind: .integer, defaults: preferences),
+                SettingsMirrorSync.defaultsField(shortKey: "delayInterval", defaultsKey: "DelayInterval", kind: .number, defaults: preferences)
+            ],
+            pollInterval: 5,
+            onApply: { [weak self] in
+                self?.refreshShortcuts()
+                self?.updateDeactivateMonitor()
+            }
+        ) else { return }
+        settingsSync?.stop()
+        settingsSync = sync
+        await sync.start()
+    }
+
     func stop() {
+        settingsSync?.stop()
+        settingsSync = nil
         active = false
         resumeTask?.cancel()
         resumeTask = nil

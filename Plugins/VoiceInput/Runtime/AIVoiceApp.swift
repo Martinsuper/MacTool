@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import PluginSDK
 import UserNotifications
 
 private enum AppCommands {
@@ -376,6 +377,45 @@ final class AppState: ObservableObject {
         if let token = keepAlive {
             ProcessInfo.processInfo.endActivity(token)
             keepAlive = nil
+        }
+    }
+
+    /// 声明式设置读面（供 SettingsMirrorSync 经 context.settings 同步）：
+    /// 仅 appearance/inputSource/notifyLinkChanges 三项标量，其余键返回 nil。
+    func declarativeSettingValue(for key: String) -> JSONValue? {
+        guard let config else { return nil }
+        switch key {
+        case "appearance": return .string(config.appearance.rawValue)
+        case "inputSource": return .string(config.inputSource.rawValue)
+        case "notifyLinkChanges": return .bool(config.notifyLinkChanges)
+        default: return nil
+        }
+    }
+
+    /// 声明式设置写面：整份配置校验保存（save 合并保留其他客户端字段），
+    /// 成功才更新内存配置；失败保持原配置并记录一行，绝不写坏文件。
+    /// 落盘后由既有 mtime 热生效轮询应用到监听器与界面（录音中延后生效）。
+    func setDeclarativeSetting(_ key: String, _ value: JSONValue) {
+        guard let current = config else { return }
+        var copy = current
+        switch key {
+        case "appearance":
+            guard case .string(let raw) = value, let appearance = AppAppearance(rawValue: raw) else { return }
+            copy.appearance = appearance
+        case "inputSource":
+            guard case .string(let raw) = value, let source = VoiceInputSource(rawValue: raw) else { return }
+            copy.inputSource = source
+        case "notifyLinkChanges":
+            guard case .bool(let flag) = value else { return }
+            copy.notifyLinkChanges = flag
+        default:
+            return
+        }
+        do {
+            try copy.save()
+            config = copy
+        } catch {
+            Log.line("[config] 声明式设置写入失败（\(key)）：\(error)")
         }
     }
 

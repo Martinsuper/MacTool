@@ -425,9 +425,18 @@ private struct DeclarativeSettingsFieldEditorView: View {
         }
     }
 
-    /// 枚举选项标题：x-enumTitles 映射优先，缺失回退标量文本。
+    /// 枚举选项标题：x-enumTitles 映射优先（字符串值原样、整数值以十进制串为键），缺失回退标量文本。
     private func enumTitle(for value: JSONValue) -> String {
-        if case .string(let raw) = value, let title = field.enumTitles?[raw] {
+        let key: String?
+        switch value {
+        case .string(let raw):
+            key = raw
+        case .number(let number):
+            key = number.intValue.map { String(Int($0)) } ?? String(number.doubleValue)
+        default:
+            key = nil
+        }
+        if let key, let title = field.enumTitles?[key] {
             return title
         }
         return Self.label(for: value)

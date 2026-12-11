@@ -233,11 +233,18 @@ final class PluginMenuBuilderTests: XCTestCase {
         for key in ["pauseRecording", "pasteByDefault", "checkInterval", "historySize", "retentionDays", "popupPosition"] {
             XCTAssertNotNil(properties[key], "缺少声明字段：\(key)")
         }
-        // 其余原生功能不声明设置贡献（仍走各自插件窗口）。
-        for kind in [NativeFeatureKind.screenshot, .launcher, .scroll] {
+        // 其余原生功能各声明自己的标量设置路由（复杂项仍在插件窗口）。
+        let expectedRoutes: [(NativeFeatureKind, String)] = [
+            (.screenshot, NativeFeatureCatalog.screenshotSettingsRouteRaw),
+            (.launcher, NativeFeatureCatalog.launcherSettingsRouteRaw),
+            (.scroll, NativeFeatureCatalog.scrollSettingsRouteRaw)
+        ]
+        for (kind, route) in expectedRoutes {
+            let manifest = try NativeFeatureCatalog.manifest(for: kind)
+            XCTAssertEqual(manifest.contributions.settings.map(\.route), [route], "\(kind.rawValue) 路由不符")
             XCTAssertTrue(
-                try NativeFeatureCatalog.manifest(for: kind).contributions.settings.isEmpty,
-                "\(kind.rawValue) 不应声明设置贡献"
+                ManifestValidator.validateManifest(json: manifest.jsonRepresentation).isEmpty,
+                "\(kind.rawValue) 清单校验失败"
             )
         }
     }
