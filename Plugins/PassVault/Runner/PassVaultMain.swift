@@ -25,6 +25,23 @@ enum PassVaultProcess {
         guard let manifest = try? PassVaultCatalog.manifest else { exit(2) }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        // 文本字段的 Cmd+C/X/V/A 快捷键由主菜单 Edit 项路由；无主菜单时
+        // 粘贴完全失效（打字与 AX 赋值不受影响，实测配对码粘贴不进去）。
+        let mainMenu = NSMenu()
+        let appMenuItem = NSMenuItem()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "退出密码库", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenuItem.submenu = appMenu
+        mainMenu.addItem(appMenuItem)
+        let editMenu = NSMenu(title: "编辑")
+        editMenu.addItem(withTitle: "剪切", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        editMenu.addItem(withTitle: "拷贝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        editMenu.addItem(withTitle: "粘贴", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        editMenu.addItem(withTitle: "全选", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let editMenuItem = NSMenuItem()
+        editMenuItem.submenu = editMenu
+        mainMenu.addItem(editMenuItem)
+        app.mainMenu = mainMenu
         let descriptor = ExternalPluginDescriptor(
             identity: PluginIdentity(pluginID: manifest.id, pluginVersion: manifest.version),
             supportedFeatures: ["typedCommands", "nativeWindows"],

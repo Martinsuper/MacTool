@@ -302,7 +302,11 @@ struct PassVaultRootView: View {
                         Text("使用配对码加入")
                             .font(.headline)
                         PassVaultFormRow("配对码") {
-                            SecureField("粘贴配对码", text: $joinCode)
+                            // 配对码长达数百字符且常经剪贴板粘贴：SecureField
+                            // 粘贴无反馈且实测无效，改明文等宽便于核对完整性。
+                            TextField("粘贴配对码", text: $joinCode)
+                                .font(.system(.callout, design: .monospaced))
+                                .autocorrectionDisabled()
                         }
                         PassVaultFormRow("设备名称") {
                             TextField("本机名称", text: $joinDeviceName)
