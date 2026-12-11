@@ -85,6 +85,17 @@ public actor PluginSettingsStore: SettingsAccess {
         entries.keys.sorted { $0.rawValue < $1.rawValue }
     }
 
+    /// Delete persistent values and invalidate cached routes for this plugin only.
+    public func purge(pluginID: PluginID) throws {
+        if let storageDirectory {
+            let directory = storageDirectory.appendingPathComponent(pluginID.rawValue, isDirectory: true)
+            if FileManager.default.fileExists(atPath: directory.path) {
+                try FileManager.default.removeItem(at: directory)
+            }
+        }
+        entries = entries.filter { $0.value.pluginID != pluginID }
+    }
+
     // MARK: - SettingsAccess
 
     /// 读取一次操作快照：返还不可变快照（route、revision、values）。

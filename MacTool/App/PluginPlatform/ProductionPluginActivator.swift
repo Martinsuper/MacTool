@@ -1,42 +1,21 @@
-//
-// ProductionPluginActivator.swift
-// MacTool App · PluginPlatform（应用组装面，不引用业务 Controller）
-//
-// 生产激活缝隙实现（T39）：按清单 execution 分发到真实生命周期管
-// 理器（不查找任何具体业务 Controller）：
-// - inProcess → PluginLifecycleManager（设置存储为真实文件型
-//   PluginSettingsStore，服务解析为明确不可用实现；原生模块工厂
-//   注册点预留在组装处——当前生产应用尚未注册任何内置原生插件
-//   模块，工厂对任意清单均以结构化错误拒绝，插件按宿主核心口径
-//   跳过并记录诊断，决不伪造激活成功）；
-// - process → ExternalPluginLifecycleCoordinator，外部会话经
-//   ProductionExternalSessionFactory 以 FoundationProcessLauncher
-//   直接拉起清单声明入口（不经 shell）、BidirectionalRPCChannel
-//   建通道，并由 ProductionExternalSessionAdapter 把
-//   ExternalPluginSessionProtocol 落到真实 JSON-RPC 调用；
-// - declarative → 执行器依赖 T43，当前以结构化错误明确拒绝激
-//   活（诚实跳过并诊断），停用无对象静默幂等。
-// 本文件只导入 Foundation 与平台模块（PluginSDK / PluginKernel /
-// ExtensionTransport），不导入 Features 业务源。
+// Production runtime composition: native factories, process sessions and workflows
+// share command routing, cancellation, service accounts and lifecycle cleanup.
 
 import ExtensionTransport
 import Foundation
 import PluginKernel
 import PluginSDK
 
-// MARK: - 服务解析不可用实现（激活环境占位）
-
-/// 生产激活环境的服务解析实现：当前生产组装未注册服务路由
-/// （ServiceRegistry 全量组装归后续任务），任意服务请求以
-/// dependencyUnavailable 结构化拒绝，绝不静默回退或伪造结果。
-private struct ProductionUnavailableServiceClients: ServiceClients {
+// Used only outside a bound plugin activation context. Each live plugin gets
+// ServiceRegistry clients bound to its manifest and managed scope.
+private struct UnboundServiceClients: ServiceClients {
     /// 服务解析恒拒绝（明确不可用）。
     func client<I: Codable & Sendable, O: Codable & Sendable>(
         for selection: ServiceSelection,
         definition: ServiceDefinition<I, O>
     ) async throws -> any ServiceClient<I, O> {
         throw PluginError.dependencyUnavailable(
-            "原生服务路由未在生产组装中注册"
+            "服务解析需要插件激活作用域"
         )
     }
 }
@@ -52,71 +31,194 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
     private let catalog: PluginCatalog
     private let nativeManager: PluginLifecycleManager
     private let externalCoordinator: ExternalPluginLifecycleCoordinator
+    private let nativeRouter: CommandRouter
+    private let externalRouter: ExternalCommandRouter
+    private let platformDirectory: URL
+    private let operationClock: any OperationClock
+    private let servicesBox: ProductionServiceRegistryBox
+    private let managementStore: PluginManagementStore
+    let settingsStore: PluginSettingsStore
+    var activateThroughHost: (@Sendable (PluginID) async throws -> Void)?
+    var workflowNodeExecutor: (any WorkflowNodeExecuting)?
+    private var workflows: [PluginID: WorkflowDefinition] = [:]
 
     /// 组装双执行器管理器（共享同一描述目录与平台包目录）。
     init(
         catalog: PluginCatalog,
         platformDirectory: URL,
-        operationClock: any OperationClock
+        operationClock: any OperationClock,
+        managementStore: PluginManagementStore,
+        processEnvironment: [String: String] = [:],
+        makeNativeInstance: @escaping @MainActor @Sendable (PluginManifest) throws -> NativePluginInstance = { manifest in
+            throw PluginError.invalidState("未注册原生插件：\(manifest.id.rawValue)")
+        }
     ) throws {
+        let sessionID = try SessionID("session-\(UUID().uuidString)")
         self.catalog = catalog
+        self.platformDirectory = platformDirectory
+        self.operationClock = operationClock
+        self.managementStore = managementStore
         let settingsStore = PluginSettingsStore(
             storageDirectory: platformDirectory
                 .appendingPathComponent("settings", isDirectory: true)
         )
+        self.settingsStore = settingsStore
+        let servicesBox = ProductionServiceRegistryBox()
+        self.servicesBox = servicesBox
         let environment = PluginActivationEnvironment(
             settings: settingsStore,
-            services: ProductionUnavailableServiceClients()
+            services: UnboundServiceClients(),
+            servicesProvider: { manifest, scope in servicesBox.clients(manifest: manifest, scope: scope) }
         )
         self.nativeManager = PluginLifecycleManager(
-            sessionID: try Self.hostSessionID(),
+            sessionID: sessionID,
             catalog: catalog,
             environment: environment,
-            makeInstance: { manifest in
-                // 预留注册点：当前生产应用未注册任何内置原生插件
-                // 模块工厂。后续任务注册真实模块后在此分发构造。
-                throw PluginError.invalidState(
-                    "未注册原生插件模块工厂：插件 \(manifest.id.rawValue)"
-                        + " 暂不支持进程内激活"
-                )
-            }
+            makeInstance: makeNativeInstance
         )
         let operations = OperationCoordinator(clock: operationClock)
+        self.nativeRouter = CommandRouter(
+            catalog: catalog, lifecycle: nativeManager, coordinator: operations,
+            sessionID: sessionID, settings: settingsStore
+        )
         self.externalCoordinator = ExternalPluginLifecycleCoordinator(
             catalog: catalog,
             operations: operations,
             makeSession: { pluginID in
-                try await ProductionExternalSessionFactory.makeSession(
-                    pluginID: pluginID,
-                    catalog: catalog,
-                    platformDirectory: platformDirectory
-                )
+                let session = try await ProductionExternalSessionFactory.makeSession(
+                    pluginID: pluginID, catalog: catalog, platformDirectory: platformDirectory, additionalEnvironment: processEnvironment)
+                let bridge = ExternalSettingsInboundBridge(pluginID: pluginID, store: settingsStore,
+                    routeOwner: { route in await settingsStore.pluginID(for: route) })
+                await bridge.registerHandlers(on: session)
+                return session
             }
         )
+        self.externalRouter = ExternalCommandRouter(
+            catalog: catalog, lifecycle: externalCoordinator, coordinator: operations
+        )
+        let externalCoordinator = self.externalCoordinator
+        servicesBox.makeExternalBridge = { pluginID in
+            ExternalServiceBridge(pluginID: pluginID, catalog: catalog, lifecycle: externalCoordinator, coordinator: operations)
+        }
+        servicesBox.activateProvider = { [weak self] pluginID in
+            guard let activate = await self?.activateThroughHost else { throw PluginError.invalidState("宿主已释放") }
+            try await activate(pluginID)
+        }
+        servicesBox.registry = ServiceRegistry(configuration: ServiceRegistryConfiguration(
+            sessionID: sessionID, catalog: catalog, leases: ServiceLeaseRegistry(nowMilliseconds: { operationClock.nowMilliseconds }),
+            operations: operations, operationIDFactory: { try CommandRouter.hostGeneratedOperationID() },
+            isProviderAvailable: { providerID in
+                guard let indexed = catalog.serviceProviding(for: providerID),
+                    let record = try? managementStore.record(for: indexed.pluginID) else { return false }
+                return record.enabledIntent
+            },
+            activateProviderPlugin: { [weak self] pluginID in
+                guard let self else { throw PluginError.invalidState("宿主已释放") }
+                if let activate = await self.activateThroughHost { try await activate(pluginID) }
+                return try await self.nativeManager.activateIfNeeded(pluginID: pluginID)
+            },
+            makeOperationContext: { identity, runtime, budget in
+                let base = try StaticOperationContext(identity: identity, runtime: runtime,
+                    remainingBudgetMs: budget, events: SilentOperationEvents(),
+                    capabilities: UnroutedCapabilityClient(), resources: UnroutedResourceAccess(), settings: OperationSettingsSnapshotCache(store: settingsStore))
+                return ProductionServiceOperationContext(base: base, clock: operationClock,
+                    deadline: operationClock.nowMilliseconds + budget)
+            },
+            accountPolicy: ProductionServiceAccountPolicy(catalog: catalog, store: managementStore)
+        ))
     }
 
-    /// 宿主会话标识（不透明 ID 格式的编译期常量）。
-    /// 构造失败向上传播至平台组装入口（组装失败返回 nil），
-    /// 不以强制解包掩盖生产装配路径；常量字符串满足不透明 ID
-    /// 规则（可见 ASCII、无路径分隔符、非空且长度受限）。
-    private static func hostSessionID() throws -> SessionID {
-        try SessionID("session-mactool-host")
+    func executeCommand(pluginID: PluginID, commandID: CommandID) async throws {
+        _ = try await executeCommand(pluginID: pluginID, commandID: commandID,
+            input: .object([:]), options: CallOptions(requestedTotalBudgetMs: 30_000))
+    }
+
+    func executeCommand(
+        pluginID: PluginID, commandID: CommandID, input: JSONValue, options: CallOptions
+    ) async throws -> JSONValue {
+        guard let manifest = catalog.manifest(for: pluginID),
+            catalog.command(for: commandID)?.pluginID == pluginID else {
+            throw PluginError.invalidState("命令归属与插件不匹配")
+        }
+        let call: any OperationCall<JSONValue>
+        switch manifest.execution {
+        case .inProcess:
+            call = try nativeRouter.dispatch(commandID: commandID, input: input, options: options)
+        case .process:
+            call = try externalRouter.dispatch(commandID: commandID, input: input, options: options)
+        case .declarative:
+            guard let definition = workflows[pluginID], let nodeExecutor = workflowNodeExecutor else {
+                throw PluginError.invalidState("工作流尚未激活")
+            }
+            let executor = WorkflowExecutor(nodeExecutor: nodeExecutor,
+                clock: ProductionPluginPlatformClock(monotonicClock: SystemMonotonicOperationClock()))
+            let declaredCommands = Set(definition.nodes.compactMap(\.command))
+            let record = try managementStore.record(for: pluginID)
+            let granted: Set<CommandID>
+            if case .object(let metadata)? = record?.configurationMetadata,
+               case .array(let values)? = metadata["workflowCommands"] {
+                granted = Set(values.compactMap { value in
+                    guard case .string(let raw) = value else { return nil }
+                    return try? CommandID(raw)
+                })
+            } else { granted = [] }
+            let authorized = declaredCommands.intersection(granted).filter {
+                catalog.command(for: $0)?.pluginID != pluginID
+            }
+            guard let contribution = catalog.command(for: commandID)?.contribution,
+                  contribution.inputSchema.validate(input).isEmpty else {
+                throw PluginError.invalidState("工作流命令输入不符合声明")
+            }
+            let result = await executor.run(definition: definition, input: input,
+                authorizedCommands: authorized,
+                options: WorkflowRunOptions(overallDeadlineMilliseconds: options.requestedTotalBudgetMs))
+            guard result.status == .succeeded, let output = result.output else {
+                throw PluginError(kind: result.failureCategory.flatMap { PlatformErrorKind(rawValue: $0.rawValue) } ?? .businessFailure,
+                    message: "工作流未成功完成")
+            }
+            guard contribution.outputSchema.validate(output).isEmpty else {
+                throw PluginError.invalidState("工作流命令输出不符合声明")
+            }
+            return output
+        }
+        return try await withTaskCancellationHandler {
+            try await call.result()
+        } onCancel: {
+            Task { _ = try? await call.cancel() }
+        }
     }
 
     /// 按执行方式激活插件（宿主核心入口；管理器 enable + 单飞激活幂等语义）。
     func activate(pluginID: PluginID, manifest: PluginManifest) async throws {
+        for contribution in manifest.contributions.settings {
+            let route = try SettingsRoute(contribution.route)
+            if let owner = await settingsStore.pluginID(for: route) {
+                guard owner == pluginID else { throw PluginError.invalidState("设置路由冲突") }
+            } else { try await settingsStore.register(pluginID: pluginID, contribution: contribution) }
+        }
         switch manifest.execution {
         case .inProcess:
-            _ = try await nativeManager.enable(pluginID: pluginID)
+            if nativeManager.state(for: pluginID) == .disabled {
+                _ = try await nativeManager.enable(pluginID: pluginID)
+            }
             _ = try await nativeManager.activateIfNeeded(pluginID: pluginID)
         case .process:
             try await externalCoordinator.enable(pluginID: pluginID)
             _ = try await externalCoordinator.activateIfNeeded(pluginID: pluginID)
-        case .declarative:
-            throw PluginError.invalidState(
-                "声明式插件执行器未接入（待 T43）：插件 \(pluginID.rawValue)"
-                    + " 暂不支持激活"
-            )
+            guard let health = await externalCoordinator.healthCheck(pluginID: pluginID), health.state == .active else {
+                try? await externalCoordinator.deactivate(pluginID: pluginID, reason: .update)
+                throw PluginError.dependencyUnavailable("插件启动后的健康检查失败")
+            }
+        case .declarative(let execution):
+            if let inline = execution.workflowInline {
+                workflows[pluginID] = inline
+            } else if let path = execution.workflowPath {
+                let directory = PluginPlatformPackageLayout.packageDirectory(
+                    platformDirectory: platformDirectory, pluginID: pluginID, version: manifest.version)
+                let backend = DirectoryPackageFileSystemBackend(rootURL: directory)
+                let json = try StrictJSON.parse(backend.readPackageFileBytes(relativePath: path))
+                workflows[pluginID] = try WorkflowDefinition(json: json, path: .root)
+            }
         }
     }
 
@@ -129,16 +231,14 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
         }
         switch manifest.execution {
         case .inProcess:
-            _ = try await nativeManager.deactivate(
-                pluginID: pluginID, reason: reason
-            )
+            let stopped = try await nativeManager.deactivate(pluginID: pluginID, reason: reason)
+            guard !stopped.isQuarantined else { throw PluginError.invalidState("原生插件清理残留，需要重启") }
         case .process:
             _ = try await externalCoordinator.deactivate(
                 pluginID: pluginID, reason: reason
             )
         case .declarative:
-            // 声明式插件从未激活（激活恒拒绝），无停用对象，幂等。
-            break
+            workflows.removeValue(forKey: pluginID)
         }
     }
 }
@@ -153,7 +253,8 @@ private enum ProductionExternalSessionFactory {
     static func makeSession(
         pluginID: PluginID,
         catalog: PluginCatalog,
-        platformDirectory: URL
+        platformDirectory: URL,
+        additionalEnvironment: [String: String] = [:]
     ) async throws -> any ExternalPluginSessionProtocol {
         guard let manifest = catalog.manifest(for: pluginID) else {
             throw PluginError.invalidState(
@@ -179,11 +280,18 @@ private enum ProductionExternalSessionFactory {
         for component in entrypoint.split(separator: "/") {
             executableURL = executableURL.appendingPathComponent(String(component))
         }
+        var environment = ExternalProcessSpec.makeMinimalEnvironment()
+        environment["MACTOOL_PLUGIN_DATA_ROOT"] = platformDirectory.appendingPathComponent("plugins", isDirectory: true)
+            .appendingPathComponent(pluginID.rawValue, isDirectory: true).path
+        let tombstone = platformDirectory.appendingPathComponent("purged-plugins", isDirectory: true)
+            .appendingPathComponent(pluginID.rawValue)
+        environment["MACTOOL_PLUGIN_ALLOW_LEGACY_IMPORT"] = FileManager.default.fileExists(atPath: tombstone.path) ? "0" : "1"
+        environment.merge(additionalEnvironment) { _, supplied in supplied }
         let spec = try ExternalProcessSpec(
             executableURL: executableURL,
             arguments: [],
             workingDirectoryURL: packageDirectory,
-            environment: ExternalProcessSpec.makeMinimalEnvironment()
+            environment: environment
         )
         let stderrBuffer = try BoundedStderrBuffer(byteLimit: 256 * 1024)
         let launch = try await FoundationProcessLauncher().launch(

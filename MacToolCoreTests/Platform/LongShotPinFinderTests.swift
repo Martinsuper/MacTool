@@ -1,20 +1,5 @@
-//
-// LongShotPinFinderTests.swift
-// MacTool 插件平台 · MacToolPlatformTests
-//
-// T50 长截图拼接 / 钉图登记 / Finder 批量工具单元测试：
-// - 拼接全表：重叠去重、间隙定位、不一致行段定位、单帧退化、
-//   负偏移 / 零高 / 非单调 / 重复标识 / 溢出校验；
-// - 钉图：登记序号与列表序、取消与序号不复用、双上限拒绝不驱逐、
-//   快照往返全等、损坏数据拒绝且现状不变、超限恢复拒绝；
-// - Finder：三动作全成功、部分失败独立汇总且不回显路径、
-//   未知类别失败、取消中途剩余项不再触达缝隙、去重与空批次、
-//   相对路径引用校验；
-// - 全部经假动作缝隙与任务屏障驱动，无真实睡眠、无真实文件
-//   移动/删除；取消用例以资源计数归零收尾。
-//
-
 import CoreTypes
+import FeaturePlugins
 import Foundation
 import PluginKernel
 import PluginSDK

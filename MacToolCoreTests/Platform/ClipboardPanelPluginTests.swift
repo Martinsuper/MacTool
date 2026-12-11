@@ -1,24 +1,5 @@
-//
-// ClipboardPanelPluginTests.swift
-// MacTool 插件平台 · MacToolPlatformTests
-//
-// T47 剪贴板面板插件单元测试（docs/plugin-implementation-tasks.md T47）：
-// - 采集：开启时新快照入存储且变更计数不变不重复记录、关闭采集
-//   设置时不订阅、停用后推送零记录且存储数据保留、内容去重时
-//   收藏标记保留；
-// - 粘贴：条目存在时写入缝隙收到整表格式集、不存在 / 畸形结构化
-//   拒绝且写入零调用、收藏标记不影响粘贴内容；
-// - 归档进出口与 T46 往返一致、导入模式语义（整替 / 合并）、模式
-//   参数显式必填、非法 Base64 拒绝且现状不变；
-// - 迟到隔离：面板关闭后在途搜索结果丢弃计数、代次切换后旧粘贴
-//   不写入剪贴板；
-// - 清单 ManifestValidator 通过、菜单贡献引用一致、设置 schema
-//   缺省与非法值拒绝；结尾资源计数归零。
-// 全部经假观察 / 假写入 / 假呈现缝隙与 VirtualClock 驱动：手动推送
-// 快照、不使用真实剪贴板读写与真实等待。
-//
-
 import CoreTypes
+import FeaturePlugins
 import Foundation
 import PluginKernel
 import PluginSDK

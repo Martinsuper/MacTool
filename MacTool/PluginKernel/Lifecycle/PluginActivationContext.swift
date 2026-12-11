@@ -28,16 +28,20 @@ public struct PluginActivationEnvironment: Sendable {
     public let nativeLifecycleProvider:
         (@MainActor @Sendable (PluginManifest) -> (any NativeLifecycleAccess)?)?
 
+    public let servicesProvider: (@MainActor @Sendable (PluginManifest, ManagedPluginScope) -> any ServiceClients)?
+
     /// 公开构造。
     public init(
         settings: any SettingsAccess,
         services: any ServiceClients,
+        servicesProvider: (@MainActor @Sendable (PluginManifest, ManagedPluginScope) -> any ServiceClients)? = nil,
         nativeLifecycleProvider: (@MainActor @Sendable (PluginManifest) -> (
             any NativeLifecycleAccess
         )?)? = nil
     ) {
         self.settings = settings
         self.services = services
+        self.servicesProvider = servicesProvider
         self.nativeLifecycleProvider = nativeLifecycleProvider
     }
 }

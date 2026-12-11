@@ -82,9 +82,13 @@ public actor PluginPlatformHost {
     let activator: any PluginPlatformActivator
     let diagnostics: any PluginPlatformDiagnosticsSink
     private let clock: any PluginPlatformClock
+    private let builtInManifests: [PluginID: PluginManifest]
+    private let recoverUpdates: @Sendable () async throws -> Void
 
     /// 已关闭标记：关闭开始后 bootstrap 不再激活任何插件。
     var isShutdown = false
+    let lifecycleLocks = PluginInstallKeyedLock()
+    var maintenancePlugins: Set<PluginID> = []
     /// 已缓存的启动报告（bootstrap 幂等返回同一报告）。
     private var cachedBootstrapReport: PluginPlatformBootstrapReport?
     /// 在途启动任务（并发 bootstrap 单飞合并）。
@@ -110,7 +114,9 @@ public actor PluginPlatformHost {
         verificationMode: PackageVerificationMode,
         activator: any PluginPlatformActivator,
         diagnostics: any PluginPlatformDiagnosticsSink,
-        clock: any PluginPlatformClock
+        clock: any PluginPlatformClock,
+        builtInManifests: [PluginManifest] = [],
+        recoverUpdates: @escaping @Sendable () async throws -> Void = {}
     ) {
         self.platformDirectory = platformDirectory
         self.catalog = catalog
@@ -121,6 +127,12 @@ public actor PluginPlatformHost {
         self.activator = activator
         self.diagnostics = diagnostics
         self.clock = clock
+        self.builtInManifests = Dictionary(uniqueKeysWithValues: builtInManifests.map { ($0.id, $0) })
+        self.recoverUpdates = recoverUpdates
+    }
+
+    func dependencyResolverPlan(enabledPluginIDs: [PluginID]) throws -> DependencyResolutionPlan {
+        try dependencyResolver.plan(enabledPluginIDs: enabledPluginIDs)
     }
 
     // MARK: - 启动组装
@@ -159,7 +171,9 @@ public actor PluginPlatformHost {
         // ① 管理记录：损坏/读失败降级为空集并记录诊断，绝不抛错。
         let records: [ManagedPluginRecord]
         do {
-            records = try managementStore.load()
+            _ = try managementStore.load()
+            try await recoverUpdates()
+            records = try managementStore.allRecords()
         } catch {
             let category = managementCorruptionCategory(of: error)
             diagnostics.record(PluginPlatformDiagnosticEvent(
@@ -183,6 +197,10 @@ public actor PluginPlatformHost {
 
         // ② 停用意图：不定位包、不核验、不激活（用户意图，非故障）。
         for record in records where !record.enabledIntent {
+            // Disabled plugins still contribute static descriptions and settings.
+            if let manifest = loadVerifiedManifest(for: record, skipped: &skipped) {
+                try? catalog.register(manifest)
+            }
             skipped.append(PluginPlatformSkippedPlugin(
                 pluginID: record.pluginID, category: .disabledByUserIntent
             ))
@@ -205,7 +223,9 @@ public actor PluginPlatformHost {
                 continue
             }
             do {
-                try catalog.register(manifest)
+                if let existing = catalog.manifest(for: manifest.id) {
+                    guard existing == manifest else { throw PluginError.invalidState("目录清单与已恢复版本不一致") }
+                } else { try catalog.register(manifest) }
                 registeredPluginIDs.append(record.pluginID)
             } catch {
                 let category = Self.errorCategory(of: error)
@@ -302,6 +322,9 @@ public actor PluginPlatformHost {
         skipped: inout [PluginPlatformSkippedPlugin]
     ) -> PluginManifest? {
         let pluginID = record.pluginID
+        if let manifest = builtInManifests[pluginID], manifest.version == record.activeVersion {
+            return manifest
+        }
         let packageDirectory = PluginPlatformPackageLayout.packageDirectory(
             platformDirectory: platformDirectory,
             pluginID: pluginID,

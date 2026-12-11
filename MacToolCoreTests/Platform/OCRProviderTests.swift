@@ -1,26 +1,8 @@
-//
-// OCRProviderTests.swift
-// MacTool 插件平台 · MacToolPlatformTests
-//
-// T51 首个 OCR Provider 单元测试（docs/plugin-implementation-tasks.md
-// T51；冻结契约 T29-01、清单 T29-04）：
-// - 坐标换算核心：全部 8 个方向 × 双坐标空间换算表（方向 5–8
-//   像素宽高互换断言、归一化 y' = 1 − (y + h)）；
-// - Provider 本体：假后端块/行组装与并集矩形、置信度透传（含 nil）、
-//   空结果合法、语言/模式透传、取消在触达后端前生效；
-// - 结构化拒绝：越界/非有限/负宽高原始观测、空块、置信度越界均
-//   拒绝且不产出部分结果；后端错误类别确定且不回显正文标记；
-// - 响应 JSON 对 T29 冻结 response schema 校验通过并可往返；
-// - T29 规范向量请求可被 Provider 接受（烟雾路径）；结尾资源计数归零。
-//
-// 自动测试默认离线：识别后端为假实现，严禁真实图像识别，
-// 无真实 Task.sleep、无轮询。
-//
-
 import CoreTypes
 import Foundation
 import PlatformServices
 import PluginSDK
+import ProviderPlugins
 import ServiceContracts
 import XCTest
 

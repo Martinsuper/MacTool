@@ -724,7 +724,12 @@ final class PluginMenuCommandInvocationTests: XCTestCase {
             backend: InMemoryPluginManagementBackend(),
             clock: T40OperationClock(clock: clock)
         )
-        _ = try store.save(records: records)
+        let suppliedIDs = Set(records.map(\.pluginID))
+        let registeredRecords = try catalog.allManifests.filter { !suppliedIDs.contains($0.id) }.map {
+            try ManagedPluginRecord(pluginID: $0.id, activeVersion: $0.version, enabledIntent: true,
+                grantedCapabilities: [], configurationMetadata: .object([:]), updatedAtMilliseconds: 0)
+        }
+        _ = try store.save(records: records + registeredRecords)
         let diagnostics = T40RecordingDiagnostics()
         let host = PluginPlatformHost(
             platformDirectory: storage.rootDirectoryURL

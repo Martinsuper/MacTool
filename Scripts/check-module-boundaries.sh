@@ -49,15 +49,20 @@ self_test_mode = ARGV.delete("--self-test")
 
 MODULES = %w[
   CoreTypes ServiceContracts PluginSDK PluginKernel
-  PluginUI PlatformServices ExtensionTransport
+  PluginUI PlatformServices ExtensionTransport FeaturePlugins ProviderPlugins
 ].freeze
 
 # 真实配置中预期的依赖边（不含传递依赖）；同时作为模块间 import 的允许集。
 EXPECTED_DEPS = {
+  "MacTool" => %w[PluginKernel PluginSDK PlatformServices ExtensionTransport CoreTypes ServiceContracts PluginUI],
+  "NativeFeatureContracts" => ["PluginSDK"],
+  "NativeFeatureRuntime" => %w[PluginSDK ExtensionTransport NativeFeatureContracts],
   "CoreTypes" => [],
   "ServiceContracts" => ["CoreTypes"],
   "PluginSDK" => ["ServiceContracts", "CoreTypes"],
   "PluginKernel" => ["PluginSDK"],
+  "ProviderPlugins" => ["PluginSDK"],
+  "FeaturePlugins" => ["PluginSDK"],
   "PluginUI" => ["PluginSDK"],
   "PlatformServices" => ["PluginSDK"],
   "ExtensionTransport" => ["PluginSDK"],
@@ -176,6 +181,11 @@ end
 
 def check_sources(base)
   errors = []
+  %w[PluginKernel/BusinessPlugins PluginKernel/ClipboardDomain PluginKernel/ScreenshotSession PluginKernel/ScreenshotEditor PlatformServices/Providers].each do |path|
+    if File.directory?(File.join(base, "MacTool", path))
+      errors << "边界错误：业务实现不得放在基础模块 #{path}"
+    end
+  end
   MODULES.each do |mod|
     dir = File.join(base, "MacTool", mod)
     unless File.directory?(dir)
@@ -199,6 +209,17 @@ def check_sources(base)
           errors << "边界错误：模块 #{mod} 导入了未声明的平台模块 #{imp}"
         end
       end
+    end
+  end
+  host_dir = File.join(base, "MacTool", "App")
+  forbidden = %w[FeaturePlugins ProviderPlugins NativeFeatureRuntime NativeFeatureContracts]
+  scan_imports(host_dir).each do |imp|
+    errors << "边界错误：空宿主不得导入业务模块 #{imp}" if forbidden.include?(imp)
+  end
+  Dir.glob(File.join(host_dir, "**", "*.swift")).each do |path|
+    code = strip_code(File.read(path))
+    if code.match?(/\b(ClipboardController|ScreenshotController|LauncherController|ScrollController|BuiltInFeatureComposition)\b/)
+      errors << "边界错误：空宿主不得引用业务 Controller：#{path}"
     end
   end
   errors
@@ -366,6 +387,7 @@ end
 def copy_fixture(src_root, dst)
   FileUtils.cp_r(File.join(src_root, "MacTool"), File.join(dst, "MacTool"))
   FileUtils.cp(File.join(src_root, "project.yml"), dst)
+  FileUtils.cp_r(File.join(src_root, "Plugins"), File.join(dst, "Plugins")) if File.directory?(File.join(src_root, "Plugins"))
 end
 
 def append(path, text)
@@ -453,6 +475,18 @@ def self_test(root)
 
   # 负例：每个用例使用独立干净副本，并核对报告的违规原因。
   negatives = [
+    ["宿主重新依赖业务库",
+     ->(t) { edit_yaml(t) { |targets| targets["MacTool"]["dependencies"] << {"target" => "NativeFeatureRuntime"} } },
+     ["target MacTool", "与依赖图不符"]],
+    ["宿主重新引用截图 Controller",
+     ->(t) { append(File.join(t, "MacTool", "App", "MacToolAppDelegate.swift"), "\nlet invalidBusiness: ScreenshotController? = nil\n") },
+     ["空宿主不得引用业务 Controller"]],
+    ["业务插件放回 PluginKernel",
+     ->(t) { FileUtils.mkdir_p(File.join(t, "MacTool", "PluginKernel", "BusinessPlugins")) },
+     ["业务实现不得放在基础模块", "PluginKernel/BusinessPlugins"]],
+    ["FeaturePlugins 越级导入 PluginKernel",
+     ->(t) { append(File.join(t, "MacTool", "FeaturePlugins", "HostedFeaturePlugin.swift"), "\nimport PluginKernel\n") },
+     ["模块 FeaturePlugins", "未声明的平台模块 PluginKernel"]],
     # 回归 1：同一行分号分隔的第二个 import。
     ["CoreTypes 同一行分号分隔导入 AppKit",
      ->(t) { append(File.join(t, "MacTool", "CoreTypes", "CoreTypes.swift"),

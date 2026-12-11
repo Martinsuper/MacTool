@@ -49,10 +49,14 @@ jobs:
           xcodebuild -version
           brew install xcodegen
           xcodegen generate --spec project.yml
+          MACTOOL_PLUGIN_DERIVED_DATA="$GITHUB_WORKSPACE/DerivedData" Scripts/build-native-plugins.sh --debug
+          TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PACKAGES="$GITHUB_WORKSPACE/dist/native-plugins" \
+          TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PRODUCTS="$GITHUB_WORKSPACE/DerivedData/Build/Products/Debug" \
           xcodebuild -project MacTool.xcodeproj -scheme MacTool \
             -destination 'platform=macOS' -derivedDataPath ./DerivedData \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" \
-            -parallel-testing-enabled NO -only-testing:MacToolCoreTests test
+            -parallel-testing-enabled NO -only-testing:MacToolCoreTests -only-testing:NativeFeatureRuntimeTests test
+          Scripts/check-clean-host.sh DerivedData/Build/Products/Debug/MacTool.app
       # T01：插件平台模块边界检查（含负例自验证），必须在生成工程后执行，
       # 因为依赖 project.yml 与当前仓库状态一致。
       - name: Check module boundaries

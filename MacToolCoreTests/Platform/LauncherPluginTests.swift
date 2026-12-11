@@ -1,21 +1,5 @@
-//
-// LauncherPluginTests.swift
-// MacTool 插件平台 · MacToolPlatformTests
-//
-// T44 启动器插件单元测试（docs/plugin-implementation-tasks.md T44）：
-// - 搜索：四层质量排序、归一化、空查询最近序（有/无记录）、运行中
-//   范围过滤、模糊开关、上限截断、确定性重复查询全等；
-// - 启动：bundle 与进程双目标激活回快照、未知目标结构化拒绝且后端
-//   零激活、畸形目标拒绝、后端失败透传、重复触发与首次一致；
-// - 前台查询（含空情形）；设置缺省与非法值拒绝（后端零调用）；
-// - 清单工厂过 ManifestValidator 全量校验、菜单快照构建器可消费、
-//   模块注册后经记录的真实 Handler（测试替身上下文）可调用搜索；
-// - 生命周期：激活仅记录运行身份，停用幂等且不持有跨代次状态。
-// 全部经假目录后端驱动，严禁真实应用查询/激活与真实 Task.sleep；
-// 结尾以 ResourceCounter 断言资源计数归零。
-//
-
 import CoreTypes
+import FeaturePlugins
 import Foundation
 import PluginKernel
 import PluginSDK

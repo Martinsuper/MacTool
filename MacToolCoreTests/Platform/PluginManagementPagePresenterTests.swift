@@ -307,6 +307,7 @@ final class PluginManagementPagePresenterTests: XCTestCase {
         try await barrier.waitForArrivals(1, at: "t42-action")
         let inFlight = await presenter.isActionInFlight
         XCTAssertTrue(inFlight)
+        XCTAssertEqual(presenter.currentAction, .enable(entry.pluginID))
 
         // 并发新动作被拒绝：返回 false 且处理协议零调用。
         let rejected = await presenter.disable(pluginID: entry.pluginID)
@@ -528,6 +529,37 @@ final class PluginManagementPagePresenterTests: XCTestCase {
         XCTAssertEqual(category, .permissionDenied)
         XCTAssertFalse(String(describing: state).contains("不应回显"))
         assertNoLeaks(counter)
+    }
+
+    func testRetryAfterCommittedEnableUsesActivationAndClearsError() async throws {
+        let handler = T42FakeHandler()
+        let entry = try t42Entry(id: "com.example.retry")
+        handler.currentEntries = [entry]
+        let presenter = PluginManagementPagePresenter(handler: handler)
+        await presenter.load()
+        // The host committed intent, but the process did not start.
+        handler.currentEntries = [try t42Entry(id: "com.example.retry", enabled: true)]
+        handler.setActionError(PluginError.deadlineExceeded("private diagnostic"), forMethod: "enable")
+        let enabled = await presenter.enable(pluginID: entry.id)
+        XCTAssertFalse(enabled)
+        XCTAssertTrue(presenter.entries[0].enabledIntent)
+        XCTAssertEqual(presenter.failedPluginID, entry.id)
+        await presenter.retry()
+        XCTAssertEqual(handler.callCount("activate"), 1)
+        XCTAssertNil(presenter.actionErrorCategory)
+        XCTAssertNil(presenter.currentAction)
+    }
+
+    func testCancelledInstallHasNoSuccessOrErrorBanner() async {
+        let handler = T42FakeHandler()
+        let presenter = PluginManagementPagePresenter(handler: handler)
+        await presenter.load()
+        handler.setActionError(CancellationError(), forMethod: "install-placeholder")
+        let installed = await presenter.installPlaceholder()
+        XCTAssertFalse(installed)
+        XCTAssertNil(presenter.notice)
+        XCTAssertNil(presenter.actionErrorCategory)
+        XCTAssertFalse(presenter.isActionInFlight)
     }
 
     /// 动作成功自动刷新列表：条目变更经刷新反映，错误清除。

@@ -701,7 +701,7 @@ final class PluginPlatformHostTests: XCTestCase {
             report.skipCategory(for: try PluginID(disabledID)),
             .disabledByUserIntent
         )
-        XCTAssertEqual(fixture.verifier.verifiedOrder, [enabledID])
+        XCTAssertEqual(fixture.verifier.verifiedOrder, [disabledID, enabledID])
         XCTAssertEqual(fixture.activator.activatedOrder, [enabledID])
 
         _ = await fixture.host.shutdown(deadlineMilliseconds: 1_000)

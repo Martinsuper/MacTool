@@ -283,6 +283,11 @@ public final class PluginUpdateTransaction: @unchecked Sendable {
         let declaredOld = Set(oldManifest.capabilities.map(\.id))
         let declaredNew = Set(candidateManifest.capabilities.map(\.id))
         let hadNewCapabilities = !declaredNew.subtracting(declaredOld).isEmpty
+        // A workflow file can change without changing its manifest path. Renew
+        // node-command consent after every declarative update.
+        let renewWorkflowConsent: Bool
+        if case .declarative = candidateManifest.execution { renewWorkflowConsent = true }
+        else { renewWorkflowConsent = false }
 
         // 新记录意图归一化：活动版本取候选版本；配置元数据与模式
         // 版本取迁移结果；启用意图/授权按新增能力规则归一化。
@@ -293,7 +298,7 @@ public final class PluginUpdateTransaction: @unchecked Sendable {
             try ManagedPluginRecord(
                 pluginID: pluginID,
                 activeVersion: candidateManifest.version,
-                enabledIntent: hadNewCapabilities ? false : oldRecord.enabledIntent,
+                enabledIntent: (hadNewCapabilities || renewWorkflowConsent) ? false : oldRecord.enabledIntent,
                 grantedCapabilities: hadNewCapabilities
                     ? oldRecord.grantedCapabilities.intersection(declaredNew)
                     : oldRecord.grantedCapabilities,

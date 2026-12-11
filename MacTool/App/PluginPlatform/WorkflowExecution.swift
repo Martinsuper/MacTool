@@ -1,32 +1,5 @@
-//
-// WorkflowExecution.swift
-// MacTool App · PluginPlatform（应用组装面，不引用任何业务 Controller）
-//
-// 声明式工作流执行接线（T43）：把内核 WorkflowExecutor 的节点执行缝隙
-// （WorkflowNodeExecuting）接到宿主既有命令入口——单插件定位 +
-// 按需激活 + T40 invokeCommand 链路（只读消费既有公开面：
-// PluginCatalog.command(for:) 查询归属、PluginPlatformHost
-// .invokeCommand 完成激活与命令分发），不改既有文件、不改对象图持有
-// 关系；工厂入口为 ProductionPluginPlatform 的增量扩展
-// makeWorkflowExecutor()（与 T41/T42 增量工厂同口径）。
-//
-// 授权口径冻结：WorkflowExecutor.run 的 authorizedCommands 必须由
-// 宿主装配侧按「调用方声明 ∩ 宿主授予」交集计算后传入（见
-// WorkflowCommandAuthorization）；节点命令不在集内即以
-// permissionDenied 失败且绝不调用执行缝隙（非授权不继承，调用方
-// 不得借工作流放大授权）。调用方声明取自声明式插件清单的 commands
-// 贡献集合，宿主授予取自宿主策略的授予集合；任一侧缺失即不在集内。
-//
-// 诚实边界：既有 invokeCommand 链路（PluginPlatformHost
-// .invokeCommand → PluginPlatformActivator.executeCommand
-// (pluginID:commandID:)）尚无参数/输出面——生产激活器亦未实现
-// 该执行面（缺省即 dependencyUnavailable）。故本适配器在完成归属
-// 查询与激活/命令路径调用后，以 dependencyUnavailable 结构化
-// 失败表达“输出通道未接入”，绝不以空值冒充节点输出；待命令路由
-// 补齐 JSONValue 参数/输出通道后，只需替换本适配器内部实现。
-//
-// 本文件导入平台模块（PluginKernel / PluginSDK），属 App 接线层
-// 允许范围；不导入 SwiftUI/AppKit，不新增窗口，不改 AppDelegate。
+// Workflow nodes forward parameters, budgets, cancellation and actual results
+// through the same host command entry used by menus and tool pages.
 
 import Foundation
 import PluginKernel
@@ -56,7 +29,7 @@ enum WorkflowCommandAuthorization {
 /// 期间以 dependencyUnavailable 结构化失败（见文件头诚实边界）。
 final class HostWorkflowNodeExecutor: WorkflowNodeExecuting, @unchecked Sendable {
     /// 宿主组装核心（与生产对象图同实例）。
-    private let host: PluginPlatformHost
+    private weak var host: PluginPlatformHost?
     /// 描述目录（归属查询）。
     private let catalog: PluginCatalog
 
@@ -76,18 +49,17 @@ final class HostWorkflowNodeExecutor: WorkflowNodeExecuting, @unchecked Sendable
         params: [String: JSONValue],
         context: WorkflowNodeExecutionContext
     ) async throws -> JSONValue {
+        guard let host else { throw PluginError.invalidState("宿主已释放") }
         guard catalog.command(for: commandID) != nil else {
             throw PluginError.invalidState(
                 "工作流节点命令未在描述目录登记：\(commandID.rawValue)"
             )
         }
-        // 单插件定位 + 按需激活 + 命令入口（T40 链路，只读消费）。
-        try await host.invokeCommand(commandID: commandID)
-        throw PluginError.dependencyUnavailable(
-            "工作流节点输出通道未接入：命令 \(commandID.rawValue)"
-                + "（宿主 invokeCommand 链路尚无参数/输出面，"
-                + "待命令路由补齐 JSONValue 通道后替换本适配器）"
+        let options = try CallOptions(
+            requestedTotalBudgetMs: min(30_000, context.remainingOverallMilliseconds ?? 30_000),
+            sessionConcurrencyKey: context.workflowID
         )
+        return try await host.invokeCommand(commandID: commandID, input: .object(params), options: options)
     }
 }
 

@@ -1,20 +1,18 @@
+---
 name: MacTool
 options:
   bundleIdPrefix: com.mactool
   deploymentTarget:
-    macOS: "14.0"
+    macOS: '14.0'
   createIntermediateGroups: true
   groupSortPosition: top
-
 settings:
   base:
-    SWIFT_VERSION: "5"
-    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    SWIFT_VERSION: '5'
+    MACOSX_DEPLOYMENT_TARGET: '14.0'
     PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacTool
-    # 1.1.1 补丁版；tag v1.1.1 与该值逐字匹配（见 Scripts/verify-release-version.sh）。
-    MARKETING_VERSION: "1.1.1"
-    CURRENT_PROJECT_VERSION: "10"
-    # Debug 保持可调试（不启用 Hardened Runtime），Release 在下方单独开启。
+    MARKETING_VERSION: 2.0.0
+    CURRENT_PROJECT_VERSION: '11'
     ENABLE_HARDENED_RUNTIME: false
     ENABLE_USER_SCRIPT_SANDBOXING: false
     DEAD_CODE_STRIPPING: true
@@ -22,11 +20,8 @@ settings:
     SWIFT_EMIT_LOC_STRINGS: true
   configs:
     Release:
-      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: NO
-      # 发布包必须启用 Hardened Runtime，与 Scripts/sign-release.sh 的
-      # `codesign --options runtime` 保持一致。
+      CODE_SIGN_INJECT_BASE_ENTITLEMENTS: false
       ENABLE_HARDENED_RUNTIME: true
-
 targets:
   MacTool:
     type: application
@@ -42,218 +37,421 @@ targets:
         LSMinimumSystemVersion: "$(MACOSX_DEPLOYMENT_TARGET)"
         NSHumanReadableCopyright: "© 2026 MacTool. All rights reserved."
         NSPrincipalClass: NSApplication
-        NSAppleEventsUsageDescription: MacTool 需要访问 Finder 中当前选中的文件，以便按你的操作钉住图片或上传文件。
-    entitlements:
-      path: MacTool/App/MacTool.entitlements
-      properties:
-        com.apple.security.automation.apple-events: true
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: MacToolIcon
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.utilities
     sources:
-      - path: MacTool/App
-      - path: MacTool/Shared
-      - path: MacTool/Features/Clipboard
-      - path: MacTool/Features/Launcher
-      - path: MacTool/Features/Scroll
-      - path: MacTool/Features/Screenshot
+    - path: MacTool/App
     dependencies:
-      - target: PluginKernel
-      - target: PluginSDK
-      - target: PlatformServices
-      - target: ExtensionTransport
-      - target: CoreTypes
-      - target: ServiceContracts
-      - target: PluginUI
+    - target: PluginKernel
+    - target: PluginSDK
+    - target: PlatformServices
+    - target: ExtensionTransport
+    - target: CoreTypes
+    - target: ServiceContracts
+    - target: PluginUI
   MacToolUITests:
     type: bundle.ui-testing
     platform: macOS
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolUITests
-        GENERATE_INFOPLIST_FILE: YES
+        GENERATE_INFOPLIST_FILE: true
+        TEST_TARGET_NAME: MacToolNativeFeatureTestHost
     sources:
-      - path: MacToolUITests
+    - path: MacToolUITests
     dependencies:
-      - target: MacTool
+    - target: MacToolNativeFeatureTestHost
   MacToolCoreTests:
     type: bundle.unit-test
     platform: macOS
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolCoreTests
-        GENERATE_INFOPLIST_FILE: YES
+        GENERATE_INFOPLIST_FILE: true
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/MacTool.app/Contents/MacOS/MacTool"
         BUNDLE_LOADER: "$(TEST_HOST)"
     sources:
-      - path: MacToolCoreTests
-        excludes:
-          - Platform/**
+    - path: MacToolCoreTests
+      excludes:
+      - Platform/**
+    - path: MacToolCoreTests/Platform/TestKit
+    - path: MacToolCoreTests/Platform/SamplePlugins/TextTools
+    - path: MacToolCoreTests/Platform/SamplePlugins/TextToolsExternal
     dependencies:
-      - target: MacTool
-
-  # ---- 插件平台模块（T01）----
-  # 依赖图（docs/plugin-architecture.md 第 11 节，单向）：
-  #   CoreTypes ← ServiceContracts ← PluginSDK ← {PluginKernel, PluginUI,
-  #   PlatformServices, ExtensionTransport}
-  # 全部为静态库；SDK 链不使用 AppKit/SwiftUI；PluginUI 允许 AppKit/SwiftUI，
-  # PlatformServices 允许 AppKit 用于系统适配（不承载 SwiftUI 业务界面）。
+    - target: MacTool
+    - target: NativeFeatureContracts
   CoreTypes:
     type: library.static
     platform: macOS
     sources:
-      - path: MacTool/CoreTypes
+    - path: MacTool/CoreTypes
   ServiceContracts:
     type: library.static
     platform: macOS
     sources:
-      - path: MacTool/ServiceContracts
+    - path: MacTool/ServiceContracts
     dependencies:
-      - target: CoreTypes
+    - target: CoreTypes
   PluginSDK:
     type: library.static
     platform: macOS
     sources:
-      - path: MacTool/PluginSDK
+    - path: MacTool/PluginSDK
     dependencies:
-      - target: ServiceContracts
-      - target: CoreTypes
+    - target: ServiceContracts
+    - target: CoreTypes
   PluginKernel:
     type: library.static
     platform: macOS
     sources:
-      - path: MacTool/PluginKernel
+    - path: MacTool/PluginKernel
     dependencies:
-      - target: PluginSDK
+    - target: PluginSDK
+  ProviderPlugins:
+    type: library.static
+    platform: macOS
+    sources:
+    - path: MacTool/ProviderPlugins
+    dependencies:
+    - target: PluginSDK
+  FeaturePlugins:
+    type: library.static
+    platform: macOS
+    sources:
+    - path: MacTool/FeaturePlugins
+    dependencies:
+    - target: PluginSDK
   PluginUI:
     type: library.static
     platform: macOS
     sources:
-      - path: MacTool/PluginUI
+    - path: MacTool/PluginUI
     dependencies:
-      - target: PluginSDK
+    - target: PluginSDK
   PlatformServices:
     type: library.static
     platform: macOS
     sources:
-      - path: MacTool/PlatformServices
+    - path: MacTool/PlatformServices
     dependencies:
-      - target: PluginSDK
+    - target: PluginSDK
   ExtensionTransport:
     type: library.static
     platform: macOS
     sources:
-      - path: MacTool/ExtensionTransport
+    - path: MacTool/ExtensionTransport
     dependencies:
-      - target: PluginSDK
-
-  # 独立测试入口：不依赖 MacTool 应用宿主（无 TEST_HOST/BUNDLE_LOADER），
-  # 源码位于 MacToolCoreTests/Platform，并已从 MacToolCoreTests 排除避免重复编译。
+    - target: PluginSDK
   MacToolPlatformTests:
     type: bundle.unit-test
     platform: macOS
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolPlatformTests
-        GENERATE_INFOPLIST_FILE: YES
+        GENERATE_INFOPLIST_FILE: true
     sources:
-      - path: MacToolCoreTests/Platform
-        excludes:
-          - PackageToolCommandTests.swift
-          - PackageToolDevSessionTests.swift
-          - ComplianceRunnerTests.swift
+    - path: MacToolCoreTests/Platform
+      excludes:
+      - PackageToolCommandTests.swift
+      - PackageToolDevSessionTests.swift
+      - ComplianceRunnerTests.swift
     dependencies:
-      - target: CoreTypes
-      - target: ServiceContracts
-      - target: PluginSDK
-      - target: PluginKernel
-      - target: PluginUI
-      - target: PlatformServices
-      - target: ExtensionTransport
-
-  # 独立开发宿主（T35）：独立 bundle ID 与生成式 Info.plist（LSUIElement
-  # 菜单栏形态）；默认只装配假系统能力面，真实系统能力后端不在此装配。
+    - target: CoreTypes
+    - target: ServiceContracts
+    - target: PluginSDK
+    - target: PluginKernel
+    - target: FeaturePlugins
+    - target: ProviderPlugins
+    - target: PluginUI
+    - target: PlatformServices
+    - target: ExtensionTransport
   MacToolDevHost:
     type: application
     platform: macOS
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolDevHost
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_LSUIElement: YES
+        GENERATE_INFOPLIST_FILE: true
+        INFOPLIST_KEY_LSUIElement: true
         INFOPLIST_KEY_CFBundleName: MacToolDevHost
         INFOPLIST_KEY_CFBundleDisplayName: MacToolDevHost
     sources:
-      - path: MacToolDevHost
+    - path: MacToolDevHost
     dependencies:
-      - target: PlatformServices
-      - target: PluginKernel
-      - target: PluginSDK
-      - target: CoreTypes
-      - target: ServiceContracts
-
-  # 创建校验与打包工具（T36）：纯控制台 application 承载（XcodeGen 2.46
-  # 不支持 command-line-tool 类型），入口为无窗口 main，不导入 AppKit。
+    - target: PlatformServices
+    - target: PluginKernel
+    - target: FeaturePlugins
+    - target: ProviderPlugins
+    - target: PluginSDK
+    - target: CoreTypes
+    - target: ServiceContracts
   MacToolPluginTool:
     type: application
     platform: macOS
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolPluginTool
-        GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_LSUIElement: YES
+        GENERATE_INFOPLIST_FILE: true
+        INFOPLIST_KEY_LSUIElement: true
         INFOPLIST_KEY_CFBundleName: MacToolPluginTool
         INFOPLIST_KEY_CFBundleDisplayName: MacToolPluginTool
     sources:
-      - path: MacToolPluginTool
+    - path: MacToolPluginTool
     dependencies:
-      - target: PluginKernel
-      - target: PluginSDK
-      - target: CoreTypes
-      - target: ServiceContracts
-      - target: PlatformServices
-      - target: ExtensionTransport
-
-  # T36 工具测试：独立测试束直编工具核心源（排除 @main 入口文件），
-  # 不以应用为 TEST_HOST（CLI 入口在注入下会直接退出、无反向停泊）。
+    - target: PluginKernel
+    - target: FeaturePlugins
+    - target: ProviderPlugins
+    - target: PluginSDK
+    - target: CoreTypes
+    - target: ServiceContracts
+    - target: PlatformServices
+    - target: ExtensionTransport
   MacToolPluginToolTests:
     type: bundle.unit-test
     platform: macOS
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.MacToolPluginToolTests
-        GENERATE_INFOPLIST_FILE: YES
+        GENERATE_INFOPLIST_FILE: true
     sources:
-      - path: MacToolCoreTests/Platform/PackageToolCommandTests.swift
-      - path: MacToolCoreTests/Platform/TestKit/ResourceCounter.swift
-      - path: MacToolCoreTests/Platform/TestKit/TemporaryPluginStorage.swift
-      - path: MacToolCoreTests/Platform/ManifestFixtures.swift
-      - path: MacToolPluginTool/PackageToolCore.swift
-      - path: MacToolPluginTool/PackageToolIntegrityJSON.swift
-      - path: MacToolPluginTool/PackageToolSupport.swift
-      - path: MacToolPluginTool/PackageToolTemplates.swift
-      - path: MacToolPluginTool/PackageToolTypes.swift
-      - path: MacToolCoreTests/Platform/PackageToolDevSessionTests.swift
-      - path: MacToolPluginTool/DevSessionTypes.swift
-      - path: MacToolPluginTool/DevSessionCore.swift
-      - path: MacToolPluginTool/DevSessionProduction.swift
-      - path: MacToolPluginTool/DevSessionCLI.swift
-      - path: MacToolPluginTool/ComplianceFixture.swift
-      - path: MacToolPluginTool/ComplianceRunner.swift
-      - path: MacToolPluginTool/ComplianceExecutors.swift
-      - path: MacToolPluginTool/ComplianceNativeExecutor.swift
-      - path: MacToolPluginTool/ComplianceExternalExecutor.swift
-      - path: MacToolPluginTool/ComplianceCLI.swift
-      - path: MacToolCoreTests/Platform/ComplianceRunnerTests.swift
+    - path: MacToolCoreTests/Platform/PackageToolCommandTests.swift
+    - path: MacToolCoreTests/Platform/TestKit/ResourceCounter.swift
+    - path: MacToolCoreTests/Platform/TestKit/TemporaryPluginStorage.swift
+    - path: MacToolCoreTests/Platform/ManifestFixtures.swift
+    - path: MacToolPluginTool/PackageToolCore.swift
+    - path: MacToolPluginTool/PackageToolIntegrityJSON.swift
+    - path: MacToolPluginTool/PackageToolSupport.swift
+    - path: MacToolPluginTool/PackageToolTemplates.swift
+    - path: MacToolPluginTool/PackageToolTypes.swift
+    - path: MacToolCoreTests/Platform/PackageToolDevSessionTests.swift
+    - path: MacToolPluginTool/DevSessionTypes.swift
+    - path: MacToolPluginTool/DevSessionCore.swift
+    - path: MacToolPluginTool/DevSessionProduction.swift
+    - path: MacToolPluginTool/DevSessionCLI.swift
+    - path: MacToolPluginTool/ComplianceFixture.swift
+    - path: MacToolPluginTool/ComplianceRunner.swift
+    - path: MacToolPluginTool/ComplianceExecutors.swift
+    - path: MacToolPluginTool/ComplianceNativeExecutor.swift
+    - path: MacToolPluginTool/ComplianceExternalExecutor.swift
+    - path: MacToolPluginTool/ComplianceCLI.swift
+    - path: MacToolCoreTests/Platform/ComplianceRunnerTests.swift
     dependencies:
-      - target: CoreTypes
-      - target: ServiceContracts
-      - target: PluginSDK
-      - target: PluginKernel
-      - target: PlatformServices
-      - target: ExtensionTransport
-
+    - target: CoreTypes
+    - target: ServiceContracts
+    - target: PluginSDK
+    - target: PluginKernel
+    - target: FeaturePlugins
+    - target: ProviderPlugins
+    - target: PlatformServices
+    - target: ExtensionTransport
+  NativeFeatureContracts:
+    type: library.static
+    platform: macOS
+    sources:
+    - path: Plugins/NativeFeatures/Contracts
+    dependencies:
+    - target: PluginSDK
+  NativeFeatureRuntime:
+    type: library.static
+    platform: macOS
+    sources:
+    - path: Plugins/NativeFeatures/Runtime
+      excludes:
+      - Features/Screenshot/Resources/**
+    dependencies:
+    - target: PluginSDK
+    - target: ExtensionTransport
+    - target: NativeFeatureContracts
+  MacToolClipboardPlugin:
+    type: application
+    platform: macOS
+    info:
+      path: Plugins/NativeFeatures/Generated/MacToolClipboardPlugin-Info.plist
+      properties:
+        CFBundleName: MacToolClipboardPlugin
+        CFBundleDisplayName: MacToolClipboardPlugin
+        LSUIElement: true
+        MacToolFeatureID: clipboard
+        NSAppleEventsUsageDescription: 此插件按你的操作访问 Finder 所选文件。
+        NSPrincipalClass: NSApplication
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.clipboard
+        MARKETING_VERSION: 2.0.0
+        CURRENT_PROJECT_VERSION: '1'
+    entitlements:
+      path: Plugins/NativeFeatures/Generated/MacToolClipboardPlugin.entitlements
+      properties:
+        com.apple.security.automation.apple-events: true
+    sources:
+    - path: Plugins/NativeFeatures/Runner
+    - path: MacTool/App/Assets.xcassets
+    - path: Plugins/NativeFeatures/Runtime/Features/Screenshot/Resources
+      buildPhase: resources
+    dependencies:
+    - target: NativeFeatureRuntime
+    - target: NativeFeatureContracts
+    - target: ExtensionTransport
+    - target: PluginSDK
+    - target: ServiceContracts
+    - target: CoreTypes
+  MacToolScreenshotPlugin:
+    type: application
+    platform: macOS
+    info:
+      path: Plugins/NativeFeatures/Generated/MacToolScreenshotPlugin-Info.plist
+      properties:
+        CFBundleName: MacToolScreenshotPlugin
+        CFBundleDisplayName: MacToolScreenshotPlugin
+        LSUIElement: true
+        MacToolFeatureID: screenshot
+        NSAppleEventsUsageDescription: 此插件按你的操作访问 Finder 所选文件。
+        NSPrincipalClass: NSApplication
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.screenshot
+        MARKETING_VERSION: 2.0.0
+        CURRENT_PROJECT_VERSION: '1'
+    entitlements:
+      path: Plugins/NativeFeatures/Generated/MacToolScreenshotPlugin.entitlements
+      properties:
+        com.apple.security.automation.apple-events: true
+    sources:
+    - path: Plugins/NativeFeatures/Runner
+    - path: MacTool/App/Assets.xcassets
+    - path: Plugins/NativeFeatures/Runtime/Features/Screenshot/Resources
+      buildPhase: resources
+    dependencies:
+    - target: NativeFeatureRuntime
+    - target: NativeFeatureContracts
+    - target: ExtensionTransport
+    - target: PluginSDK
+    - target: ServiceContracts
+    - target: CoreTypes
+  MacToolLauncherPlugin:
+    type: application
+    platform: macOS
+    info:
+      path: Plugins/NativeFeatures/Generated/MacToolLauncherPlugin-Info.plist
+      properties:
+        CFBundleName: MacToolLauncherPlugin
+        CFBundleDisplayName: MacToolLauncherPlugin
+        LSUIElement: true
+        MacToolFeatureID: launcher
+        NSAppleEventsUsageDescription: 此插件按你的操作访问 Finder 所选文件。
+        NSPrincipalClass: NSApplication
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.launcher
+        MARKETING_VERSION: 2.0.0
+        CURRENT_PROJECT_VERSION: '1'
+    entitlements:
+      path: Plugins/NativeFeatures/Generated/MacToolLauncherPlugin.entitlements
+      properties:
+        com.apple.security.automation.apple-events: true
+    sources:
+    - path: Plugins/NativeFeatures/Runner
+    - path: MacTool/App/Assets.xcassets
+    - path: Plugins/NativeFeatures/Runtime/Features/Screenshot/Resources
+      buildPhase: resources
+    dependencies:
+    - target: NativeFeatureRuntime
+    - target: NativeFeatureContracts
+    - target: ExtensionTransport
+    - target: PluginSDK
+    - target: ServiceContracts
+    - target: CoreTypes
+  MacToolInputPlugin:
+    type: application
+    platform: macOS
+    info:
+      path: Plugins/NativeFeatures/Generated/MacToolInputPlugin-Info.plist
+      properties:
+        CFBundleName: MacToolInputPlugin
+        CFBundleDisplayName: MacToolInputPlugin
+        LSUIElement: true
+        MacToolFeatureID: scroll
+        NSAppleEventsUsageDescription: 此插件按你的操作访问 Finder 所选文件。
+        NSPrincipalClass: NSApplication
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.scroll
+        MARKETING_VERSION: 2.0.0
+        CURRENT_PROJECT_VERSION: '1'
+    entitlements:
+      path: Plugins/NativeFeatures/Generated/MacToolInputPlugin.entitlements
+      properties:
+        com.apple.security.automation.apple-events: true
+    sources:
+    - path: Plugins/NativeFeatures/Runner
+    - path: MacTool/App/Assets.xcassets
+    - path: Plugins/NativeFeatures/Runtime/Features/Screenshot/Resources
+      buildPhase: resources
+    dependencies:
+    - target: NativeFeatureRuntime
+    - target: NativeFeatureContracts
+    - target: ExtensionTransport
+    - target: PluginSDK
+    - target: ServiceContracts
+    - target: CoreTypes
+  MacToolNativeFeatureTestHost:
+    type: application
+    platform: macOS
+    info:
+      path: Plugins/NativeFeatures/Generated/MacToolNativeFeatureTestHost-Info.plist
+      properties:
+        CFBundleName: MacToolNativeFeatureTestHost
+        CFBundleDisplayName: MacToolNativeFeatureTestHost
+        LSUIElement: true
+        MacToolFeatureID: test-harness
+        NSAppleEventsUsageDescription: 此插件按你的操作访问 Finder 所选文件。
+        NSPrincipalClass: NSApplication
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mactool.native-test-host
+        MARKETING_VERSION: 2.0.0
+        CURRENT_PROJECT_VERSION: '1'
+    entitlements:
+      path: Plugins/NativeFeatures/Generated/MacToolNativeFeatureTestHost.entitlements
+      properties:
+        com.apple.security.automation.apple-events: true
+    sources:
+    - path: Plugins/NativeFeatures/Runner
+    - path: MacTool/App/Assets.xcassets
+    - path: Plugins/NativeFeatures/Runtime/Features/Screenshot/Resources
+      buildPhase: resources
+    dependencies:
+    - target: NativeFeatureRuntime
+    - target: NativeFeatureContracts
+    - target: ExtensionTransport
+    - target: PluginSDK
+    - target: ServiceContracts
+    - target: CoreTypes
+  NativeFeatureRuntimeTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+    - path: MacToolNativeFeatureTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.mactool.NativeFeatureRuntimeTests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/MacToolNativeFeatureTestHost.app/Contents/MacOS/MacToolNativeFeatureTestHost"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+    dependencies:
+    - target: MacToolNativeFeatureTestHost
 schemes:
   MacTool:
     build:
@@ -261,9 +459,9 @@ schemes:
         MacTool: all
     test:
       targets:
-        - MacToolCoreTests
-        - MacToolUITests
-  # 插件平台独立构建与测试入口：不依赖 MacTool 应用。
+      - MacToolCoreTests
+      - MacToolUITests
+      - NativeFeatureRuntimeTests
   PluginPlatform:
     build:
       targets:
@@ -276,17 +474,50 @@ schemes:
         ExtensionTransport: all
     test:
       targets:
-        - MacToolPlatformTests
-  # 开发宿主构建入口（T35）：只构建 MacToolDevHost，不接入生产应用。
+      - MacToolPlatformTests
   MacToolDevHost:
     build:
       targets:
         MacToolDevHost: all
-  # 创建校验与打包工具构建入口（T36）：只构建 MacToolPluginTool。
   MacToolPluginTool:
     build:
       targets:
         MacToolPluginTool: all
     test:
       targets:
-        - MacToolPluginToolTests
+      - MacToolPluginToolTests
+  MacToolClipboardPlugin:
+    build:
+      targets:
+        MacToolClipboardPlugin: all
+  MacToolScreenshotPlugin:
+    build:
+      targets:
+        MacToolScreenshotPlugin: all
+  MacToolLauncherPlugin:
+    build:
+      targets:
+        MacToolLauncherPlugin: all
+  MacToolInputPlugin:
+    build:
+      targets:
+        MacToolInputPlugin: all
+  MacToolNativeFeatureTestHost:
+    build:
+      targets:
+        MacToolNativeFeatureTestHost: all
+  NativePlugins:
+    build:
+      targets:
+        MacToolClipboardPlugin: all
+        MacToolScreenshotPlugin: all
+        MacToolLauncherPlugin: all
+        MacToolInputPlugin: all
+        MacToolPluginTool: all
+  NativeFeatureRuntime:
+    build:
+      targets:
+        MacToolNativeFeatureTestHost: all
+    test:
+      targets:
+      - NativeFeatureRuntimeTests

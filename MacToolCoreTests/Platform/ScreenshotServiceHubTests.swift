@@ -1,26 +1,8 @@
-//
-// ScreenshotServiceHubTests.swift
-// MacTool 插件平台 · MacToolPlatformTests
-//
-// T54 截图服务共享枢纽单元测试（docs/plugin-implementation-tasks.md
-// T54；冻结契约 T29、首批 Provider T51/T52/T53 公开面）：
-// - 注册/重复/未注册拒绝、默认选择取目录首批条目、显式切换落点
-//   与在途快照不串话（TaskBarrier 编排，确定性无竞态）；
-// - 三契约转发 DTO 逐字透传相等；成功历史恰一条（含上传去重键、
-//   脱敏摘要不含正文标记）；失败/取消/翻译未完成/上传未知不入史；
-// - 历史上限淘汰与面板同源一致；配置缺失与账户引用不匹配时
-//   处理器零调用；三入口（editor/finder/imageTool）经枢纽同实例
-//   的任务/取消/历史/配置行为一致性；
-// - 结尾资源计数归零。
-//
-// 自动测试默认离线：三契约均为假处理器，时间由 VirtualClock
-// 手动推进，严禁真实服务调用与真实 Task.sleep（全文无）。
-//
-
 import CoreTypes
 import Foundation
 import PlatformServices
 import PluginSDK
+import ProviderPlugins
 import ServiceContracts
 import XCTest
 

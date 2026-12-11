@@ -1,30 +1,11 @@
-//
-// BusinessPluginRegressionTests.swift
-// MacTool 插件平台 · MacToolPlatformTests
-//
-// T57 四类业务插件回归（docs/plugin-implementation-tasks.md T57）：
-// - 启动器：搜索→启动→停用快照禁用→再启动全链路（假目录后端次序
-//   断言）、未知目标结构化拒绝；
-// - 输入增强：规则命中→停用直通→权限撤回降级直通→重新激活恢复
-//   （假权限供给切换驱动）、合成事件零命中、停用幂等；
-// - 剪贴板：采集入存储→停用停订阅且数据保留→重新激活续采、粘贴
-//   经假写缝隙整表一致、归档进出口往返（与 T46 存储面联动）；
-// - 截图：建会→采集（假后端）→编辑标注→导出租约→经共享枢纽 OCR
-//   假提供方识别（含坐标换算断言）→双会话关闭后租约存活读取；
-//   取消采集收敛无帧；
-// - 独立启停矩阵：逐类停用后其余三类核心命令仍成功；
-// - 主命令回退：未激活时经菜单快照命令触发宿主休眠激活路径
-//   （假激活器次序断言，沿既有宿主测试替身模式复刻，不新造通道）。
-// 全部经公开面驱动、假缝隙注入与虚拟时钟/任务屏障编排；无真实
-// 系统权限弹窗、菜单点击、进程拉起与真实等待（全文无真实睡眠）.
-//
-
 import CoreTypes
+import FeaturePlugins
 import Foundation
 import PlatformServices
 import PluginKernel
 import PluginSDK
 import PluginUI
+import ProviderPlugins
 import ServiceContracts
 import XCTest
 
@@ -1873,7 +1854,9 @@ final class BusinessPluginRegressionTests: XCTestCase {
             backend: InMemoryPluginManagementBackend(),
             clock: T57OperationClock(clock: clock)
         )
-        _ = try store.save(records: [])
+        _ = try store.save(records: [ManagedPluginRecord(pluginID: manifest.id,
+            activeVersion: manifest.version, enabledIntent: true, grantedCapabilities: [],
+            configurationMetadata: .object([:]), updatedAtMilliseconds: 0)])
         let host = PluginPlatformHost(
             platformDirectory: storage.rootDirectoryURL
                 .appendingPathComponent("platform", isDirectory: true),

@@ -454,6 +454,32 @@ final class PluginSettingsStoreTests: XCTestCase {
         assertNoLeaks(counter)
     }
 
+    func testPurgeClearsDiskAndWarmCacheWithoutAffectingOtherPlugin() async throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        let fixture = try await makePersistentStore(storage: storage)
+        let otherID = try PluginID("com.example.other")
+        let otherRoute = try SettingsRoute("com.example.other.general")
+        try await fixture.store.register(pluginID: otherID, route: otherRoute, schema: makeSchema())
+        _ = try await fixture.store.update(expectedRevision: 0,
+            values: .object(["label": .string("delete")]), for: fixture.route)
+        _ = try await fixture.store.update(expectedRevision: 0,
+            values: .object(["label": .string("keep")]), for: otherRoute)
+        _ = try await fixture.store.snapshot(as: fixture.route)
+        try await fixture.store.purge(pluginID: fixture.pluginID)
+        try await fixture.store.register(pluginID: fixture.pluginID, route: fixture.route, schema: makeSchema())
+        let cleared = try await fixture.store.snapshot(as: fixture.route)
+        XCTAssertEqual(cleared.revision, 0)
+        XCTAssertEqual(cleared.values["label"], .string("文本整理"))
+        let reopened = PluginSettingsStore(storageDirectory: storage.rootDirectoryURL)
+        try await reopened.register(pluginID: otherID, route: otherRoute, schema: makeSchema())
+        let kept = try await reopened.snapshot(as: otherRoute)
+        XCTAssertEqual(kept.values["label"], .string("keep"))
+        XCTAssertEqual(kept.revision, 1)
+        storage.cleanup()
+        assertNoLeaks(counter)
+    }
+
     // MARK: - 注册清单贡献入口与内存模式
 
     func testRegisterFromManifestContributionAndInMemoryMode() async throws {

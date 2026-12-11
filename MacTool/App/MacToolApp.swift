@@ -6,7 +6,7 @@ struct MacToolApp: App {
 
   // A sceneless SwiftUI app is impossible, so we keep one always-hidden
   // MenuBarExtra scene. The real, visible status item is created by
-  // MacToolAppDelegate so that all four features share one control icon.
+  // MacToolAppDelegate. Feature UI lives in separately installed plugin processes.
   @State private var hiddenMenu = false
 
   var body: some Scene {

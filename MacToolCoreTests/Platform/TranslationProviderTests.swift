@@ -1,24 +1,8 @@
-//
-// TranslationProviderTests.swift
-// MacTool 插件平台 · MacToolPlatformTests
-//
-// T52 首个翻译 Provider 单元测试（docs/plugin-implementation-tasks.md T52；
-// Translation 契约冻结于 T29-02）：
-// - 完整非流式、流式多帧组装全文一致、跳号/重复/终帧后追加拒绝；
-// - 断流部分译文 incomplete + 五类原因映射（冻结表逐项锁定）、
-//   零译文结构化 PluginError 失败通道（五类逐项锁定）；
-// - 源语言空透传、目标语言非法经 DTO 拒绝、响应 schema 校验、
-//   自定义术语/领域提示原样透传计数断言；
-// - Provider 身份与冻结目录条目一致；结尾资源计数归零。
-//
-// 自动测试默认离线：全部经内存假后端，严禁真实翻译服务调用、
-// 严禁真实 Task.sleep。
-//
-
 import CoreTypes
 import Foundation
 import PlatformServices
 import PluginSDK
+import ProviderPlugins
 import ServiceContracts
 import XCTest
 

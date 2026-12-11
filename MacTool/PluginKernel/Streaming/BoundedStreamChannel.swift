@@ -205,10 +205,13 @@ public final class BoundedStreamChannel: @unchecked Sendable, CustomStringConver
         pumpWaiter = nil
         lock.unlock()
 
+        // Publish operation cancellation before error acknowledgements resume
+        // producers; otherwise awaitDelivery can throw before cancellation exists.
+        // Keep callbacks outside the lock because cancellation can close this stream.
+        onAbort?()
         for continuation in producerWoken { continuation.resume(throwing: cause) }
         for continuation in deliveryWoken { continuation.resume(throwing: cause) }
         pumpWake?.resume(returning: nil)
-        onAbort?()
     }
 
     // MARK: - 状态快照

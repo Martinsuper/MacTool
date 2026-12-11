@@ -27,6 +27,7 @@ import PluginUI
 final class PluginMenuBuilder {
     private let host: PluginPlatformHost
     private let catalog: PluginCatalog
+    private let managementStore: PluginManagementStore?
     private let reservedCommandIDs: Set<CommandID>
     private let keyEquivalents: [CommandID: PluginMenuKeyEquivalent]
 
@@ -39,11 +40,13 @@ final class PluginMenuBuilder {
     init(
         host: PluginPlatformHost,
         catalog: PluginCatalog,
+        managementStore: PluginManagementStore? = nil,
         reservedCommandIDs: Set<CommandID> = [],
         keyEquivalents: [CommandID: PluginMenuKeyEquivalent] = [:]
     ) {
         self.host = host
         self.catalog = catalog
+        self.managementStore = managementStore
         self.reservedCommandIDs = reservedCommandIDs
         self.keyEquivalents = keyEquivalents
     }
@@ -60,10 +63,14 @@ final class PluginMenuBuilder {
     /// 据此零行插入。每次构建顺带触发一次异步刷新，使下一次构建的
     /// 激活集合保持新鲜（本次构建结果不受刷新影响，保证确定性）。
     func makeItems() -> [NSMenuItem] {
+        let enabled = (try? managementStore?.allRecords()).map {
+            Set($0.filter(\.enabledIntent).map(\.pluginID))
+        }
         let snapshot = PluginMenuSnapshotBuilder.build(
             manifests: catalog.allManifests,
             reservedCommandIDs: reservedCommandIDs,
             activatedPluginIDs: activatedPluginIDs,
+            enabledPluginIDs: enabled,
             keyEquivalents: keyEquivalents
         )
         lastSnapshot = snapshot
@@ -76,9 +83,9 @@ final class PluginMenuBuilder {
                 items.append(.separator())
             }
             // 区段标题稳定：标题行禁用，仅作分区标识（不响应点击）。
-            let header = NSMenuItem(
-                title: section.location, action: nil, keyEquivalent: ""
-            )
+            let owners = Set(section.entries.map(\.pluginID))
+            let title = owners.count == 1 ? owners.first.flatMap { catalog.manifest(for: $0)?.name } : nil
+            let header = NSMenuItem(title: title ?? "插件工具", action: nil, keyEquivalent: "")
             header.isEnabled = false
             items.append(header)
             for entry in section.entries {
