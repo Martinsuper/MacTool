@@ -1,0 +1,485 @@
+//
+// PluginManagement.swift
+// MacTool 插件平台 · PluginSDK 模块 · Public
+//
+// 宿主管理协议（第三层：操作/状态/录制器/列表 CRUD 进宿主统一设置页）：
+// - 每个接入插件在清单声明 `<插件ID>.manage` 命令（不进菜单），
+//   输入/输出均为 JSON 对象；
+// - 请求以 operation 区分 describe/action/upsert/remove/move/setHotkey；
+// - describe 返回结构化描述（状态行、动作、热键、列表与条目），宿主按
+//   描述通用渲染，不内置任何插件业务知识；
+// - 非 describe 操作返回刷新后的完整描述；业务失败返回
+//   {"ok": false, "message": "..."}，不抛结构化错误，便于宿主呈现原文。
+// 凭据类数据不走本协议：服务商凭据、密码条目等仍由插件进程窗口处理。
+//
+
+import CoreTypes
+import Foundation
+
+// MARK: - 请求
+
+/// 管理请求操作。
+public enum PluginManagementOperation: String, Sendable, Equatable {
+    case describe
+    case action
+    case upsert
+    case remove
+    case move
+    case setHotkey
+}
+
+/// 宿主管理请求（manage 命令输入的解析形态）。
+public struct PluginManagementRequest: Sendable, Equatable {
+    public let operation: PluginManagementOperation
+    /// 目标列表标识（upsert/remove/move）。
+    public let listID: String?
+    /// 目标条目标识（remove/move；upsert 时为已有条目 id，新增为 nil）。
+    public let itemID: String?
+    /// upsert 的条目字段值。
+    public let itemValues: [String: JSONValue]
+    /// 动作标识（action）。
+    public let actionID: String?
+    /// 移动方向（move：-1 上移 / 1 下移）。
+    public let direction: Int
+    /// 热键新值（setHotkey）：nil 表示未提供，.null 表示清除。
+    public let hotkeyValue: JSONValue?
+
+    public init(
+        operation: PluginManagementOperation,
+        listID: String? = nil,
+        itemID: String? = nil,
+        itemValues: [String: JSONValue] = [:],
+        actionID: String? = nil,
+        direction: Int = 0,
+        hotkeyValue: JSONValue? = nil
+    ) {
+        self.operation = operation
+        self.listID = listID
+        self.itemID = itemID
+        self.itemValues = itemValues
+        self.actionID = actionID
+        self.direction = direction
+        self.hotkeyValue = hotkeyValue
+    }
+
+    /// 由 manage 命令输入解析；缺 operation 或未知操作返回 nil。
+    public init?(json: JSONValue) {
+        guard let raw = json["operation"]?.managementString,
+              let operation = PluginManagementOperation(rawValue: raw) else { return nil }
+        self.operation = operation
+        listID = json["list"]?.managementString
+        itemID = json["id"]?.managementString
+        if case .object(let object)? = json["item"] {
+            itemValues = object
+        } else {
+            itemValues = [:]
+        }
+        actionID = json["action"]?.managementString
+        direction = json["direction"]?.managementInt ?? 0
+        hotkeyValue = json["value"]
+    }
+
+    /// JSON 表示（宿主发送侧唯一来源）。
+    public var jsonValue: JSONValue {
+        var object: [String: JSONValue] = ["operation": .string(operation.rawValue)]
+        if let listID { object["list"] = .string(listID) }
+        if let itemID { object["id"] = .string(itemID) }
+        if !itemValues.isEmpty { object["item"] = .object(itemValues) }
+        if let actionID { object["action"] = .string(actionID) }
+        if direction != 0 { object["direction"] = .number(.int(Int64(direction))) }
+        if let hotkeyValue { object["value"] = hotkeyValue }
+        return .object(object)
+    }
+
+    public static func describe() -> PluginManagementRequest {
+        PluginManagementRequest(operation: .describe)
+    }
+
+    public static func action(_ id: String) -> PluginManagementRequest {
+        PluginManagementRequest(operation: .action, actionID: id)
+    }
+
+    public static func upsert(list: String, itemID: String?, values: [String: JSONValue]) -> PluginManagementRequest {
+        PluginManagementRequest(operation: .upsert, listID: list, itemID: itemID, itemValues: values)
+    }
+
+    public static func remove(list: String, itemID: String) -> PluginManagementRequest {
+        PluginManagementRequest(operation: .remove, listID: list, itemID: itemID)
+    }
+
+    public static func move(list: String, itemID: String, direction: Int) -> PluginManagementRequest {
+        PluginManagementRequest(operation: .move, listID: list, itemID: itemID, direction: direction)
+    }
+
+    /// 设置热键：value 为 nil 时传 .null 表示清除（与请求 absent 区分）。
+    public static func setHotkey(id: String, value: JSONValue?) -> PluginManagementRequest {
+        PluginManagementRequest(operation: .setHotkey, itemID: id, hotkeyValue: value ?? .null)
+    }
+}
+
+extension JSONValue {
+    /// 管理协议内的宽松标量读取（非目标类型返回 nil）。
+    var managementString: String? {
+        if case .string(let string) = self { return string }
+        return nil
+    }
+
+    var managementInt: Int? {
+        if case .number(let number) = self, let value = number.intValue {
+            return Int(value)
+        }
+        return nil
+    }
+
+    var managementBool: Bool? {
+        if case .bool(let bool) = self { return bool }
+        return nil
+    }
+}
+
+// MARK: - 描述（describe 响应）
+
+/// 状态行：插件格式化好的单行键值（值恒为展示字符串）。
+public struct PluginManagementStatusItem: Sendable, Equatable, Identifiable {
+    public var id: String { key }
+    public let key: String
+    public let label: String
+    public let value: String
+
+    public init(key: String, label: String, value: String) {
+        self.key = key
+        self.label = label
+        self.value = value
+    }
+
+    public init?(json: JSONValue) {
+        guard let key = json["key"]?.managementString,
+              let label = json["label"]?.managementString,
+              let value = json["value"]?.managementString else { return nil }
+        self.init(key: key, label: label, value: value)
+    }
+
+    public var jsonValue: JSONValue {
+        .object(["key": .string(key), "label": .string(label), "value": .string(value)])
+    }
+}
+
+/// 动作：宿主按钮行的一项；破坏性/需确认动作由插件在执行侧或宿主确认。
+public struct PluginManagementAction: Sendable, Equatable, Identifiable {
+    public var id: String { key }
+    /// 动作标识（插件内稳定名）。
+    public let key: String
+    public let title: String
+    /// 破坏性动作（宿主以删除色呈现并弹确认）。
+    public let destructive: Bool
+    /// 执行前需用户确认（宿主弹确认框，插件侧可再确认敏感操作）。
+    public let needsConfirmation: Bool
+
+    public init(key: String, title: String, destructive: Bool = false, needsConfirmation: Bool = false) {
+        self.key = key
+        self.title = title
+        self.destructive = destructive
+        self.needsConfirmation = needsConfirmation
+    }
+
+    public init?(json: JSONValue) {
+        guard let key = json["id"]?.managementString,
+              let title = json["title"]?.managementString else { return nil }
+        self.init(
+            key: key, title: title,
+            destructive: json["destructive"]?.managementBool ?? false,
+            needsConfirmation: json["needsConfirmation"]?.managementBool ?? false
+        )
+    }
+
+    public var jsonValue: JSONValue {
+        .object([
+            "id": .string(key), "title": .string(title),
+            "destructive": .bool(destructive), "needsConfirmation": .bool(needsConfirmation),
+        ])
+    }
+}
+
+/// 热键项：独立于列表的录制器字段（唤出键、捕获键等单值热键）。
+public struct PluginManagementHotkey: Sendable, Equatable, Identifiable {
+    public var id: String { key }
+    public let key: String
+    public let title: String
+    /// 编码种类：hotkey（{key,modifiers} 碳键码）/ inputChord / keySpec（字符串）。
+    public let kind: String
+    /// 当前值展示标签（插件计算，宿主不复刻键名表）。
+    public let label: String
+    /// 当前值（未设置时为 .null）。
+    public let value: JSONValue
+
+    public init(key: String, title: String, kind: String, label: String, value: JSONValue) {
+        self.key = key
+        self.title = title
+        self.kind = kind
+        self.label = label
+        self.value = value
+    }
+
+    public init?(json: JSONValue) {
+        guard let key = json["id"]?.managementString,
+              let title = json["title"]?.managementString else { return nil }
+        self.init(
+            key: key, title: title,
+            kind: json["kind"]?.managementString ?? "hotkey",
+            label: json["label"]?.managementString ?? "",
+            value: json["value"] ?? .null
+        )
+    }
+
+    public var jsonValue: JSONValue {
+        .object([
+            "id": .string(key), "title": .string(title), "kind": .string(kind),
+            "label": .string(label), "value": value,
+        ])
+    }
+}
+
+/// 列表字段种类（宿主编辑器据此选择控件）。
+public enum PluginManagementFieldKind: String, Sendable, Equatable, CaseIterable {
+    case string
+    case bool
+    case integer
+    case number
+    case enumeration
+    /// 碳键码热键对象 {key, modifiers}（可空）。
+    case hotkey
+    /// 输入绑定组合 {key:{type,code}, modifiers}（可空）。
+    case inputChord
+    /// 语音键名串（如 cmd+shift+d / f9）（可空）。
+    case keySpec
+    case stringArray
+    /// 应用包路径（宿主编辑器提供应用选择器）。
+    case applicationPath
+}
+
+/// 列表字段：条目编辑表单的一项。
+public struct PluginManagementField: Sendable, Equatable, Identifiable {
+    public var id: String { key }
+    public let key: String
+    public let title: String
+    public let kind: PluginManagementFieldKind
+    public let required: Bool
+    /// 只读字段：编辑表单仅展示，不回写。
+    public let readonly: Bool
+    /// 枚举可选值（enumeration 专用）。
+    public let enumValues: [JSONValue]
+    /// 枚举展示标题（值字符串形态 → 标题）。
+    public let enumTitles: [String: String]
+
+    public init(
+        key: String, title: String, kind: PluginManagementFieldKind,
+        required: Bool = false, readonly: Bool = false,
+        enumValues: [JSONValue] = [], enumTitles: [String: String] = [:]
+    ) {
+        self.key = key
+        self.title = title
+        self.kind = kind
+        self.required = required
+        self.readonly = readonly
+        self.enumValues = enumValues
+        self.enumTitles = enumTitles
+    }
+
+    public init?(json: JSONValue) {
+        guard let key = json["key"]?.managementString,
+              let title = json["title"]?.managementString,
+              let rawKind = json["kind"]?.managementString,
+              let kind = PluginManagementFieldKind(rawValue: rawKind) else { return nil }
+        var values: [JSONValue] = []
+        if case .array(let array)? = json["enum"] { values = array }
+        var titles: [String: String] = [:]
+        if case .object(let object)? = json["enumTitles"] {
+            for (k, v) in object { if let s = v.managementString { titles[k] = s } }
+        }
+        self.init(
+            key: key, title: title, kind: kind,
+            required: json["required"]?.managementBool ?? false,
+            readonly: json["readonly"]?.managementBool ?? false,
+            enumValues: values, enumTitles: titles
+        )
+    }
+
+    public var jsonValue: JSONValue {
+        var object: [String: JSONValue] = [
+            "key": .string(key), "title": .string(title), "kind": .string(kind.rawValue),
+            "required": .bool(required), "readonly": .bool(readonly),
+        ]
+        if !enumValues.isEmpty { object["enum"] = .array(enumValues) }
+        if !enumTitles.isEmpty {
+            object["enumTitles"] = .object(enumTitles.mapValues { .string($0) })
+        }
+        return .object(object)
+    }
+}
+
+/// 列表条目：标识 + 字段值（值形态与字段 kind 对应）。
+public struct PluginManagementItem: Sendable, Equatable, Identifiable {
+    public let id: String
+    public let values: [String: JSONValue]
+
+    public init(id: String, values: [String: JSONValue]) {
+        self.id = id
+        self.values = values
+    }
+
+    public init?(json: JSONValue) {
+        guard let id = json["id"]?.managementString else { return nil }
+        var values: [String: JSONValue] = [:]
+        if case .object(let object)? = json["values"] { values = object }
+        self.init(id: id, values: values)
+    }
+
+    public var jsonValue: JSONValue {
+        .object(["id": .string(id), "values": .object(values)])
+    }
+}
+
+/// 管理列表：宿主通用列表编辑器的数据源（单值设置也可建模为单条目列表）。
+public struct PluginManagementList: Sendable, Equatable, Identifiable {
+    public var id: String { key }
+    public let key: String
+    public let title: String
+    public let fields: [PluginManagementField]
+    public let items: [PluginManagementItem]
+    public let canCreate: Bool
+    public let canUpdate: Bool
+    public let canDelete: Bool
+    public let canMove: Bool
+    /// 删除按钮标题（缺省「删除」；如「取消固定」）。
+    public let deleteTitle: String
+    /// 新增按钮标题（缺省「添加」）。
+    public let createTitle: String
+    /// 行摘要字段序（首项为主标题，其余拼副标题；缺省按字段序前两项）。
+    public let summaryKeys: [String]
+    /// 空列表提示。
+    public let emptyText: String
+
+    public init(
+        key: String, title: String,
+        fields: [PluginManagementField], items: [PluginManagementItem],
+        canCreate: Bool = false, canUpdate: Bool = false,
+        canDelete: Bool = false, canMove: Bool = false,
+        deleteTitle: String = "删除", createTitle: String = "添加",
+        summaryKeys: [String] = [], emptyText: String = "暂无条目"
+    ) {
+        self.key = key
+        self.title = title
+        self.fields = fields
+        self.items = items
+        self.canCreate = canCreate
+        self.canUpdate = canUpdate
+        self.canDelete = canDelete
+        self.canMove = canMove
+        self.deleteTitle = deleteTitle
+        self.createTitle = createTitle
+        self.summaryKeys = summaryKeys
+        self.emptyText = emptyText
+    }
+
+    public init?(json: JSONValue) {
+        guard let key = json["id"]?.managementString,
+              let title = json["title"]?.managementString else { return nil }
+        func fieldsFrom(_ name: String) -> [PluginManagementField] {
+            guard case .array(let array)? = json[name] else { return [] }
+            return array.compactMap(PluginManagementField.init(json:))
+        }
+        func itemsFrom(_ name: String) -> [PluginManagementItem] {
+            guard case .array(let array)? = json[name] else { return [] }
+            return array.compactMap(PluginManagementItem.init(json:))
+        }
+        var summary: [String] = []
+        if case .array(let array)? = json["summaryKeys"] {
+            summary = array.compactMap(\.managementString)
+        }
+        self.init(
+            key: key, title: title,
+            fields: fieldsFrom("fields"), items: itemsFrom("items"),
+            canCreate: json["canCreate"]?.managementBool ?? false,
+            canUpdate: json["canUpdate"]?.managementBool ?? false,
+            canDelete: json["canDelete"]?.managementBool ?? false,
+            canMove: json["canMove"]?.managementBool ?? false,
+            deleteTitle: json["deleteTitle"]?.managementString ?? "删除",
+            createTitle: json["createTitle"]?.managementString ?? "添加",
+            summaryKeys: summary,
+            emptyText: json["emptyText"]?.managementString ?? "暂无条目"
+        )
+    }
+
+    public var jsonValue: JSONValue {
+        .object([
+            "id": .string(key), "title": .string(title),
+            "fields": .array(fields.map(\.jsonValue)),
+            "items": .array(items.map(\.jsonValue)),
+            "canCreate": .bool(canCreate), "canUpdate": .bool(canUpdate),
+            "canDelete": .bool(canDelete), "canMove": .bool(canMove),
+            "deleteTitle": .string(deleteTitle), "createTitle": .string(createTitle),
+            "summaryKeys": .array(summaryKeys.map { .string($0) }),
+            "emptyText": .string(emptyText),
+        ])
+    }
+}
+
+/// 管理描述：describe 与各变更操作的返回（另可带 ok/message 业务结果字段）。
+public struct PluginManagementDescriptor: Sendable, Equatable {
+    public let status: [PluginManagementStatusItem]
+    public let actions: [PluginManagementAction]
+    public let hotkeys: [PluginManagementHotkey]
+    public let lists: [PluginManagementList]
+
+    public init(
+        status: [PluginManagementStatusItem] = [],
+        actions: [PluginManagementAction] = [],
+        hotkeys: [PluginManagementHotkey] = [],
+        lists: [PluginManagementList] = []
+    ) {
+        self.status = status
+        self.actions = actions
+        self.hotkeys = hotkeys
+        self.lists = lists
+    }
+
+    /// 由 describe 返回解析；任一区段缺失按空处理（旧插件返回非描述对象时为空描述）。
+    public init(json: JSONValue) {
+        func parse<T>(_ name: String, _ make: (JSONValue) -> T?) -> [T] {
+            guard case .array(let array)? = json[name] else { return [] }
+            return array.compactMap(make)
+        }
+        status = parse("status", PluginManagementStatusItem.init(json:))
+        actions = parse("actions", PluginManagementAction.init(json:))
+        hotkeys = parse("hotkeys", PluginManagementHotkey.init(json:))
+        lists = parse("lists", PluginManagementList.init(json:))
+    }
+
+    public var jsonValue: JSONValue {
+        jsonValue(message: nil)
+    }
+
+    /// 附提示信息的管理返回（宿主呈现为信息行，不替换失败语义）。
+    public func jsonValue(message: String?) -> JSONValue {
+        var object: [String: JSONValue] = [
+            "ok": .bool(true),
+            "status": .array(status.map(\.jsonValue)),
+            "actions": .array(actions.map(\.jsonValue)),
+            "hotkeys": .array(hotkeys.map(\.jsonValue)),
+            "lists": .array(lists.map(\.jsonValue)),
+        ]
+        if let message { object["message"] = .string(message) }
+        return .object(object)
+    }
+
+    /// 业务失败返回（宿主呈现 message，不替换当前描述）。
+    public static func failure(_ message: String) -> JSONValue {
+        .object(["ok": .bool(false), "message": .string(message)])
+    }
+
+    /// 是否为业务失败返回。
+    public static func failureMessage(in json: JSONValue) -> String? {
+        guard json["ok"]?.managementBool == false else { return nil }
+        return json["message"]?.managementString ?? "操作失败"
+    }
+}

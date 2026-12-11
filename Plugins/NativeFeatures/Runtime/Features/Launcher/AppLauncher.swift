@@ -39,6 +39,8 @@ final class LauncherController: NSObject, Feature {
     private(set) var targets: [LaunchTarget] = []
     private(set) var readError: String?
     var operationError: String?
+    /// 宿主管理状态读面：双击修饰键暂停窗口内为 true。
+    var shortcutsPaused: Bool { resumeTask != nil }
     private var active = false
     private var registered: Set<URL> = []
     private var globalMonitor: Any?
@@ -73,7 +75,7 @@ final class LauncherController: NSObject, Feature {
     }
 
     /// 注入宿主设置存储并启动同步（激活时由 NativeFeatureInstance 调用）：
-    /// 应用列表与逐应用快捷键管理仍只在插件窗口，本同步只覆盖声明标量字段。
+    /// 应用列表与逐应用快捷键经 manage 命令进宿主，本同步只覆盖声明标量字段。
     func attachSettings(_ access: any SettingsAccess) async {
         typealias Field = SettingsMirrorSync.Field
         let preferences = self.preferences

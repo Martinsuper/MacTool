@@ -2,7 +2,7 @@
 
 > 本文档写给执行安装/配置/排障的 AI agent。用户只需在少数几步到场：
 > 解锁保险库（Touch ID）、批准口令投递、核对设备指纹。凡标注「须用户操作」的步骤，agent 不要代替、不要绕过。
-> 插件 ID：`com.mactool.feature.passvault`；当前版本以 `PassVaultCatalog.version` 与 GitHub release `passvault-v<version>` 为准（写本文时为 1.0.7）。
+> 插件 ID：`com.mactool.feature.passvault`；当前版本以 `PassVaultCatalog.version` 与 GitHub release `passvault-v<version>` 为准（写本文时为 1.0.8）。
 
 ## 1. 架构速览（先理解再动手）
 

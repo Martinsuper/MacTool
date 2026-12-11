@@ -45,20 +45,23 @@ public enum NativeFeatureKind: String, CaseIterable, Sendable {
 }
 
 public enum NativeFeatureCatalog {
-    public static let version = "2.0.0"
+    public static let version = "2.0.1"
+
+    /// 宿主管理命令后缀（不进菜单）：宿主统一设置页经此取状态/动作/热键/列表描述并执行变更。
+    public static let manageActionID = "manage"
 
     /// 剪贴板标量设置路由（宿主声明式表单与插件内同步层共用同一路由），
     /// 字段短名与插件 UserDefaults 键的映射在运行时 ClipboardController。
     public static let clipboardSettingsRouteRaw = "com.mactool.feature.clipboard.general"
-    /// 截图标量设置路由（服务商选择/凭据/快捷键录制仍只在插件窗口）。
+    /// 截图标量设置路由（服务商选择/凭据仍只在插件窗口；捕获快捷键与上传历史经 manage 进宿主）。
     public static let screenshotSettingsRouteRaw = "com.mactool.feature.screenshot.general"
-    /// 启动器标量设置路由（应用列表与逐应用快捷键仍只在插件窗口）。
+    /// 启动器标量设置路由（应用列表与逐应用快捷键经 manage 进宿主）。
     public static let launcherSettingsRouteRaw = "com.mactool.feature.launcher.general"
-    /// 输入增强（滚动）标量设置路由（按键绑定规则仍只在插件窗口）。
+    /// 输入增强（滚动）标量设置路由（按键绑定规则经 manage 进宿主）。
     public static let scrollSettingsRouteRaw = "com.mactool.feature.scroll.general"
 
     /// 剪贴板声明式设置贡献：仅标量字段（开关/数值/枚举）进宿主统一页；
-    /// 快捷键录制、规则、固定、短语、导入导出、清空等操作仍留在插件窗口。
+    /// 快捷键录制、规则、固定、短语、导入导出、清空等操作经 manage 进宿主（导入导出窗口仍由插件进程呈现）。
     /// 各字段 default 与插件 boot 注册缺省一致（checkInterval 取运行期
     /// 注册缺省 0.15 而非设置页 @AppStorage 展示缺省 0.5）。
     private static func clipboardSettingsContribution() throws -> JSONValue {
@@ -123,7 +126,7 @@ public enum NativeFeatureCatalog {
     }
 
     /// 按功能分发的声明式设置贡献：仅标量字段进宿主统一页，复杂/敏感项
-    /// （快捷键录制、服务商凭据、规则编辑、应用列表管理）保留插件窗口。
+    /// （服务商凭据保留插件窗口；快捷键录制、规则编辑、列表管理经 manage 进宿主）。
     private static func settingsContribution(for kind: NativeFeatureKind) throws -> JSONValue? {
         switch kind {
         case .clipboard:
@@ -243,6 +246,10 @@ public enum NativeFeatureCatalog {
         let executable = kind.productName + ".app/Contents/MacOS/" + kind.productName
         let schema: JSONValue = .object(["type": .string("object")])
         let settingsContribution = try settingsContribution(for: kind)
+        let manageCommand: JSONValue = .object([
+            "id": .string(pluginID.rawValue + "." + manageActionID), "title": .string("宿主管理"),
+            "inputSchema": schema, "outputSchema": schema, "effect": .string("localMutation")
+        ])
         return try PluginManifest(json: .object([
             "manifestVersion": .number(.int(1)), "id": .string(pluginID.rawValue), "name": .string(kind.title),
             "version": .string(version), "hostAPI": .string(">=1.0.0 <2.0.0"),
@@ -255,7 +262,7 @@ public enum NativeFeatureCatalog {
                 "commands": .array(kind.actions.map { action in .object([
                     "id": .string(pluginID.rawValue + "." + action.id), "title": .string(action.title),
                     "inputSchema": schema, "outputSchema": schema, "effect": .string("localMutation")
-                ]) }),
+                ]) } + [manageCommand]),
                 "menus": .array(kind.actions.map { action in .object([
                     "location": .string("native-" + kind.rawValue), "command": .string(pluginID.rawValue + "." + action.id)
                 ]) }),

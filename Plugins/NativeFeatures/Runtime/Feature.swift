@@ -1,4 +1,5 @@
 import AppKit
+import PluginSDK
 
 /// A single MacTool feature (Clipboard, Scroll, Launcher, Screenshot).
 /// The composition root adapts these features to the plugin lifecycle.
@@ -31,12 +32,18 @@ protocol Feature: AnyObject {
 
   /// Called on app termination so the feature can flush state / release taps.
   func applicationWillTerminate()
+
+  /// 宿主管理协议（manage 命令）：返回 PluginManagementDescriptor JSON 或业务失败 JSON。
+  func manage(_ request: PluginManagementRequest) -> JSONValue
 }
 
 extension Feature {
   var hasSettings: Bool { true }
   func menuActions() -> [NSMenuItem] { [] }
   func applicationWillTerminate() {}
+  func manage(_ request: PluginManagementRequest) -> JSONValue {
+    PluginManagementDescriptor.failure("该插件未接入宿主管理")
+  }
 }
 
 enum FeatureID: String, CaseIterable {

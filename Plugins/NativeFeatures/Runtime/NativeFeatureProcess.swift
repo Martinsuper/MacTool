@@ -64,9 +64,9 @@ private final class NativeFeatureInstance: PluginModule, NativePlugin {
         for command in manifest.contributions.commands {
             let definition = CommandDefinition<JSONValue, JSONValue>(id: command.id,
                 inputSchema: command.inputSchema, outputSchema: command.outputSchema, effect: .localMutation)
-            try registrar.command(definition, handler: NativeFeatureCommand { [weak self] in
+            try registrar.command(definition, handler: NativeFeatureCommand { [weak self] input in
                 guard let self else { throw PluginError.invalidState("插件已停止") }
-                return try self.invoke(command.id)
+                return try self.invoke(command.id, input: input)
             })
         }
     }
@@ -101,10 +101,13 @@ private final class NativeFeatureInstance: PluginModule, NativePlugin {
         feature = nil
     }
 
-    private func invoke(_ id: CommandID) throws -> JSONValue {
+    private func invoke(_ id: CommandID, input: JSONValue) throws -> JSONValue {
         guard active else { throw PluginError.invalidState("插件未激活") }
         let prefix = try kind.pluginID.rawValue + "."
         let action = String(id.rawValue.dropFirst(prefix.count))
+        if action == NativeFeatureCatalog.manageActionID {
+            return try manage(input)
+        }
         guard kind.actions.contains(where: { $0.id == action }) else { throw PluginError.invalidState("未声明的功能命令") }
         if !testMode, let feature {
             if action == "settings" { feature.openSettings() }
@@ -129,13 +132,28 @@ private final class NativeFeatureInstance: PluginModule, NativePlugin {
         return .object(["feature": .string(kind.rawValue), "active": .bool(active), "testMode": .bool(testMode),
                         "processID": .number(.int(Int64(ProcessInfo.processInfo.processIdentifier)))])
     }
+
+    /// 宿主管理（manage）：解析请求后交功能控制器处理；测试模式无功能对象，
+    /// 返回仅含特征标识的空描述（与既有测试命令同口径）。
+    private func manage(_ input: JSONValue) throws -> JSONValue {
+        guard let request = PluginManagementRequest(json: input) else {
+            return PluginManagementDescriptor.failure("管理请求缺少 operation")
+        }
+        guard !testMode, let feature else {
+            return PluginManagementDescriptor(status: [
+                .init(key: "feature", label: "插件", value: kind.title),
+                .init(key: "mode", label: "模式", value: "测试模式"),
+            ]).jsonValue
+        }
+        return feature.manage(request)
+    }
 }
 
 private struct NativeFeatureCommand: CommandHandler {
-    let action: @MainActor @Sendable () throws -> JSONValue
-    init(_ action: @escaping @MainActor @Sendable () throws -> JSONValue) { self.action = action }
+    let action: @MainActor @Sendable (JSONValue) throws -> JSONValue
+    init(_ action: @escaping @MainActor @Sendable (JSONValue) throws -> JSONValue) { self.action = action }
     func execute(_ input: JSONValue, context: any OperationContext) async throws -> JSONValue {
         try context.checkCancellation()
-        return try await action()
+        return try await action(input)
     }
 }

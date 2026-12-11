@@ -12,7 +12,7 @@ final class ScrollController: NSObject, Feature {
     let settings = InputSettings(persistent: AppRuntime.shouldRunAppStartupSideEffects)
     /// 滚动标量设置同步层（平滑/速度/反转，见 SettingsMirrorSync）：
     /// 读写直接落到 settings.configuration.wheel（didSet 持久化整份配置），
-    /// 按键绑定规则仍只在插件窗口编辑。
+    /// 按键绑定规则经 manage 命令在宿主编辑（同一配置整份持久化）。
     var settingsSync: SettingsMirrorSync?
     private let wheel = WheelDelivery()
     private var eventTap: CFMachPort?

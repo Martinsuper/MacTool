@@ -38,7 +38,7 @@ final class ScreenshotController: NSObject, Feature, NSMenuItemValidation {
     func start() { GlobalHotkeys.shared.enable(.screenshotCapture) }
 
     /// 注入宿主设置存储并启动同步（激活时由 NativeFeatureInstance 调用）：
-    /// 服务商选择/凭据/快捷键等仍只在插件窗口，本同步只覆盖声明的标量字段。
+    /// 服务商选择/凭据仍只在插件窗口，本同步只覆盖声明的标量字段（捕获快捷键经 manage 进宿主）。
     func attachSettings(_ access: any SettingsAccess) async {
         typealias Field = SettingsMirrorSync.Field
         guard let sync = try? SettingsMirrorSync(

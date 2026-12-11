@@ -73,8 +73,79 @@ final class PassVaultInstance: PluginModule, NativePlugin {
             openWindow(selectSettingsTab: suffix == "settings")
             return statusJSON
         }
+        if suffix == "manage" {
+            return try await manage(params)
+        }
         let method = PassVaultCatalog.ipcMethodName(forManifestSuffix: suffix)
         return try await performForHost(method: method, params: params)
+    }
+
+    // MARK: - 宿主管理（manage 命令）
+
+    /// 宿主管理协议：仅状态与锁定/同步动作进宿主统一页；保险库条目 CRUD
+    /// 与凭据仍只在主窗口（涉及解锁态与口令投放，宿主设置页不承载）。
+    private func manage(_ params: JSONValue) async throws -> JSONValue {
+        guard let request = PluginManagementRequest(json: params) else {
+            return PluginManagementDescriptor.failure("管理请求缺少 operation")
+        }
+        switch request.operation {
+        case .describe:
+            return managementDescriptor().jsonValue
+        case .action:
+            return try await performManagementAction(request.actionID)
+        case .upsert, .remove, .move:
+            return PluginManagementDescriptor.failure("保险库条目请在密码库窗口中管理")
+        case .setHotkey:
+            return PluginManagementDescriptor.failure("未知快捷键")
+        }
+    }
+
+    private func managementDescriptor() -> PluginManagementDescriptor {
+        PluginManagementDescriptor(
+            status: [
+                .init(key: "vault", label: "保险库",
+                      value: needsSetup ? "尚未创建" : (bridge != nil ? "已打开" : "未打开")),
+                .init(key: "directory", label: "数据目录", value: PassVaultPaths.directory.path),
+            ],
+            actions: [
+                .init(key: "unlock", title: "解锁保险库"),
+                .init(key: "lock", title: "锁定保险库", needsConfirmation: true),
+                .init(key: "syncNow", title: "立即同步"),
+                .init(key: "syncStatus", title: "同步状态"),
+            ]
+        )
+    }
+
+    private func performManagementAction(_ id: String?) async throws -> JSONValue {
+        let method: String
+        switch id {
+        case "lock": method = "lock"
+        case "unlock": method = "unlock"
+        case "syncNow": method = "sync_now"
+        case "syncStatus": method = "sync_status"
+        default: return PluginManagementDescriptor.failure("未知动作")
+        }
+        do {
+            let result = try await performForHost(method: method, params: .object([:]))
+            let message = id == "syncStatus" ? "同步状态：\(Self.scalarSummary(result))" : nil
+            return managementDescriptor().jsonValue(message: message)
+        } catch let error as PluginError {
+            return PluginManagementDescriptor.failure(error.message)
+        }
+    }
+
+    /// 同步状态对象 → 单行摘要（仅标量键值；非对象回退泛化文案）。
+    private static func scalarSummary(_ json: JSONValue) -> String {
+        guard case .object(let object) = json else { return "已获取" }
+        let parts = object.keys.sorted().compactMap { key -> String? in
+            switch object[key] {
+            case .string(let s)?: return "\(key)=\(s)"
+            case .bool(let b)?: return "\(key)=\(b)"
+            case .number(let n)?: return "\(key)=\(n.intValue.map { String(Int($0)) } ?? String(n.doubleValue))"
+            default: return nil
+            }
+        }
+        return parts.isEmpty ? "已获取" : parts.joined(separator: "；")
     }
 
     // MARK: - UI 数据路径（供窗口经 ViewModel 调用，禁止 UI 直接持桥）

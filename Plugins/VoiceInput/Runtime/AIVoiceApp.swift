@@ -392,6 +392,173 @@ final class AppState: ObservableObject {
         }
     }
 
+    // MARK: - 宿主管理（manage 命令）
+
+    /// 宿主管理协议：默认快捷键与应用快捷键列表进宿主；密码条目（钥匙串凭据）
+    /// 与配额凭据仍只在插件窗口。变更走与设置窗口相同的「整份校验保存 + 热生效」路径。
+    func manage(_ request: PluginManagementRequest) -> JSONValue {
+        guard let config else { return PluginManagementDescriptor.failure("配置尚未加载") }
+        switch request.operation {
+        case .describe:
+            return managementDescriptor(config).jsonValue
+        case .action:
+            return performManagementAction(request.actionID)
+        case .upsert:
+            return upsertManagement(request)
+        case .remove:
+            return removeManagement(request)
+        case .move:
+            return PluginManagementDescriptor.failure("此列表不支持排序")
+        case .setHotkey:
+            return PluginManagementDescriptor.failure("快捷键请在列表中编辑")
+        }
+    }
+
+    private func managementDescriptor(_ config: AppConfig) -> PluginManagementDescriptor {
+        let modeTitles = ["hold": "按住说话", "tap": "点击切换", "start": "仅触发开始"]
+        let modeField = PluginManagementField(
+            key: "hotkeyMode", title: "触发模式", kind: .enumeration, required: true,
+            enumValues: [.string("hold"), .string("tap"), .string("start")], enumTitles: modeTitles
+        )
+        let sourceField = PluginManagementField(
+            key: "inputSource", title: "输入来源", kind: .enumeration, required: true,
+            enumValues: [.string("software"), .string("input_method")],
+            enumTitles: ["software": "软件自带听写", "input_method": "外部输入法"]
+        )
+        return PluginManagementDescriptor(
+            status: [
+                .init(key: "phase", label: "设备状态", value: primaryTitle),
+                .init(key: "device", label: "设备", value: deviceInfo),
+                .init(key: "audio", label: "音频", value: audioStatus),
+                .init(key: "hotkey", label: "当前快捷键", value: hotkeyText),
+                .init(key: "passwords", label: "密码填充条目", value: "\(passwordProfileCount) 项（插件窗口管理）"),
+            ],
+            actions: [
+                .init(key: "reconnect", title: "重新连接设备"),
+                .init(key: "openSettings", title: "打开插件设置…"),
+            ],
+            lists: [
+                PluginManagementList(
+                    key: "defaultHotkey", title: "默认快捷键",
+                    fields: [
+                        .init(key: "hotkeyKey", title: "快捷键", kind: .keySpec, required: true),
+                        modeField,
+                    ],
+                    items: [PluginManagementItem(id: "default", values: [
+                        "hotkeyKey": .string(config.hotkeyKey),
+                        "hotkeyMode": .string(config.hotkeyMode),
+                    ])],
+                    canUpdate: true, summaryKeys: ["hotkeyKey", "hotkeyMode"]
+                ),
+                PluginManagementList(
+                    key: "appShortcuts", title: "应用快捷键",
+                    fields: [
+                        .init(key: "bundleID", title: "应用标识", kind: .string, required: true),
+                        .init(key: "name", title: "名称", kind: .string, required: true),
+                        .init(key: "hotkeyKey", title: "快捷键", kind: .keySpec, required: true),
+                        modeField,
+                        .init(key: "stopHotkeyKey", title: "停止快捷键（点击模式）", kind: .keySpec),
+                        sourceField,
+                    ],
+                    items: config.appShortcuts.map { shortcut in
+                        PluginManagementItem(id: shortcut.bundleID, values: [
+                            "bundleID": .string(shortcut.bundleID),
+                            "name": .string(shortcut.name),
+                            "hotkeyKey": .string(shortcut.hotkeyKey),
+                            "hotkeyMode": .string(shortcut.hotkeyMode),
+                            "stopHotkeyKey": shortcut.stopHotkeyKey.map { .string($0) } ?? .null,
+                            "inputSource": .string(shortcut.inputSource.rawValue),
+                        ])
+                    },
+                    canCreate: true, canUpdate: true, canDelete: true,
+                    createTitle: "添加应用快捷键", summaryKeys: ["name", "hotkeyKey"],
+                    emptyText: "暂无应用快捷键"
+                ),
+            ]
+        )
+    }
+
+    private func performManagementAction(_ id: String?) -> JSONValue {
+        guard let config else { return PluginManagementDescriptor.failure("配置尚未加载") }
+        switch id {
+        case "reconnect":
+            reconnect()
+            return managementDescriptor(config).jsonValue(message: "已尝试重新连接设备。")
+        case "openSettings":
+            openConfig()
+            return managementDescriptor(config).jsonValue
+        default:
+            return PluginManagementDescriptor.failure("未知动作")
+        }
+    }
+
+    private func saveManagedConfig(_ mutate: (inout AppConfig) -> Void) -> JSONValue {
+        guard let current = config else { return PluginManagementDescriptor.failure("配置尚未加载") }
+        var updated = current
+        do {
+            if FileManager.default.fileExists(atPath: Log.configFile.path) {
+                updated = try JSONDecoder().decode(AppConfig.self, from: Data(contentsOf: Log.configFile))
+            }
+        } catch {
+            return PluginManagementDescriptor.failure("现有配置文件格式不正确，请先修复后再保存")
+        }
+        mutate(&updated)
+        do {
+            try updated.save()
+        } catch {
+            return PluginManagementDescriptor.failure(error.localizedDescription)
+        }
+        configMtime = AppConfig.modificationDate()
+        acceptConfig(updated)
+        return managementDescriptor(updated).jsonValue
+    }
+
+    private func upsertManagement(_ request: PluginManagementRequest) -> JSONValue {
+        func text(_ key: String) -> String {
+            if case .string(let s)? = request.itemValues[key] { return s }
+            return ""
+        }
+        switch request.listID {
+        case "defaultHotkey":
+            let key = text("hotkeyKey").trimmingCharacters(in: .whitespacesAndNewlines)
+            let mode = text("hotkeyMode")
+            guard !key.isEmpty, ["hold", "tap", "start"].contains(mode) else {
+                return PluginManagementDescriptor.failure("快捷键或模式不完整")
+            }
+            return saveManagedConfig { $0.hotkeyKey = key; $0.hotkeyMode = mode }
+        case "appShortcuts":
+            let bundleID = text("bundleID").trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = text("name").trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = text("hotkeyKey").trimmingCharacters(in: .whitespacesAndNewlines)
+            let mode = text("hotkeyMode")
+            guard !bundleID.isEmpty, !name.isEmpty, !key.isEmpty,
+                  ["hold", "tap", "start"].contains(mode) else {
+                return PluginManagementDescriptor.failure("应用快捷键字段不完整")
+            }
+            let stop = text("stopHotkeyKey").trimmingCharacters(in: .whitespacesAndNewlines)
+            let source = VoiceInputSource(rawValue: text("inputSource")) ?? .software
+            let shortcut = AppShortcut(
+                bundleID: bundleID, name: name, hotkeyKey: key, hotkeyMode: mode,
+                stopHotkeyKey: stop.isEmpty ? nil : stop, inputSource: source
+            )
+            return saveManagedConfig { config in
+                if let oldID = request.itemID {
+                    config.appShortcuts.removeAll { $0.bundleID == oldID }
+                }
+                config.appShortcuts.append(shortcut)
+            }
+        default:
+            return PluginManagementDescriptor.failure("未知列表")
+        }
+    }
+
+    private func removeManagement(_ request: PluginManagementRequest) -> JSONValue {
+        guard request.listID == "appShortcuts", let bundleID = request.itemID else {
+            return PluginManagementDescriptor.failure("条目不存在")
+        }
+        return saveManagedConfig { $0.appShortcuts.removeAll { $0.bundleID == bundleID } }
+    }
+
     /// 声明式设置写面：整份配置校验保存（save 合并保留其他客户端字段），
     /// 成功才更新内存配置；失败保持原配置并记录一行，绝不写坏文件。
     /// 落盘后由既有 mtime 热生效轮询应用到监听器与界面（录音中延后生效）。

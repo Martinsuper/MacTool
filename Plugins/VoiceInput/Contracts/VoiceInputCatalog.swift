@@ -5,15 +5,18 @@ import PluginSDK
 /// 仅插件 ID、命令集与能力声明不同。打包脚本经 `--print-manifest` 取本清单。
 enum VoiceInputCatalog {
     static let pluginIDString = "com.folo.voiceinput"
-    static let version = "1.0.0"
+    static let version = "1.0.1"
     static let feature = "voiceinput"
+
+    /// 宿主管理命令后缀（不进菜单）：状态/动作/快捷键/应用快捷键列表经此进宿主统一页。
+    static let manageActionID = "manage"
 
     /// 标量设置路由（宿主声明式表单与插件内同步层共用），字段短名与
     /// AppConfig 属性的映射在运行时 AppState.declarativeSettingValue/setDeclarativeSetting。
     static let settingsRouteRaw = "com.folo.voiceinput.general"
 
     /// 声明式设置贡献：仅外观/输入来源/链接通知三项标量进宿主统一页；
-    /// 快捷键、应用快捷键、密码填充、配额监控、声卡与凭据仍只在插件窗口。
+    /// 默认/应用快捷键经 manage 进宿主；密码填充、配额监控、声卡与凭据仍只在插件窗口。
     static func settingsContribution() -> JSONValue {
         .object([
             "route": .string(settingsRouteRaw),
@@ -71,6 +74,12 @@ enum VoiceInputCatalog {
             ("audio.output", "写入 BlackHole 2ch 虚拟音频设备供目标应用识别"),
             ("keychain.write", "保存与读取密码填充所需的钥匙串凭据"),
         ]
+        let manageCommand: JSONValue = .object([
+            "id": .string(pluginID.rawValue + "." + manageActionID),
+            "title": .string("宿主管理"),
+            "inputSchema": schema, "outputSchema": schema,
+            "effect": .string("localMutation"),
+        ])
         return try PluginManifest(json: .object([
             "manifestVersion": .number(.int(1)),
             "id": .string(pluginID.rawValue),
@@ -94,7 +103,7 @@ enum VoiceInputCatalog {
                         "inputSchema": schema, "outputSchema": schema,
                         "effect": .string("localMutation"),
                     ])
-                }),
+                } + [manageCommand]),
                 "menus": .array(actions.map { action in
                     .object([
                         "location": .string("native-voiceinput"),

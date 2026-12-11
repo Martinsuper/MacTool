@@ -31,6 +31,8 @@ private struct HostSettingsEntry: Identifiable {
     let contributions: [SettingsContribution]
     /// 设置命令 ID（清单声明了「<插件ID>.settings」时非 nil）。
     let settingsCommandID: CommandID?
+    /// 宿主管理命令 ID（清单声明了「<插件ID>.manage」时非 nil）。
+    let managementCommandID: CommandID?
 
     var id: PluginID { pluginID }
 
@@ -40,12 +42,16 @@ private struct HostSettingsEntry: Identifiable {
             .compactMap { manifest in
                 let commandID = manifest.contributions.commands
                     .first { $0.id.rawValue == manifest.id.rawValue + ".settings" }?.id
-                guard !manifest.contributions.settings.isEmpty || commandID != nil else { return nil }
+                let managementCommandID = manifest.contributions.commands
+                    .first { $0.id.rawValue == manifest.id.rawValue + ".manage" }?.id
+                guard !manifest.contributions.settings.isEmpty || commandID != nil
+                        || managementCommandID != nil else { return nil }
                 return HostSettingsEntry(
                     pluginID: manifest.id,
                     displayName: manifest.name,
                     contributions: manifest.contributions.settings,
-                    settingsCommandID: commandID
+                    settingsCommandID: commandID,
+                    managementCommandID: managementCommandID
                 )
             }
             .sorted {
@@ -162,6 +168,15 @@ struct HostSettingsPageView: View {
                         platform: platform, pluginID: entry.pluginID, contribution: contribution
                     )
                     if index < entry.contributions.count - 1 { Divider() }
+                }
+                if let managementCommandID = entry.managementCommandID {
+                    HostPluginManagementView(
+                        platform: platform, pluginID: entry.pluginID,
+                        commandID: managementCommandID,
+                        isAvailable: commandAvailablePluginIDs.contains(entry.pluginID)
+                    )
+                    // 按插件身份隔离状态：否则切 tab 时 @State 描述会残留上一个插件的。
+                    .id(entry.pluginID)
                 }
                 if let commandID = entry.settingsCommandID {
                     commandSection(entry: entry, commandID: commandID)

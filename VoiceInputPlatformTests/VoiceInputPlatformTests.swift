@@ -17,7 +17,7 @@ import XCTest
 /// 完整性由 MacToolPluginTool verify 已在打包期覆盖。
 final class VoiceInputPlatformTests: XCTestCase {
     private let pluginID = "com.folo.voiceinput"
-    private let pluginVersion = "1.0.0"
+    private let pluginVersion = VoiceInputCatalog.version
 
     /// 固定时钟替身：管理存储 upsert 只读毫秒时间戳，期限回调不触发。
     private final class FixedClock: OperationClock, @unchecked Sendable {
@@ -72,6 +72,15 @@ final class VoiceInputPlatformTests: XCTestCase {
         XCTAssertEqual(section.entries.map(\.title), ["打开面板", "语音输入设置…"])
         XCTAssertTrue(section.entries.allSatisfy({ $0.isEnabled && $0.invalidReason == nil }))
         XCTAssertEqual(snapshot.enabledEntryCount, 2)
+    }
+
+    /// 宿主管理：清单声明 manage 命令且不进菜单（菜单条目数不变）。
+    func testManifestDeclaresManageCommandOutsideMenus() throws {
+        let manifest = try VoiceInputCatalog.manifest()
+        let manageID = "\(pluginID).\(VoiceInputCatalog.manageActionID)"
+        XCTAssertTrue(manifest.contributions.commands.contains { $0.id.rawValue == manageID })
+        XCTAssertFalse(manifest.contributions.menus.contains { $0.command.rawValue == manageID })
+        XCTAssertEqual(manifest.contributions.menus.count, 2)
     }
 
     /// 负向：启用意图为假 → 条目保留展示但禁用，原因是 pluginNotActivated。

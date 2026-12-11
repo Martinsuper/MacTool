@@ -29,11 +29,18 @@ final class VoiceInputInstance: PluginModule, NativePlugin {
                 inputSchema: objectSchema,
                 outputSchema: objectSchema,
                 effect: .localMutation)
-            try registrar.command(definition, handler: VoiceInputCommand { [weak self] in
+            try registrar.command(definition, handler: VoiceInputCommand { [weak self] _ in
                 guard let self else { throw PluginError.invalidState("插件已停止") }
                 return try self.invoke(action.id)
             })
         }
+        let manageDefinition = CommandDefinition<JSONValue, JSONValue>(
+            id: try CommandID(pluginID + "." + VoiceInputCatalog.manageActionID),
+            inputSchema: objectSchema, outputSchema: objectSchema, effect: .localMutation)
+        try registrar.command(manageDefinition, handler: VoiceInputCommand { [weak self] input in
+            guard let self else { throw PluginError.invalidState("插件已停止") }
+            return try self.invokeManage(input)
+        })
     }
 
     func activate(context: any PluginContext) async throws {
@@ -89,6 +96,24 @@ final class VoiceInputInstance: PluginModule, NativePlugin {
         settingsSync?.stop()
         settingsSync = sync
         await sync.start()
+    }
+
+    /// 宿主管理（manage）：业务归 AppState；独立 App 双跑冲突时不启业务，
+    /// 只回状态说明（不谎报可管理）。
+    private func invokeManage(_ input: JSONValue) throws -> JSONValue {
+        guard active else { throw PluginError.invalidState("插件未激活") }
+        guard let request = PluginManagementRequest(json: input) else {
+            return PluginManagementDescriptor.failure("管理请求缺少 operation")
+        }
+        if let state = appState {
+            return state.manage(request)
+        }
+        return PluginManagementDescriptor(
+            status: [
+                .init(key: "conflict", label: "运行状态",
+                      value: standaloneConflict ? "检测到独立 App 正在运行，插件未启动业务" : "插件未启动业务"),
+            ]
+        ).jsonValue(message: standaloneConflict ? "请关掉独立 App 后重新启用插件，再在此管理设置。" : nil)
     }
 
     private func invoke(_ action: String) throws -> JSONValue {
@@ -187,12 +212,13 @@ final class VoiceInputInstance: PluginModule, NativePlugin {
 }
 
 private struct VoiceInputCommand: CommandHandler {
-    let action: @MainActor @Sendable () throws -> JSONValue
-    init(_ action: @escaping @MainActor @Sendable () throws -> JSONValue) {
+    let action: @MainActor @Sendable (JSONValue) throws -> JSONValue
+    init(_ action: @escaping @MainActor @Sendable (JSONValue) throws -> JSONValue) {
         self.action = action
     }
     func execute(_ input: JSONValue, context: any OperationContext) async throws -> JSONValue {
         try context.checkCancellation()
-        return try await action()
+        return try await action(input)
     }
 }
+
