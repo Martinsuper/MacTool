@@ -14,6 +14,7 @@
 //
 
 import Foundation
+import Observation
 import PluginSDK
 
 /// 管理页状态机。
@@ -31,6 +32,7 @@ public enum PluginManagementPageState: Sendable, Equatable {
 /// 管理页 Presenter：持有页面状态、检索文本与待确认标记，
 /// 全部副作用经注入处理协议执行。
 @MainActor
+@Observable
 public final class PluginManagementPagePresenter {
     /// 注入处理协议（生产由 App 接线层装配，测试注入假实现）。
     public let handler: any PluginManagementPageHandling
@@ -39,6 +41,10 @@ public final class PluginManagementPagePresenter {
     public private(set) var state: PluginManagementPageState = .loading
     /// 进行中动作标记（单飞守卫；为 true 时拒绝一切并发新动作）。
     public private(set) var isActionInFlight = false
+    public private(set) var currentAction: PluginManagementAction?
+    public private(set) var failedPluginID: PluginID?
+    public private(set) var retryAction: PluginManagementAction?
+    public private(set) var notice: String?
     /// 最近一次动作/刷新失败的类别令牌；成功路径清除。
     public private(set) var actionErrorCategory: PluginManagementErrorCategory?
     /// 两步确认中待清除卸载的插件；nil 表示无待确认请求。
@@ -107,6 +113,8 @@ public final class PluginManagementPagePresenter {
             let fetched = try await handler.loadEntries()
             lastLoadedEntries = fetched
             actionErrorCategory = nil
+            failedPluginID = nil
+            retryAction = nil
             state = fetched.isEmpty ? .empty : .loaded(entries: fetched)
         } catch {
             let category = PluginManagementErrorCategory.token(for: error)
@@ -124,7 +132,10 @@ public final class PluginManagementPagePresenter {
     /// 启用指定插件。
     @discardableResult
     public func enable(pluginID: PluginID) async -> Bool {
-        await perform(action: .enable(pluginID)) {
+        if entries.first(where: { $0.id == pluginID })?.enabledIntent == true {
+            return await activate(pluginID: pluginID)
+        }
+        return await perform(action: .enable(pluginID)) {
             try await handler.enable(pluginID: pluginID)
         }
     }
@@ -176,6 +187,27 @@ public final class PluginManagementPagePresenter {
     public func installPlaceholder() async -> Bool {
         await perform(action: .installPlaceholder) {
             try await handler.installPlaceholder()
+        }
+    }
+
+    public func install(from source: URL) async -> Bool {
+        await perform(action: .installPlaceholder) { try await handler.install(from: source) }
+    }
+
+    public func openSettings(pluginID: PluginID) async -> Bool {
+        await perform(action: .openSettings(pluginID)) { try await handler.openSettings(pluginID: pluginID) }
+    }
+
+    public func retry() async {
+        guard let action = retryAction else { await load(); return }
+        switch action {
+        case .enable(let id): _ = await enable(pluginID: id)
+        case .activate(let id): _ = await activate(pluginID: id)
+        case .disable(let id): _ = await disable(pluginID: id)
+        case .update(let id): _ = await update(pluginID: id)
+        case .openSettings(let id): _ = await openSettings(pluginID: id)
+        case .installPlaceholder: _ = await installPlaceholder()
+        default: await load()
         }
     }
 
@@ -236,11 +268,23 @@ public final class PluginManagementPagePresenter {
             return false
         }
         isActionInFlight = true
-        defer { isActionInFlight = false }
+        currentAction = action
+        actionErrorCategory = nil
+        notice = nil
+        defer { isActionInFlight = false; currentAction = nil }
         do {
             try await operation()
+            failedPluginID = nil
+            retryAction = nil
+            notice = action == .installPlaceholder ? "安装操作已完成。新插件默认停用，可在列表中启用。" : "操作已完成。"
         } catch {
+            if error is CancellationError { actionErrorCategory = nil; return false }
             actionErrorCategory = PluginManagementErrorCategory.token(for: error)
+            failedPluginID = action.pluginID
+            retryAction = action
+            // Enabling may have committed intent before the process failed to start.
+            // Refresh to expose the true state so retry uses the activation path.
+            if let fetched = try? await handler.loadEntries() { lastLoadedEntries = fetched }
             if !lastLoadedEntries.isEmpty {
                 state = .loaded(entries: lastLoadedEntries)
             }

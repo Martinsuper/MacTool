@@ -73,9 +73,13 @@ public struct PluginManagementEntry: Sendable, Hashable, Identifiable {
     public let pluginID: PluginID
     /// 展示名称（来自目录清单；无清单时由接线层以插件 ID 填充）。
     public let displayName: String
+    public let summary: String
+    public let declaredCapabilities: [CapabilityID]
+    public let hasSettings: Bool
     /// 是否存在管理记录（T31）。无记录条目不可启停、更新或卸载，
     /// 仅保留数据条目只对恢复动作开放。
     public let hasManagementRecord: Bool
+    public let isBundled: Bool
     /// 活动版本；无记录无保留条目为 nil。
     public let activeVersion: SemanticVersion?
     /// 启用意图（用户意图，非运行状态）；无记录恒为 false。
@@ -108,11 +112,19 @@ public struct PluginManagementEntry: Sendable, Hashable, Identifiable {
         trustLabel: PluginManagementTrustLabel,
         hasRetainedData: Bool,
         updateAvailable: Bool,
-        availableUpdateVersion: SemanticVersion? = nil
+        availableUpdateVersion: SemanticVersion? = nil,
+        isBundled: Bool = false,
+        summary: String = "",
+        declaredCapabilities: [CapabilityID] = [],
+        hasSettings: Bool = false
     ) {
         self.pluginID = pluginID
         self.displayName = displayName
+        self.summary = summary
+        self.declaredCapabilities = declaredCapabilities
+        self.hasSettings = hasSettings
         self.hasManagementRecord = hasManagementRecord
+        self.isBundled = isBundled
         self.activeVersion = activeVersion
         self.enabledIntent = enabledIntent
         self.isActivated = isActivated
@@ -241,11 +253,12 @@ public enum PluginManagementAction: Sendable, Equatable, Hashable {
     case restoreRetainedData(PluginID)
     /// 安装入口占位（选择包目录；本波次无选择即无操作）。
     case installPlaceholder
+    case openSettings(PluginID)
 
     /// 动作目标插件（占位动作为 nil）。
     public var pluginID: PluginID? {
         switch self {
-        case .enable(let pluginID), .disable(let pluginID),
+        case .openSettings(let pluginID), .enable(let pluginID), .disable(let pluginID),
              .activate(let pluginID), .update(let pluginID),
              .uninstallRetainData(let pluginID), .uninstallPurgeData(let pluginID),
              .restoreRetainedData(let pluginID):
@@ -270,6 +283,8 @@ public enum PluginManagementActionAvailability {
             return false
         }
         switch action {
+        case .openSettings:
+            return entry.isActivated && entry.hasSettings
         case .installPlaceholder:
             return true
         case .enable:
@@ -285,9 +300,9 @@ public enum PluginManagementActionAvailability {
                 && !entry.isActivated
                 && entry.healthLabel.canActivate
         case .update:
-            return entry.hasManagementRecord && entry.updateAvailable
+            return entry.hasManagementRecord && !entry.isBundled && entry.updateAvailable
         case .uninstallRetainData, .uninstallPurgeData:
-            return entry.hasManagementRecord
+            return entry.hasManagementRecord && !entry.isBundled
         case .restoreRetainedData:
             return entry.hasRetainedData && !entry.hasManagementRecord
         }
@@ -368,4 +383,11 @@ public protocol PluginManagementPageHandling: Sendable {
 
     /// 安装入口占位动作（选择包目录；未选择时无操作语义）。
     func installPlaceholder() async throws
+    func install(from source: URL) async throws
+    func openSettings(pluginID: PluginID) async throws
+}
+
+public extension PluginManagementPageHandling {
+    func install(from source: URL) async throws { throw PluginError.invalidState("不支持文件安装") }
+    func openSettings(pluginID: PluginID) async throws { throw PluginError.invalidState("插件没有设置入口") }
 }

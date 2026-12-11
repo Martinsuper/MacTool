@@ -230,7 +230,7 @@ public final class PluginLifecycleManager {
                     sessionID: sessionID, generation: generation.token
                 ),
                 settings: environment.settings,
-                services: environment.services,
+                services: environment.servicesProvider?(manifest, freshScope) ?? environment.services,
                 scope: freshScope,
                 nativeLifecycle: environment.nativeLifecycleProvider?(manifest)
             )

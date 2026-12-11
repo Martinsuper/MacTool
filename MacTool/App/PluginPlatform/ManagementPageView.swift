@@ -1,233 +1,245 @@
-//
-// ManagementPageView.swift
-// MacTool App · PluginPlatform（应用组装面，不引用任何业务 Controller）
-//
-// 插件管理页面 SwiftUI 视图（T42）：列表 + 分组 + 搜索 + 行内按钮
-// （启用/停用/激活、更新、卸载菜单保留/清除、恢复保留数据）。
-// 视图仅负责呈现与转发动作：不直接读写存储/目录，全部经
-// PluginUI Presenter 与注入处理协议完成；卸载清除经系统确认
-// 对话框调用 Presenter 两步流程（请求 → 确认，取消零副作用）。
-//
-// 页面入口：PluginManagementPageWindow.present(platform:) 为静态
-// 呈现入口（由窗口承载视图），供 AppDelegate 后续一行接线调用：
-//   PluginManagementPageWindow.present(platform: platform)
-// 本波次不修改 AppDelegate。
-//
-
 import AppKit
-import Foundation
 import PluginSDK
 import PluginUI
 import SwiftUI
+import UniformTypeIdentifiers
 
-/// 插件管理页面视图：由窗口承载，行为全部转发 Presenter。
 struct PluginManagementPageView: View {
-    /// 页面 Presenter（页面状态与动作的唯一来源）。
     @State private var presenter: PluginManagementPagePresenter
-    /// 搜索文本（同步至 Presenter，过滤口径为 ID/显示名子串）。
     @State private var searchText = ""
-    /// 异步动作完成后强制重读 Presenter 状态的刷新标记。
-    @State private var refreshTick = 0
+    @State private var selectedPlugin: PluginManagementEntry?
+    @State private var isDropTargeted = false
+    @State private var showErrorDetails = false
 
-    /// 以注入 Presenter 构造。
     init(presenter: PluginManagementPagePresenter) {
         _presenter = State(initialValue: presenter)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // 顶部工具条：搜索、安装占位、刷新
-            HStack {
-                TextField("搜索插件 ID 或名称", text: $searchText)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                TextField("搜索插件", text: $searchText)
                     .textFieldStyle(.roundedBorder)
-                Button("安装插件…") {
-                    runAction { await presenter.installPlaceholder() }
+                    .accessibilityLabel("搜索已安装插件")
+                Button { run { await presenter.installPlaceholder() } } label: {
+                    Label("安装插件…", systemImage: "plus")
                 }
-                Button("刷新") {
-                    runAction {
-                        await presenter.refresh()
-                        return true
-                    }
+                .keyboardShortcut("o", modifiers: .command)
+                Button { run { await presenter.refresh(); return true } } label: {
+                    Image(systemName: "arrow.clockwise")
                 }
+                .help("刷新插件与运行状态")
+                .accessibilityLabel("刷新插件列表")
+            }
+            .disabled(presenter.isActionInFlight)
+            if presenter.isActionInFlight {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text(progressText).font(.callout).foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
             }
             if let category = presenter.actionErrorCategory {
-                // 失败仅呈现类别令牌，不回显底层错误正文。
-                Text("操作失败（类别 \(category.rawValue)）")
-                    .foregroundStyle(.red)
-                    .font(.caption)
+                VStack(alignment: .leading, spacing: 6) {
+                    Label(category.explanation, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.orange)
+                    HStack {
+                        Button("重试") { Task { await presenter.retry() } }
+                        Button(showErrorDetails ? "收起详情" : "查看详情") { showErrorDetails.toggle() }
+                    }
+                    if showErrorDetails { Text("诊断代码：" + category.rawValue).font(.caption).textSelection(.enabled) }
+                }
+                .font(.callout)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+                .disabled(presenter.isActionInFlight)
+            } else if let notice = presenter.notice {
+                Label(notice, systemImage: "checkmark.circle").font(.callout).foregroundStyle(.secondary)
             }
             content
+            HStack {
+                Image(systemName: "shippingbox")
+                Text("拖入插件 ZIP 或文件夹即可安装")
+                Spacer()
+                Text("\(presenter.entries.filter(\.isActivated).count) 个运行中 · \(presenter.entries.filter(\.hasManagementRecord).count) 个已安装")
+            }
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(16)
+        .frame(minWidth: 600, minHeight: 420)
+        .overlay {
+            if isDropTargeted {
+                RoundedRectangle(cornerRadius: 12).stroke(.tint, style: StrokeStyle(lineWidth: 2, dash: [8]))
+                    .padding(6).allowsHitTesting(false)
+            }
+        }
+        .onDrop(of: [UTType.fileURL.identifier], isTargeted: $isDropTargeted, perform: acceptDrop)
+        .task { await presenter.load() }
+        .onChange(of: searchText) { _, value in presenter.searchText = value }
+        .sheet(item: $selectedPlugin) { snapshot in
+            detail(for: presenter.entries.first { $0.id == snapshot.id } ?? snapshot)
+        }
+        .alert("清除插件数据？", isPresented: Binding(
+            get: { presenter.pendingPurgeConfirmation != nil }, set: { _ in }
+        )) {
+            Button("取消", role: .cancel) { presenter.cancelPurgeConfirmation() }
+            Button("清除并卸载", role: .destructive) { run { await presenter.confirmPurgeUninstall() } }
+        } message: {
+            Text("将卸载此插件并清除其本地数据、设置和凭据，此操作不可撤销。")
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if case .loading = presenter.state {
+            emptyState(title: "正在读取插件…", subtitle: "请稍候", symbol: "puzzlepiece.extension")
+        } else if case .failed(let category) = presenter.state {
+            emptyState(title: "无法读取插件列表", subtitle: category.explanation, symbol: "exclamationmark.triangle")
+        } else if presenter.entries.isEmpty {
+            emptyState(title: "按需安装你的工具", subtitle: "MacTool 本体只负责管理插件。点击“安装插件”或拖入 ZIP 文件开始。", symbol: "puzzlepiece.extension")
+        } else if visibleEntries.isEmpty {
+            emptyState(title: "没有找到匹配的插件", subtitle: "换个名称或插件 ID 试试。", symbol: "magnifyingglass")
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(visibleEntries) { entry in
+                        row(for: entry)
+                        if entry.id != visibleEntries.last?.id { Divider().padding(.leading, 52) }
+                    }
+                }
+            }
+            .background(.background, in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+
+    private var visibleEntries: [PluginManagementEntry] { presenter.sections.flatMap(\.entries) }
+
+    private func emptyState(title: String, subtitle: String, symbol: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: symbol).font(.system(size: 32)).foregroundStyle(.secondary)
+            Text(title).font(.headline)
+            Text(subtitle).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 380)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func row(for entry: PluginManagementEntry) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: entry.symbol).font(.title2).foregroundStyle(.tint)
+                .frame(width: 36, height: 40).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    Text(entry.displayName).font(.headline)
+                    Text(status(for: entry)).font(.caption)
+                        .foregroundStyle(entry.isActivated ? Color.green : Color.secondary)
+                    if entry.updateAvailable { Text("有更新").font(.caption).foregroundStyle(.blue) }
+                }
+                Text(entry.summary.isEmpty ? "独立安装的功能插件" : entry.summary)
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            if presenter.currentAction?.pluginID == entry.id { ProgressView().controlSize(.small) }
+            if presenter.isAvailable(.activate(entry.id)) {
+                Button(presenter.failedPluginID == entry.id ? "重试启动" : "启动") { run { await presenter.activate(pluginID: entry.id) } }
+            }
+            if entry.hasSettings {
+                Button("设置") { run { await presenter.openSettings(pluginID: entry.id) } }
+                    .disabled(!entry.isActivated)
+                    .help(entry.isActivated ? "打开插件设置" : "先启用并启动插件，即可打开设置")
+            }
+            if entry.hasManagementRecord {
+                Toggle("启用“\(entry.displayName)”", isOn: Binding(
+                    get: { entry.enabledIntent }, set: { enabled in
+                        run { enabled ? await presenter.enable(pluginID: entry.id) : await presenter.disable(pluginID: entry.id) }
+                    }
+                ))
+                .labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }
+            Menu {
+                Button("插件详情…") { selectedPlugin = entry }
+                if entry.updateAvailable { Button("更新插件") { run { await presenter.update(pluginID: entry.id) } } }
+                if presenter.isAvailable(.restoreRetainedData(entry.id)) {
+                    Button("恢复保留数据") { run { await presenter.restoreRetainedData(pluginID: entry.id) } }
+                }
+                if entry.hasManagementRecord && !entry.isBundled {
+                    Divider()
+                    Button("卸载（保留数据）") { run { await presenter.uninstallRetainingData(pluginID: entry.id) } }
+                    Button("清除数据并卸载…", role: .destructive) { _ = presenter.requestPurgeConfirmation(pluginID: entry.id) }
+                }
+            } label: { Image(systemName: "ellipsis.circle") }
+            .menuStyle(.borderlessButton).fixedSize()
+            .accessibilityLabel("“\(entry.displayName)”的更多操作")
         }
         .padding(12)
-        .frame(minWidth: 560, minHeight: 380)
-        .task { await presenter.load() }
-        .onChange(of: searchText) { _, newValue in
-            presenter.searchText = newValue
-        }
-        .alert("清除插件数据？", isPresented: purgeAlertBinding) {
-            Button("取消", role: .cancel) {
-                presenter.cancelPurgeConfirmation()
-                refreshTick += 1
-            }
-            Button("清除并卸载", role: .destructive) {
-                runAction { await presenter.confirmPurgeUninstall() }
-            }
-        } message: {
-            Text(purgeMessageText)
-        }
+        .disabled(presenter.isActionInFlight)
     }
 
-    /// 主体状态：加载中 / 空 / 失败 / 列表（字段读取计入 refreshTick）。
-    @ViewBuilder
-    private var content: some View {
-        // 视图构建器需读取状态以订阅刷新（保留显式绑定形态）。
-        // swiftlint:disable:next redundant_discardable_let
-        let _ = refreshTick
-        switch presenter.state {
-        case .loading:
+    private func status(for entry: PluginManagementEntry) -> String {
+        if presenter.failedPluginID == entry.id && !entry.isActivated { return "操作未完成" }
+        return entry.statusText
+    }
+
+    private func detail(for entry: PluginManagementEntry) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
             HStack {
-                ProgressView()
-                Text("正在加载插件列表…")
+                Image(systemName: entry.symbol).font(.title)
+                Text(entry.displayName).font(.title2.bold())
+                Spacer()
+                Button("完成") { selectedPlugin = nil }.keyboardShortcut(.cancelAction)
             }
-        case .empty:
-            Text("尚未安装任何插件。")
-                .foregroundStyle(.secondary)
-        case .failed(let category):
-            VStack(alignment: .leading, spacing: 8) {
-                Text("插件列表加载失败（类别 \(category.rawValue)）")
-                    .foregroundStyle(.red)
-                Button("重试") {
-                    runAction {
-                        await presenter.load()
-                        return true
-                    }
-                }
-            }
-        case .loaded:
-            List {
-                ForEach(presenter.sections, id: \.group) { section in
-                    Section(header: Text(section.group.title)) {
-                        ForEach(section.entries) { entry in
-                            row(for: entry)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(entry.summary).foregroundStyle(.secondary)
+                    LabeledContent("运行状态", value: status(for: entry))
+                    LabeledContent("版本", value: entry.activeVersion?.description ?? "未安装")
+                    LabeledContent("插件 ID", value: entry.id.rawValue).textSelection(.enabled)
+                    Divider()
+                    Text("来源与运行检查").font(.headline)
+                    Label(entry.trustText, systemImage: "signature")
+                    Text(entry.healthText).foregroundStyle(.secondary)
+                    Divider()
+                    Text("所需权限").font(.headline)
+                    if entry.declaredCapabilities.isEmpty { Text("没有声明额外能力").foregroundStyle(.secondary) }
+                    ForEach(entry.declaredCapabilities, id: \.self) { capability in
+                        HStack {
+                            Text(capabilityTitle(capability))
+                            Spacer()
+                            Text(entry.grantedCapabilities.contains(capability) ? "已确认" : "未确认").foregroundStyle(.secondary)
                         }
                     }
-                }
+                    Text("这里显示的是插件能力授权。屏幕录制、辅助功能等系统权限仍需在 macOS 中单独授予。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.padding(2)
             }
+        }
+        .padding(24).frame(width: 490, height: 480)
+    }
+
+    private var progressText: String {
+        guard let action = presenter.currentAction else { return "正在刷新插件…" }
+        switch action {
+        case .enable: return "正在确认权限并启动插件…"
+        case .activate: return "正在启动插件…"
+        case .disable: return "正在停止插件…"
+        case .update: return "正在验证并更新插件…"
+        case .installPlaceholder: return "正在选择、验证并安装插件…"
+        case .openSettings: return "正在打开插件设置…"
+        case .uninstallRetainData, .uninstallPurgeData: return "正在卸载插件…"
+        case .restoreRetainedData: return "正在恢复插件数据…"
         }
     }
 
-    /// 单行：身份、版本、意图/激活/能力/健康/信任标签与行内动作。
-    @ViewBuilder
-    private func row(for entry: PluginManagementEntry) -> some View {
-        let pluginID = entry.pluginID
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Text(entry.displayName).bold()
-                Text(pluginID.rawValue)
-                    .foregroundStyle(.secondary)
-                    .font(.caption)
-                if let version = entry.activeVersion {
-                    Text(version.description).font(.caption)
-                }
-                if entry.isActivated {
-                    Text("已激活").font(.caption)
-                }
-                if entry.updateAvailable {
-                    Text("有可用更新").font(.caption)
-                }
-                if entry.hasRetainedData {
-                    Text("有保留数据").font(.caption)
-                }
-            }
-            HStack(spacing: 8) {
-                Text("健康 \(entry.healthLabel.rawValue)")
-                Text("信任 \(entry.trustLabel.rawValue)")
-                if !entry.grantedCapabilities.isEmpty {
-                    Text("能力 \(entry.grantedCapabilities.map(\.rawValue).joined(separator: ", "))")
-                        .lineLimit(1)
-                }
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                if presenter.isAvailable(.enable(pluginID)) {
-                    Button("启用") {
-                        runAction { await presenter.enable(pluginID: pluginID) }
-                    }
-                }
-                if presenter.isAvailable(.activate(pluginID)) {
-                    Button("激活") {
-                        runAction { await presenter.activate(pluginID: pluginID) }
-                    }
-                }
-                if presenter.isAvailable(.disable(pluginID)) {
-                    Button("停用") {
-                        runAction { await presenter.disable(pluginID: pluginID) }
-                    }
-                }
-                if presenter.isAvailable(.update(pluginID)) {
-                    Button("更新") {
-                        runAction { await presenter.update(pluginID: pluginID) }
-                    }
-                }
-                if presenter.isAvailable(.restoreRetainedData(pluginID)) {
-                    Button("恢复保留数据") {
-                        runAction {
-                            await presenter.restoreRetainedData(pluginID: pluginID)
-                        }
-                    }
-                }
-                if entry.hasManagementRecord {
-                    Menu("卸载") {
-                        Button("保留数据并卸载") {
-                            runAction {
-                                await presenter.uninstallRetainingData(
-                                    pluginID: pluginID
-                                )
-                            }
-                        }
-                        Button("清除数据并卸载…", role: .destructive) {
-                            if presenter.requestPurgeConfirmation(pluginID: pluginID) {
-                                refreshTick += 1
-                            }
-                        }
-                    }
-                    .disabled(presenter.isActionInFlight)
-                }
-            }
-            .controlSize(.small)
-            .disabled(presenter.isActionInFlight)
+    private func acceptDrop(_ providers: [NSItemProvider]) -> Bool {
+        guard !presenter.isActionInFlight, providers.count == 1, let provider = providers.first else { return false }
+        _ = provider.loadObject(ofClass: URL.self) { url, _ in
+            guard let url else { return }
+            Task { @MainActor in _ = await presenter.install(from: url) }
         }
-        .padding(.vertical, 2)
+        return true
     }
 
-    /// 清除确认说明文本（无待确认时为空串）。
-    private var purgeMessageText: String {
-        presenter.pendingPurgeConfirmation.map {
-            "将卸载插件 \($0.rawValue) 并清除其数据，此操作不可撤销。"
-        } ?? ""
-    }
-
-    /// 清除确认对话框呈现绑定：标记存在即呈现，关闭即取消请求。
-    private var purgeAlertBinding: Binding<Bool> {
-        Binding(
-            get: { presenter.pendingPurgeConfirmation != nil },
-            set: { isPresented in
-                if !isPresented {
-                    presenter.cancelPurgeConfirmation()
-                }
-            }
-        )
-    }
-
-    /// 在主线程执行 Presenter 动作，完成后刷新呈现。
-    private func runAction(
-        _ operation: @escaping @MainActor () async -> Bool
-    ) {
-        Task { @MainActor in
-            _ = await operation()
-            refreshTick += 1
-        }
+    private func run(_ operation: @escaping @MainActor () async -> Bool) {
+        Task { @MainActor in _ = await operation() }
     }
 }
 
@@ -251,7 +263,7 @@ enum PluginManagementPageWindow {
             rootView: PluginManagementPageView(presenter: presenter)
         )
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 680, height: 480),
+            contentRect: NSRect(x: 0, y: 0, width: 780, height: 560),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false

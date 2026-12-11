@@ -1,27 +1,8 @@
-//
-// ProviderDirectoryConformanceTests.swift
-// MacTool 插件平台 · MacToolPlatformTests
-//
-// T55 扩展 Provider 目录一致性测试（目录驱动循环）：
-// - 目录完整性：17 条无缺失无重复、与冻结目录条目 ID 集合全等、
-//   本地优先恰为目录所标集合（扩展批次仅 Ollama）、构建期拒绝
-//   缺映射/重复/首批重复定义/本地优先漂移；
-// - 逐条一致性：17 条扩展提供方逐条断言可解析定义、认证样式
-//   注入点正确（需凭据样式假凭据库取用恰一次、无认证本地零
-//   取用；秘密只出现在指定头/查询注入点，不出现在正文、其他
-//   头、请求描述与全部错误文本中）、罐头成功响应映射为通过冻结
-//   schema 校验的契约响应、传输恰调用一次；
-// - 每族至少两条全形态请求断言（端点路径/认证头名/查询形态）；
-// - 错误矩阵逐族覆盖：HTTP 5xx、畸形响应、取消——分类令牌与
-//   T51/T52/T53 口径一致，并断言取消与失败后不重试（调用计数）；
-// - 全部经假传输与假凭据库，无真实网络、无真实等待；
-//   结尾资源计数归零。
-//
-
 import CoreTypes
 import Foundation
 import PlatformServices
 import PluginSDK
+import ProviderPlugins
 import ServiceContracts
 import XCTest
 

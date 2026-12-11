@@ -1,21 +1,5 @@
-//
-// InputEnhancerPluginTests.swift
-// MacTool 插件平台 · MacToolPlatformTests
-//
-// T45 输入增强插件单元测试（docs/plugin-implementation-tasks.md T45）：
-// - 匹配与次序：键码精确、修饰集合精确、鼠标键+相位、滚动方向、
-//   首命中胜出、无命中恰一等值直通；
-// - 动作：重映射、快捷键组合、滚动缩放钳制饱和与溢出计数、抑制；
-// - 防反馈：合成事件零规则命中且过滤计数，输出事件合成标记；
-// - 启停：未授权激活拒绝（不订阅）、权限撤回降级直通、停用幂等、
-//   停后迟到投递零动作、健康查询 / 重置计数语义；
-// - 设置解码拒绝表（坏倍率、非法钳制、未知动作种类等，定位索引）
-//   与清单 ManifestValidator 全量校验；
-// - 全部经假权限供给、假投递缝隙与 VirtualClock 驱动：不使用真实
-//   事件 Tap / 按键注入，不使用真实睡眠等待；结尾资源计数归零。
-//
-
 import CoreTypes
+import FeaturePlugins
 import Foundation
 import PluginKernel
 import PluginSDK

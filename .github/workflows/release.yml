@@ -57,15 +57,20 @@ jobs:
           xcodebuild -version
           brew install xcodegen
           xcodegen generate --spec project.yml
+          MACTOOL_PLUGIN_DERIVED_DATA="$RUNNER_TEMP/MacToolNativePlugins" Scripts/build-native-plugins.sh --release
+          TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PRODUCTS="$RUNNER_TEMP/MacToolNativePlugins/Build/Products/Release" \
+          TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PACKAGES="$GITHUB_WORKSPACE/dist/native-plugins" \
           xcodebuild -project MacTool.xcodeproj -scheme MacTool \
             -destination 'platform=macOS' -derivedDataPath ./DerivedData \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" \
-            -parallel-testing-enabled NO -only-testing:MacToolCoreTests test
+            -parallel-testing-enabled NO -only-testing:MacToolCoreTests -only-testing:NativeFeatureRuntimeTests test
           xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Release \
             -destination 'platform=macOS' -derivedDataPath ./DerivedDataRelease \
             ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES build
           app=DerivedDataRelease/Build/Products/Release/MacTool.app
+          Scripts/check-clean-host.sh "$app"
+          (cd dist/native-plugins && shasum -a 256 *.mactool-plugin.zip > MacTool-native-plugins-SHA256SUMS.txt)
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
           if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
             echo "Bundle version $version is not semver (expected 1.1.0 or 1.1.0-beta.1)" >&2
@@ -115,6 +120,8 @@ jobs:
             MacTool-*.dmg
             MacTool-*.zip
             MacTool-*-SHA256SUMS.txt
+            dist/native-plugins/*.mactool-plugin.zip
+            dist/native-plugins/MacTool-native-plugins-SHA256SUMS.txt
 
       - name: Create draft for installation and upgrade verification
         env:
@@ -123,8 +130,13 @@ jobs:
           set -euo pipefail
           options=(--verify-tag --draft --generate-notes)
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then options+=(--prerelease); fi
+          release_notes="docs/releases/$GITHUB_REF_NAME.md"
+          if [ -f "$release_notes" ]; then options+=(--notes-file "$release_notes"); fi
           if [ "$RELEASE_SIGNING" = ad-hoc ]; then
-            options+=(--title "MacTool $GITHUB_REF_NAME — 免证书版（未公证）" --notes-file docs/INSTALL-AD-HOC.txt)
+            options+=(--title "MacTool $GITHUB_REF_NAME — 免证书版（未公证）")
+            if [ ! -f "$release_notes" ]; then options+=(--notes-file docs/INSTALL-AD-HOC.txt); fi
           fi
           gh release create "$GITHUB_REF_NAME" "${options[@]}" \
-            MacTool-*.dmg MacTool-*.zip MacTool-*-SHA256SUMS.txt docs/INSTALL.txt docs/INSTALL-AD-HOC.txt
+            MacTool-*.dmg MacTool-*.zip MacTool-*-SHA256SUMS.txt \
+            dist/native-plugins/*.mactool-plugin.zip dist/native-plugins/MacTool-native-plugins-SHA256SUMS.txt \
+            docs/INSTALL.txt docs/INSTALL-AD-HOC.txt docs/native-feature-plugins.md

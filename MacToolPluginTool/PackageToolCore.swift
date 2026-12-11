@@ -40,7 +40,7 @@ public struct PackageTool {
     public static let usageText = """
     用法：mactool-plugin <子命令> ...
       validate <dir>                            校验插件清单与执行入口
-      package <srcDir> <outDir> [--arch <a>]    校验并打包（输出目录须不存在或为空）
+      package <srcDir> <outDir> [--arch <a|macos-universal>]    校验并打包（输出目录须不存在或为空）
       verify <dir>                              按完整性清单核验包
       new <outDir> --template swift|declarative 生成模板（输出目录须不存在或为空）
       dev <dir>                                 开发调试会话（监听变更重载，SIGINT/SIGTERM 停会话退出）
@@ -370,7 +370,7 @@ public struct PackageTool {
         let unsigned = PackageIntegrityManifest(
             pluginID: manifest.id,
             packageVersion: manifest.version,
-            declaredArchitectures: [arch],
+            declaredArchitectures: arch == "macos-universal" ? ["macos-arm64", "macos-x86_64"] : [arch],
             files: fileEntries.sorted { $0.relativePath < $1.relativePath },
             publisherSignature: nil
         )

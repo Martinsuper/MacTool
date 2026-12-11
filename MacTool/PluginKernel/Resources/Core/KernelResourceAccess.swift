@@ -23,58 +23,13 @@ import PluginSDK
 
 // MARK: - 输出交接请求
 
-/// 输出交接请求：宿主在生产者操作内为接收者签发结果作用域租约。
-/// 交接必须先于生产者释放（不能先结束操作再导出已失效句柄）。
-public struct ResourceHandoffRequest: Sendable {
-    /// 数据对象标识。
-    public let resourceID: ResourceID
-    /// 生产者当前有效租约（用于校验资源与读访问）。
-    public let sourceLeaseID: LeaseID
-    /// 接收者插件命名空间 ID（由宿主裁决，插件不能自行改写）。
-    public let targetPluginID: PluginID
-    /// 接收者操作标识。
-    public let targetOperationID: OperationID
-    /// 交接用途（非空，≤ 128 码点）。
-    public let purpose: String
-    /// 接收者租约时长毫秒（nil 表示不设期限）。
-    public let requestedDurationMilliseconds: Int64?
-    /// 接收者的结果作用域（租约令牌与释放器登记于此；可缺省）。
-    public let targetScope: ManagedPluginScope?
-
-    /// 公开构造：purpose 非空且 ≤ 128 码点、时长（出现时）≥ 1 毫秒。
-    public init(
-        resourceID: ResourceID,
-        sourceLeaseID: LeaseID,
-        targetPluginID: PluginID,
-        targetOperationID: OperationID,
-        purpose: String,
-        requestedDurationMilliseconds: Int64? = nil,
-        targetScope: ManagedPluginScope? = nil
-    ) throws {
-        guard !purpose.isEmpty else {
-            throw PluginError.invalidState("交接用途不能为空")
-        }
-        guard purpose.unicodeScalars.count <= 128 else {
-            throw PluginError.invalidState("交接用途超过 128 码点")
-        }
-        if let requestedDurationMilliseconds, requestedDurationMilliseconds < 1 {
-            throw PluginError.invalidState("交接租约时长必须 ≥ 1 毫秒")
-        }
-        self.resourceID = resourceID
-        self.sourceLeaseID = sourceLeaseID
-        self.targetPluginID = targetPluginID
-        self.targetOperationID = targetOperationID
-        self.purpose = purpose
-        self.requestedDurationMilliseconds = requestedDurationMilliseconds
-        self.targetScope = targetScope
-    }
-}
-
+// 输出交接请求类型现位于 PluginSDK 的 ResourceExportEngine 契约。
+// 交接必须先于生产者释放（不能先结束操作再导出已失效句柄）。
 // MARK: - 内核资源访问引擎
 
 /// 资源对象存储 + 租约追踪的统一引擎：全部状态在两个 actor 内，
 /// 本类自身无可变状态（Sendable）。线程安全。
-public final class KernelResourceAccess: Sendable, CustomStringConvertible {
+public final class KernelResourceAccess: ResourceExportEngine, Sendable, CustomStringConvertible {
     /// 作用域解析器：按（插件，操作）返回宿主登记的运行作用域；
     /// 返回 nil 表示该操作未绑定作用域（不登记租约令牌）。
     public typealias ScopeResolver =
@@ -351,7 +306,11 @@ public final class KernelResourceAccess: Sendable, CustomStringConvertible {
             durationMilliseconds: request.requestedDurationMilliseconds
                 ?? defaultLeaseDurationMilliseconds
         )
-        if let targetScope = request.targetScope {
+        if let scope = request.targetScope {
+            guard let targetScope = scope as? ManagedPluginScope else {
+                _ = await tracker.release(resourceID: request.resourceID, leaseID: leaseID)
+                throw PluginError.invalidState("资源交接必须使用宿主管理的作用域")
+            }
             do {
                 try await registerInScope(scope: targetScope, snapshot: snapshot)
             } catch {

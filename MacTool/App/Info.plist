@@ -28,7 +28,5 @@
 	<string>© 2026 MacTool. All rights reserved.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
-	<key>NSAppleEventsUsageDescription</key>
-	<string>MacTool 需要访问 Finder 中当前选中的文件，以便按你的操作钉住图片或上传文件。</string>
 </dict>
 </plist>

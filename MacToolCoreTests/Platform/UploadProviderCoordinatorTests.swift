@@ -1,23 +1,9 @@
-//
-// UploadProviderCoordinatorTests.swift
-// MacTool 插件平台 · MacToolPlatformTests
-//
-// T53 首个上传 Provider（Amazon S3）与上传协调器单元测试：
-// - 规范请求逐字段断言（URL/路径编码/排序查询/头顺序/载荷摘要/
-//   Authorization 结构）、固定日期下签名确定性与独立复算一致；
-// - 成功终态与历史恰一次、历史失败仍成功、含糊失败未知三不变量
-//   （DTO 构造 + schema const 双路）、403 拒绝不重试、5xx 不可用；
-// - 凭据隔离与目的地策略拒绝：零签名、零发送；秘密不出现在任何
-//   输出、日志形态与错误文本中（Authorization 签名原文除外）；
-// - 签名日期经注入时钟（VirtualClock），传输经假实现记录请求：
-//   无真实网络、无真实睡眠；结尾资源计数归零。
-//
-
 import CoreTypes
 import CryptoKit
 import Foundation
 import PlatformServices
 import PluginSDK
+import ProviderPlugins
 import ServiceContracts
 import XCTest
 

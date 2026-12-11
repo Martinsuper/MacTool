@@ -1,3 +1,5 @@
+> 当前架构已改为干净宿主加四个独立功能插件。以下业务设计中的旧 `MacTool/Features`、`MacTool/Shared` 与设置路径现已迁到 `Plugins/NativeFeatures/Runtime`，业务图中的应用委托由插件侧 `FeatureRuntimeController` 承担。生产宿主不链接这些实现。安装、构建及数据边界以 [原生功能插件](native-feature-plugins.md) 为准。
+
 # MacTool 架构设计
 
 > 文档日期：2026-12-09  

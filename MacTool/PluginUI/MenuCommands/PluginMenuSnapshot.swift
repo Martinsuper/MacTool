@@ -222,6 +222,7 @@ public enum PluginMenuSnapshotBuilder {
         manifests: [PluginManifest],
         reservedCommandIDs: Set<CommandID>,
         activatedPluginIDs: Set<PluginID>,
+        enabledPluginIDs: Set<PluginID>? = nil,
         keyEquivalents: [CommandID: PluginMenuKeyEquivalent] = [:]
     ) -> PluginMenuSnapshot {
         let titlesByPluginAndCommand = commandTitles(for: manifests)
@@ -235,7 +236,7 @@ public enum PluginMenuSnapshotBuilder {
         let exclusions = collected.exclusions
         adjudicate(
             &candidates,
-            activatedPluginIDs: activatedPluginIDs,
+            activatedPluginIDs: enabledPluginIDs ?? activatedPluginIDs,
             keyEquivalents: keyEquivalents
         )
 

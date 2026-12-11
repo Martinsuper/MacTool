@@ -237,6 +237,8 @@ final class ProductionPluginPlatform {
     let pluginActivator: any PluginPlatformActivator
     /// 单调时钟（管理存储与操作协调器同源；供管理页事务装配）。
     let operationClock: any OperationClock
+    let updateTransaction: PluginUpdateTransaction
+    let settingsStore: PluginSettingsStore
 
     private init(
         host: PluginPlatformHost,
@@ -245,7 +247,9 @@ final class ProductionPluginPlatform {
         diagnosticsCenter: PluginDiagnosticsCenter,
         managementStore: PluginManagementStore,
         pluginActivator: any PluginPlatformActivator,
-        operationClock: any OperationClock
+        operationClock: any OperationClock,
+        updateTransaction: PluginUpdateTransaction,
+        settingsStore: PluginSettingsStore
     ) {
         self.host = host
         self.platformDirectory = platformDirectory
@@ -254,6 +258,8 @@ final class ProductionPluginPlatform {
         self.managementStore = managementStore
         self.pluginActivator = pluginActivator
         self.operationClock = operationClock
+        self.updateTransaction = updateTransaction
+        self.settingsStore = settingsStore
     }
 
     /// 组装生产平台对象图；任一派生/构造失败返回 nil（仅脱敏日志
@@ -277,13 +283,16 @@ final class ProductionPluginPlatform {
             let store = PluginManagementStore(
                 directory: platformDirectory, clock: clock
             )
+            let updates = PluginUpdateTransaction(catalog: catalog, managementStore: store,
+                journal: UpdateRecoveryJournal(directory: platformDirectory, clock: clock), clock: clock)
             let resolver = DependencyResolver(catalog: catalog)
             let center = PluginDiagnosticsCenter()
             let sink = ProductionPluginPlatformDiagnosticsSink(center: center)
             let activator = try ProductionPluginActivator(
                 catalog: catalog,
                 platformDirectory: platformDirectory,
-                operationClock: clock
+                operationClock: clock,
+                managementStore: store
             )
             let verifier = ProductionPluginPackageVerifier(
                 hostArchitecture: ProductionHostArchitecture.value
@@ -297,8 +306,14 @@ final class ProductionPluginPlatform {
                 verificationMode: .development,
                 activator: activator,
                 diagnostics: sink,
-                clock: ProductionPluginPlatformClock(monotonicClock: clock)
+                clock: ProductionPluginPlatformClock(monotonicClock: clock),
+                recoverUpdates: { _ = try await updates.recoverPendingTransactions() }
             )
+            activator.activateThroughHost = { [weak host] pluginID in
+                guard let host else { throw PluginError.invalidState("宿主已释放") }
+                try await host.activatePlugin(pluginID: pluginID)
+            }
+            activator.workflowNodeExecutor = HostWorkflowNodeExecutor(host: host, catalog: catalog)
             return ProductionPluginPlatform(
                 host: host,
                 platformDirectory: platformDirectory,
@@ -306,7 +321,9 @@ final class ProductionPluginPlatform {
                 diagnosticsCenter: center,
                 managementStore: store,
                 pluginActivator: activator,
-                operationClock: clock
+                operationClock: clock,
+                updateTransaction: updates,
+                settingsStore: activator.settingsStore
             )
         } catch {
             // 组装失败只记脱敏一行（不回显路径/凭据/异常细节）。
@@ -327,7 +344,9 @@ final class ProductionPluginPlatform {
             host: host,
             diagnosticsCenter: diagnosticsCenter,
             platformDirectory: platformDirectory,
-            clock: operationClock
+            clock: operationClock,
+            updateTransaction: updateTransaction,
+            settingsStore: settingsStore
         )
     }
 
@@ -340,11 +359,13 @@ final class ProductionPluginPlatform {
         pluginID: PluginID,
         contribution: SettingsContribution
     ) async throws -> ProductionDeclarativeSettingsSaver {
-        let store = PluginSettingsStore(
-            storageDirectory: platformDirectory
-                .appendingPathComponent("settings", isDirectory: true)
-        )
-        try await store.register(pluginID: pluginID, contribution: contribution)
+        let store = settingsStore
+        let route = try SettingsRoute(contribution.route)
+        if let owner = await store.pluginID(for: route) {
+            guard owner == pluginID else { throw PluginError.permissionDenied("设置路由不属于此插件") }
+        } else {
+            try await store.register(pluginID: pluginID, contribution: contribution)
+        }
         return ProductionDeclarativeSettingsSaver(
             store: store,
             route: try SettingsRoute(contribution.route)

@@ -1,24 +1,5 @@
-//
-// ClipboardDomainStorageTests.swift
-// MacTool 插件平台 · MacToolPlatformTests
-//
-// T46 剪贴板领域与存储接口单元测试（docs/plugin-implementation-tasks.md
-// T46）：
-// - 新增/去重：同内容不同格式序仍去重，使用计数与最近使用刷新；
-// - 容量治理：条目数与总字节双限按最近使用淘汰（并列按创建时间序），
-//   淘汰计数在变更结果中可观测；单点超限拒绝；
-// - 查询：文本子串（大小写不敏感、限文本格式）、格式种类过滤、
-//   最近使用倒序确定性排序、空结果；
-// - 短语：短语集 CRUD、触发词精确匹配多集合按序、重复触发词拒绝；
-// - 持久化：内存 + 文件双后端重启往返、损坏诊断与不覆盖、
-//   显式替换、写失败快照不变；
-// - 归档：往返、整替语义、合并新增计数、篡改摘要/版本拒绝且现状不变；
-// - 非法条目/短语与额度超限结构化拒绝；全部文件用例使用真实临时
-//   目录，时间走注入 VirtualClock（严禁真实 Task.sleep），每用例
-//   结尾资源计数归零。
-//
-
 import CoreTypes
+import FeaturePlugins
 import Foundation
 import PluginKernel
 import PluginSDK

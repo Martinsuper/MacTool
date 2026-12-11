@@ -407,6 +407,21 @@ final class PackageToolCommandTests: XCTestCase {
         XCTAssertEqual(report.mode, .release, "签名存在须按发布口径验签")
     }
 
+    func testUniversalPackageDeclaresBothArchitectures() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer { storage.cleanup(); assertNoLeaks(counter) }
+        let tool = makeTool()
+        try writeProcessSource(storage, in: "src")
+        let output = rootURL(storage, "pkg")
+        _ = try tool.package(sourceDirectory: rootURL(storage, "src"), outputDirectory: output,
+                             architecture: "macos-universal")
+        let data = try Data(contentsOf: output.appendingPathComponent("integrity.json"))
+        let integrity = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(Set(try XCTUnwrap(integrity["declaredArchitectures"] as? [String])), ["macos-arm64", "macos-x86_64"])
+        _ = try tool.verifyPackage(at: output)
+    }
+
     func testPackageVerifyTamperedByteFails() throws {
         let counter = ResourceCounter()
         let storage = try TemporaryPluginStorage(counter: counter)

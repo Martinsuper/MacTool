@@ -1,3 +1,7 @@
+// Plugin management production adapter. Runtime state belongs to the host;
+// installation and updates use verified private package directories and the
+// shared transaction/recovery services. User consent precedes new grants.
+
 //
 // ManagementPageHandler.swift
 // MacTool App · PluginPlatform（应用组装面，不引用任何业务 Controller）
@@ -11,19 +15,15 @@
 //   PluginPlatformActivator 缝隙，与宿主共用同一实例）；
 // - 更新先按包目录布局检出更高候选版本并做 T30 完整性核验，再走
 //   T33 更新事务；卸载/恢复走 T34 事务（包删除走既有文件实现）；
-// - 安装入口为「选择包目录」占位呈现点：真实选择器归后续装配，
-//   本波次仅保留协议方法与未选择时的无操作语义。
-//
-// 已激活态来源：宿主 bootstrap 报告（幂等缓存口径）播种，管理页
-// 自身的启停/更新/卸载动作逐项维护；经命令路由后续激活的插件以
-// 宿主报告为界（启动报告后新激活不在管理页观测范围内），此为诚实
-// 边界，不伪造运行态。
+// - 安装通过原生目录选择器，经过清单与完整性核验后写入管理记录。
+// - 已激活态由宿主生命周期状态提供，管理页不自行维护第二份状态。
 //
 // 本文件导入 SwiftUI 之外的平台模块（PluginKernel / PluginSDK /
 // PlatformServices / PluginUI），属 App 接线层允许范围；视图仅在
 // ManagementPageView.swift，禁止在业务 Controller 中引用。
 //
 
+import AppKit
 import Foundation
 import PlatformServices
 import PluginKernel
@@ -32,16 +32,11 @@ import PluginUI
 
 // MARK: - 生产清除缝隙
 
-/// 凭据清除缝隙（生产）：插件凭据设施尚未在生产组装中注册。
-/// 管理数据从不含凭据（T31 只存引用），但凭据本体可能存在于
-/// 凭据设施中；在设施接入前以结构化错误明确拒绝清除，绝不
-/// 冒充已清除（与未配置验签器同口径）。
+/// Delete only the selected plugin's Keychain service namespace.
 private struct ManagementPageCredentialPurge: PluginCredentialPurgeSeam {
-    /// 恒结构化拒绝（类别 invalidState）。
+    /// 删除不存在的命名空间也视为成功。
     func purgeCredentials(for pluginID: PluginID) async throws {
-        throw PluginError.invalidState(
-            "插件凭据清除设施尚未在生产组装中注册，拒绝冒充已清除：\(pluginID.rawValue)"
-        )
+        try KeychainPluginCredentialVault().purgeCredentials(for: pluginID)
     }
 }
 
@@ -49,24 +44,16 @@ private struct ManagementPageCredentialPurge: PluginCredentialPurgeSeam {
 /// 目录（与生产激活器 PluginSettingsStore 存储目录同口径），
 /// 不存在时幂等成功。
 private struct ManagementPageSettingsPurge: PluginSettingsPurgeSeam {
-    /// 平台数据目录。
+    let store: PluginSettingsStore
     let platformDirectory: URL
-
-    /// 删除指定插件的设置目录（幂等）。
     func purgeSettings(for pluginID: PluginID) async throws {
-        let directory = platformDirectory
-            .appendingPathComponent("settings", isDirectory: true)
-            .appendingPathComponent(pluginID.rawValue, isDirectory: true)
-        guard FileManager.default.fileExists(atPath: directory.path) else {
-            return
-        }
-        do {
-            try FileManager.default.removeItem(at: directory)
-        } catch {
-            throw PluginError.invalidState(
-                "删除插件设置数据失败：\(pluginID.rawValue)"
-            )
-        }
+        try await store.purge(pluginID: pluginID)
+        let data = platformDirectory.appendingPathComponent("plugins", isDirectory: true).appendingPathComponent(pluginID.rawValue)
+        if FileManager.default.fileExists(atPath: data.path) { try FileManager.default.removeItem(at: data) }
+        UserDefaults.standard.removePersistentDomain(forName: pluginID.rawValue)
+        let tombstone = platformDirectory.appendingPathComponent("purged-plugins", isDirectory: true)
+        try FileManager.default.createDirectory(at: tombstone, withIntermediateDirectories: true)
+        try Data().write(to: tombstone.appendingPathComponent(pluginID.rawValue), options: .atomic)
     }
 }
 
@@ -236,6 +223,16 @@ private struct ManagementPageUpdateCandidate {
     let manifest: PluginManifest
 }
 
+/// User interaction and destructive seams are injectable for isolated tests.
+struct PluginManagementEnvironment: Sendable {
+    var authorize: @Sendable (PluginManifest, [String]) async -> Bool = { manifest, commands in
+        await ManagementPageDialogs.confirmCapabilities(manifest, workflowCommands: commands)
+    }
+
+    var credentialPurge: (any PluginCredentialPurgeSeam)?
+    var settingsPurge: (any PluginSettingsPurgeSeam)?
+}
+
 // MARK: - 生产处理实现
 
 /// 管理页生产处理：以既有对象图装配 T31/T32/T33/T34 服务与
@@ -245,7 +242,6 @@ final class ProductionPluginManagementPageHandler:
     private let catalog: PluginCatalog
     private let managementStore: PluginManagementStore
     private let retainedStore: RetainedPluginDataStore
-    private let activator: any PluginPlatformActivator
     private let host: PluginPlatformHost
     private let diagnosticsCenter: PluginDiagnosticsCenter
     private let platformDirectory: URL
@@ -253,15 +249,7 @@ final class ProductionPluginManagementPageHandler:
     private let updateTransaction: PluginUpdateTransaction
     private let uninstallTransaction: PluginUninstallTransaction
     private let packageVerifier: ProductionPluginPackageVerifier
-
-    /// 已激活态观测锁（播种集合 + 管理页动作维护集合）。
-    private let observationLock = NSLock()
-    /// 宿主 bootstrap 报告播种的已激活集合（首次加载时播种）。
-    private var seededActivatedPluginIDs: Set<PluginID>?
-    /// 管理页动作新增激活。
-    private var managementActivatedPluginIDs: Set<PluginID> = []
-    /// 管理页动作停用（覆盖播种集合）。
-    private var managementDeactivatedPluginIDs: Set<PluginID> = []
+    private let environment: PluginManagementEnvironment
 
     /// 以既有对象图装配（工厂入口见 ProductionPluginPlatform）。
     init(
@@ -271,8 +259,12 @@ final class ProductionPluginManagementPageHandler:
         host: PluginPlatformHost,
         diagnosticsCenter: PluginDiagnosticsCenter,
         platformDirectory: URL,
-        clock: any OperationClock
+        clock: any OperationClock,
+        updateTransaction: PluginUpdateTransaction? = nil,
+        settingsStore: PluginSettingsStore? = nil,
+        environment: PluginManagementEnvironment = PluginManagementEnvironment()
     ) {
+        self.environment = environment
         self.catalog = catalog
         self.managementStore = managementStore
         // 同一保留存储实例供列表映射与卸载事务共用，避免双实例缓存陈旧。
@@ -280,7 +272,6 @@ final class ProductionPluginManagementPageHandler:
             directory: platformDirectory, clock: clock
         )
         self.retainedStore = retainedStore
-        self.activator = activator
         self.host = host
         self.diagnosticsCenter = diagnosticsCenter
         self.platformDirectory = platformDirectory
@@ -290,7 +281,7 @@ final class ProductionPluginManagementPageHandler:
             trustPolicy: ManagementPageTrustPolicy(),
             signatureVerifier: UnconfiguredPackageSignatureVerifier()
         )
-        self.updateTransaction = PluginUpdateTransaction(
+        self.updateTransaction = updateTransaction ?? PluginUpdateTransaction(
             catalog: catalog,
             managementStore: managementStore,
             journal: UpdateRecoveryJournal(
@@ -302,10 +293,9 @@ final class ProductionPluginManagementPageHandler:
             catalog: catalog,
             managementStore: managementStore,
             retainedStore: retainedStore,
-            credentialPurge: ManagementPageCredentialPurge(),
-            settingsPurge: ManagementPageSettingsPurge(
-                platformDirectory: platformDirectory
-            ),
+            credentialPurge: environment.credentialPurge ?? ManagementPageCredentialPurge(),
+            settingsPurge: environment.settingsPurge ?? ManagementPageSettingsPurge(store: settingsStore ?? PluginSettingsStore(
+                storageDirectory: platformDirectory.appendingPathComponent("settings", isDirectory: true)), platformDirectory: platformDirectory),
             packageDeleter: FilePluginPackageDeleting(
                 packagesDirectory: PluginPlatformPackageLayout
                     .packagesDirectory(platformDirectory: platformDirectory)
@@ -315,6 +305,8 @@ final class ProductionPluginManagementPageHandler:
             hostArchitecture: ProductionHostArchitecture.value
         )
     }
+
+    private static func isBundled(_ manifest: PluginManifest?) -> Bool { false }
 
     // MARK: 列表映射
 
@@ -364,59 +356,31 @@ final class ProductionPluginManagementPageHandler:
                             .diagnosticsReport(for: pluginID)
                             .healthState.rawValue
                     ),
-                    trustLabel: .unknown,
+                    trustLabel: trustLabel(for: manifest),
                     hasRetainedData: retained != nil,
                     updateAvailable: candidate != nil,
-                    availableUpdateVersion: candidate?.version
+                    availableUpdateVersion: candidate?.version,
+                    isBundled: Self.isBundled(manifest),
+                    summary: manifest?.contributions.commands.filter { !$0.id.rawValue.hasSuffix(".settings") }.prefix(2).map(\.title).joined(separator: " · ") ?? "",
+                    declaredCapabilities: manifest?.capabilities.map(\.id) ?? [],
+                    hasSettings: manifest?.contributions.commands.contains { $0.id.rawValue == pluginID.rawValue + ".settings" } ?? false
                 )
             }
+    }
+
+    private func trustLabel(for manifest: PluginManifest?) -> PluginManagementTrustLabel {
+        guard let manifest else { return .unknown }
+        let root = PluginPlatformPackageLayout.packageDirectory(platformDirectory: platformDirectory, pluginID: manifest.id, version: manifest.version)
+        guard let data = try? Data(contentsOf: root.appendingPathComponent("integrity.json")),
+              let integrity = try? ManagementPageIntegrityManifestDecoder.decode(data) else { return .unknown }
+        return integrity.publisherSignature == nil ? .unsignedDevelopment : .unknown
     }
 
     /// 已激活集合：首次播种于宿主 bootstrap 报告，之后由管理页
     /// 动作维护的增删集合覆盖。
     private func activatedPluginIDs() async -> Set<PluginID> {
-        observationLock.lock()
-        let seeded = seededActivatedPluginIDs
-        observationLock.unlock()
-        if seeded == nil {
-            let report = await host.bootstrap()
-            observationLock.lock()
-            if seededActivatedPluginIDs == nil {
-                seededActivatedPluginIDs = Set(report.activatedPluginIDs)
-            }
-            observationLock.unlock()
-        }
-        observationLock.lock()
-        defer { observationLock.unlock() }
-        var result = seededActivatedPluginIDs ?? []
-        result.formUnion(managementActivatedPluginIDs)
-        result.subtract(managementDeactivatedPluginIDs)
-        return result
-    }
-
-    /// 是否处于观测已激活态（同步查维护集合，不触发播种）。
-    private func isObservedActivated(_ pluginID: PluginID) -> Bool {
-        observationLock.lock()
-        defer { observationLock.unlock() }
-        if managementDeactivatedPluginIDs.contains(pluginID) { return false }
-        if managementActivatedPluginIDs.contains(pluginID) { return true }
-        return seededActivatedPluginIDs?.contains(pluginID) ?? false
-    }
-
-    /// 登记管理页激活成功。
-    private func noteActivated(_ pluginID: PluginID) {
-        observationLock.lock()
-        defer { observationLock.unlock() }
-        managementActivatedPluginIDs.insert(pluginID)
-        managementDeactivatedPluginIDs.remove(pluginID)
-    }
-
-    /// 登记管理页停用成功。
-    private func noteDeactivated(_ pluginID: PluginID) {
-        observationLock.lock()
-        defer { observationLock.unlock() }
-        managementActivatedPluginIDs.remove(pluginID)
-        managementDeactivatedPluginIDs.insert(pluginID)
+        _ = await host.bootstrap()
+        return Set(await host.activatedPluginIDs())
     }
 
     // MARK: 动作
@@ -435,26 +399,43 @@ final class ProductionPluginManagementPageHandler:
             )
         }
         let declared = Set(manifest.capabilities.map(\.id))
-        if record.grantedCapabilities == declared {
-            _ = try managementStore.setEnabledIntent(true, for: pluginID)
-        } else {
-            _ = try await installTransaction.activateFirstTime(
-                pluginID: pluginID,
-                grantedCapabilities: declared
-            )
+        let commands = try workflowCommands(for: manifest)
+        var metadata: [String: JSONValue] = [:]
+        if case .object(let stored) = record.configurationMetadata { metadata = stored }
+        let grantedCommands: Set<String>
+        if case .array(let values)? = metadata["workflowCommands"] {
+            grantedCommands = Set(values.compactMap { if case .string(let value) = $0 { return value }; return nil })
+        } else { grantedCommands = [] }
+        if record.grantedCapabilities != declared || grantedCommands != Set(commands) {
+            guard await environment.authorize(manifest, commands) else {
+                throw PluginError.permissionDenied("用户未授权插件能力")
+            }
+            metadata["workflowCommands"] = .array(commands.map(JSONValue.string))
+            _ = try managementStore.upsert(ManagedPluginRecord(pluginID: record.pluginID,
+                activeVersion: record.activeVersion, enabledIntent: record.enabledIntent,
+                grantedCapabilities: record.grantedCapabilities, configurationMetadata: .object(metadata),
+                schemaVersion: record.schemaVersion, updatedAtMilliseconds: record.updatedAtMilliseconds))
         }
+        _ = try await installTransaction.activateFirstTime(pluginID: pluginID, grantedCapabilities: declared)
+        try await host.activatePlugin(pluginID: pluginID)
+    }
+
+    private func workflowCommands(for manifest: PluginManifest) throws -> [String] {
+        guard case .declarative(let execution) = manifest.execution else { return [] }
+        let definition: WorkflowDefinition
+        if let inline = execution.workflowInline { definition = inline }
+        else if let path = execution.workflowPath {
+            let root = PluginPlatformPackageLayout.packageDirectory(platformDirectory: platformDirectory,
+                pluginID: manifest.id, version: manifest.version)
+            let bytes = try DirectoryPackageFileSystemBackend(rootURL: root).readPackageFileBytes(relativePath: path)
+            definition = try WorkflowDefinition(json: StrictJSON.parse(bytes), path: .root)
+        } else { throw PluginError.invalidState("缺少工作流定义") }
+        return Set(definition.nodes.compactMap { $0.command?.rawValue }).sorted()
     }
 
     /// 停用：观测已激活时先经生命周期路径停用，再落停用意图。
     func disable(pluginID: PluginID) async throws {
-        if isObservedActivated(pluginID),
-            catalog.manifest(for: pluginID) != nil {
-            try await activator.deactivate(
-                pluginID: pluginID, reason: .disabled
-            )
-            noteDeactivated(pluginID)
-        }
-        _ = try managementStore.setEnabledIntent(false, for: pluginID)
+        try await host.disablePlugin(pluginID: pluginID)
     }
 
     /// 激活：经宿主生命周期缝隙启动运行态（启用意图须已为真，
@@ -465,13 +446,16 @@ final class ProductionPluginManagementPageHandler:
                 "插件未在目录登记，拒绝激活：\(pluginID.rawValue)"
             )
         }
-        try await activator.activate(pluginID: pluginID, manifest: manifest)
-        noteActivated(pluginID)
+        _ = manifest
+        try await host.activatePlugin(pluginID: pluginID)
     }
 
     /// 更新：检出候选 → T30 完整性核验 → T33 更新事务 →
     /// 原已激活且新记录仍启用时按新清单重新激活。
     func update(pluginID: PluginID) async throws {
+        guard !Self.isBundled(catalog.manifest(for: pluginID)) else {
+            throw PluginError.invalidState("内置插件随应用更新")
+        }
         guard let record = try managementStore.record(for: pluginID) else {
             throw PluginError.invalidState(
                 "插件无管理记录，拒绝更新：\(pluginID.rawValue)"
@@ -497,24 +481,24 @@ final class ProductionPluginManagementPageHandler:
             integrityManifest: integrityManifest,
             mode: .development
         )
-        let wasActivated = isObservedActivated(pluginID)
-        if wasActivated {
-            try await activator.deactivate(
-                pluginID: pluginID, reason: .update
+        let wasActivated = try await host.beginMaintenance(pluginID: pluginID)
+        do {
+            _ = try await updateTransaction.update(
+                candidateManifest: candidate.manifest,
+                migrator: IdentityPluginDataMigrator(),
+                healthChecker: ManagementPageUpdateHealthChecker(host: host)
             )
-            noteDeactivated(pluginID)
+        } catch {
+            // The transaction restores the old manifest and record before returning.
+            try? await host.deactivatePlugin(pluginID: pluginID, reason: .update)
+            await host.endMaintenance(pluginID: pluginID)
+            if wasActivated { try await host.activatePlugin(pluginID: pluginID) }
+            throw error
         }
-        let outcome = try await updateTransaction.update(
-            candidateManifest: candidate.manifest,
-            migrator: IdentityPluginDataMigrator(),
-            healthChecker: AlwaysHealthyPluginUpdateHealthChecker()
-        )
-        if wasActivated && outcome.record.enabledIntent {
-            try await activator.activate(
-                pluginID: pluginID, manifest: outcome.manifest
-            )
-            noteActivated(pluginID)
+        if !wasActivated {
+            try await host.deactivatePlugin(pluginID: pluginID, reason: .update)
         }
+        await host.endMaintenance(pluginID: pluginID)
     }
 
     /// 卸载：观测已激活时先停用，再走 T34 事务（保留/清除处置）。
@@ -522,12 +506,11 @@ final class ProductionPluginManagementPageHandler:
         pluginID: PluginID,
         disposition: PluginManagementUninstallDisposition
     ) async throws {
-        if isObservedActivated(pluginID),
-            catalog.manifest(for: pluginID) != nil {
-            try await activator.deactivate(
-                pluginID: pluginID, reason: .disabled
-            )
-            noteDeactivated(pluginID)
+        guard !Self.isBundled(catalog.manifest(for: pluginID)) else {
+            throw PluginError.invalidState("内置插件可停用，不能独立卸载")
+        }
+        if await host.activatedPluginIDs().contains(pluginID) {
+            try await host.deactivatePlugin(pluginID: pluginID, reason: .disabled)
         }
         _ = try await uninstallTransaction.uninstall(
             pluginID: pluginID,
@@ -535,7 +518,6 @@ final class ProductionPluginManagementPageHandler:
                 ? .retainData
                 : .purgeData
         )
-        noteDeactivated(pluginID)
     }
 
     /// 恢复保留数据（T34 入口，尚无管理记录时生效）。
@@ -543,11 +525,81 @@ final class ProductionPluginManagementPageHandler:
         _ = try await uninstallTransaction.restoreRetainedData(for: pluginID)
     }
 
-    /// 安装入口占位：选择包目录的真实选择器归后续装配；
-    /// 本波次未选择即无操作（不读写任何目录）。
+    /// 选择包目录、核验并在用户信任确认后安装；取消零安装副作用。
     func installPlaceholder() async throws {
-        // Intentionally no-op: package directory selection is wired
-        // in a later assembly step; unselected means no action.
+        guard let source = await ManagementPageDialogs.choosePackage() else { throw CancellationError() }
+        try await install(from: source)
+    }
+
+    func openSettings(pluginID: PluginID) async throws {
+        let command = try CommandID(pluginID.rawValue + ".settings")
+        guard catalog.manifest(for: pluginID)?.contributions.commands.contains(where: { $0.id == command }) == true else {
+            throw PluginError.invalidState("此插件未提供设置入口")
+        }
+        _ = try await host.invokeCommand(commandID: command)
+    }
+
+    func install(from source: URL) async throws {
+        try await installPackage(from: source) { manifest in
+            await ManagementPageDialogs.confirmTrust(manifest, sourceName: source.lastPathComponent)
+        }
+    }
+
+    /// Copy to a private staging directory before validation; never execute the selected source.
+    func installPackage(
+        from source: URL,
+        confirmTrust: @Sendable (PluginManifest) async -> Bool
+    ) async throws {
+        if source.pathExtension.lowercased() == "zip" {
+            let extraction = FileManager.default.temporaryDirectory.appendingPathComponent("mactool-plugin-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: extraction) }
+            let root = try await Task.detached { try PluginArchiveInstaller.extract(source, to: extraction) }.value
+            try Task.checkCancellation()
+            try await installPackage(from: root, confirmTrust: confirmTrust)
+            return
+        }
+        let staging = platformDirectory.appendingPathComponent("staging", isDirectory: true)
+            .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: staging.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: source, to: staging)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let manifest = try loadManifest(at: staging.appendingPathComponent("manifest.json"))
+        if let previous = try managementStore.record(for: manifest.id) {
+            let previousPackage = PluginPlatformPackageLayout.packageDirectory(platformDirectory: platformDirectory,
+                pluginID: previous.pluginID, version: previous.activeVersion)
+            guard catalog.manifest(for: manifest.id) == nil,
+                  !FileManager.default.fileExists(atPath: previousPackage.path) else {
+                throw PluginError.invalidState("插件已安装，请使用更新操作")
+            }
+        }
+        guard case .inProcess = manifest.execution else {
+            let integrity = try ManagementPageIntegrityManifestDecoder.decode(
+                loadPackageFileData(at: staging.appendingPathComponent("integrity.json")))
+            _ = try packageVerifier.verifyPackage(packageDirectory: staging, manifest: manifest,
+                integrityManifest: integrity, mode: .development)
+            guard await confirmTrust(manifest) else { throw CancellationError() }
+            let destination = PluginPlatformPackageLayout.packageDirectory(
+                platformDirectory: platformDirectory, pluginID: manifest.id, version: manifest.version)
+            guard !FileManager.default.fileExists(atPath: destination.path) else {
+                throw PluginError.invalidState("目标插件包目录已存在")
+            }
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: staging, to: destination)
+            do {
+                _ = try await installTransaction.install(candidateManifest: manifest,
+                    integrityManifest: integrity,
+                    fileSystem: ProductionExcludingIntegrityFileBackend(
+                        base: DirectoryPackageFileSystemBackend(rootURL: destination),
+                        excludedRelativePaths: ["integrity.json"]),
+                    mode: .development, hostArchitecture: ProductionHostArchitecture.value,
+                    trustConfirmation: PackageTrustConfirmation(pluginID: manifest.id, pluginVersion: manifest.version))
+            } catch {
+                try? FileManager.default.removeItem(at: destination)
+                throw error
+            }
+            return
+        }
+        throw PluginError.permissionDenied("外部包不能向宿主加载进程内代码")
     }
 
     // MARK: 候选发现与包文件读取
@@ -617,5 +669,48 @@ final class ProductionPluginManagementPageHandler:
         } catch {
             throw PluginError.invalidState("包文件不可读")
         }
+    }
+}
+
+private struct ManagementPageUpdateHealthChecker: PluginUpdateHealthChecking {
+    let host: PluginPlatformHost
+    func checkUpdateHealth(pluginID: PluginID, manifest: PluginManifest, record: ManagedPluginRecord) async throws {
+        // New capabilities require renewed consent; such a version stays disabled.
+        guard record.enabledIntent else { return }
+        try await host.validateUpdatedPlugin(pluginID: pluginID)
+    }
+}
+
+@MainActor
+private enum ManagementPageDialogs {
+    static func choosePackage() async -> URL? {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        panel.allowsMultipleSelection = false
+        panel.title = "安装插件"
+        panel.prompt = "选择"
+        panel.message = "选择插件 ZIP 文件或解压后的 .mactool-plugin 文件夹。安装前会显示插件信息与权限。"
+        return await withCheckedContinuation { continuation in
+            panel.begin { response in continuation.resume(returning: response == .OK ? panel.url : nil) }
+        }
+    }
+
+    static func confirmTrust(_ manifest: PluginManifest, sourceName: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "安装插件“\(manifest.name)”？"
+        alert.informativeText = "\(manifest.id.rawValue) · \(manifest.version)\n来源文件：\(sourceName)\n此包未经发布者签名验证。可执行插件可以访问当前用户的系统资源。仅安装你信任的来源。\n声明用途：\n\(manifest.capabilities.map { capabilityTitle($0.id) + "：" + $0.purpose }.joined(separator: "\n"))"
+        alert.addButton(withTitle: "信任并安装")
+        alert.addButton(withTitle: "取消")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    static func confirmCapabilities(_ manifest: PluginManifest, workflowCommands: [String] = []) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "允许“\(manifest.name)”使用以下能力？"
+        alert.informativeText = (manifest.capabilities.map { capabilityTitle($0.id) + "：" + $0.purpose } + workflowCommands).joined(separator: "\n")
+        alert.addButton(withTitle: "允许并启用")
+        alert.addButton(withTitle: "取消")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 }

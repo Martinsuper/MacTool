@@ -31,15 +31,26 @@ extension PluginPlatformHost {
     /// 状态。宿主已关闭时拒绝并不激活；激活期间关闭启动的，已激活
     /// 对象立即回收并拒绝，不记入激活集合。
     public func activatePlugin(pluginID: PluginID) async throws {
+        try await activatePlugin(pluginID: pluginID, validatingUpdate: false)
+    }
+
+    public func validateUpdatedPlugin(pluginID: PluginID) async throws {
+        try await activatePlugin(pluginID: pluginID, validatingUpdate: true)
+    }
+
+    private func activatePlugin(pluginID: PluginID, validatingUpdate: Bool) async throws {
+        try await lifecycleLocks.acquire(pluginID)
+        defer { lifecycleLocks.release(pluginID) }
+        if maintenancePlugins.contains(pluginID) && !validatingUpdate {
+            throw PluginError.invalidState("插件正在维护，暂不接受新调用")
+        }
         guard !isShutdown else {
             throw PluginError.invalidState(
                 "宿主已关闭，无法激活插件 \(pluginID.rawValue)"
             )
         }
-        if activatedPluginIDsInOrder.contains(pluginID) {
-            return
-        }
         let manifest = try manifestForSingleActivation(pluginID: pluginID)
+        if activatedPluginIDsInOrder.contains(pluginID) { return }
         do {
             try await activator.activate(pluginID: pluginID, manifest: manifest)
         } catch {
@@ -99,14 +110,59 @@ extension PluginPlatformHost {
         }
     }
 
+    /// JSON command entry shared by menus, tools and workflow nodes.
+    public func invokeCommand(
+        commandID: CommandID, input: JSONValue, options: CallOptions
+    ) async throws -> JSONValue {
+        let pluginID = try ownerPluginID(forCommand: commandID)
+        try await activatePlugin(pluginID: pluginID)
+        return try await activator.executeCommand(
+            pluginID: pluginID, commandID: commandID, input: input, options: options
+        )
+    }
+
+    /// Stop through the host so every consumer observes the same runtime state.
+    public func deactivatePlugin(pluginID: PluginID, reason: DeactivationReason) async throws {
+        try await lifecycleLocks.acquire(pluginID)
+        defer { lifecycleLocks.release(pluginID) }
+        guard activatedPluginIDsInOrder.contains(pluginID) else { return }
+        try await activator.deactivate(pluginID: pluginID, reason: reason)
+        activatedPluginIDsInOrder.removeAll { $0 == pluginID }
+        plannedShutdownOrder.removeAll { $0 == pluginID }
+    }
+
+    public func disablePlugin(pluginID: PluginID) async throws {
+        let enabled = try managementStore.allRecords().filter { $0.enabledIntent && $0.pluginID != pluginID }.map(\.pluginID)
+        _ = try dependencyResolverPlan(enabledPluginIDs: enabled)
+        _ = try managementStore.setEnabledIntent(false, for: pluginID)
+        do { try await deactivatePlugin(pluginID: pluginID, reason: .disabled) }
+        catch {
+            _ = try managementStore.setEnabledIntent(true, for: pluginID)
+            throw error
+        }
+    }
+
+    public func beginMaintenance(pluginID: PluginID) async throws -> Bool {
+        guard !maintenancePlugins.contains(pluginID) else { throw PluginError.invalidState("插件已有维护操作") }
+        maintenancePlugins.insert(pluginID)
+        let wasActive = activatedPluginIDsInOrder.contains(pluginID)
+        do {
+            try await deactivatePlugin(pluginID: pluginID, reason: .update)
+            return wasActive
+        } catch { maintenancePlugins.remove(pluginID); throw error }
+    }
+
+    public func endMaintenance(pluginID: PluginID) { maintenancePlugins.remove(pluginID) }
+
+    public func enabledPluginIDs() throws -> [PluginID] {
+        try managementStore.allRecords().filter(\.enabledIntent).map(\.pluginID)
+    }
+
     /// 单插件激活的清单取得：目录已有直接返回；否则经管理记录的
     /// 既有装配路径（包定位 → 清单加载 → 完整性核验 → 目录注册，
     /// 与 bootstrap 同口径）取得。未登记或用户停用意图时以
     /// invalidState 结构化拒绝（停用意图不被休眠激活覆盖）。
     private func manifestForSingleActivation(pluginID: PluginID) throws -> PluginManifest {
-        if let manifest = catalog.manifest(for: pluginID) {
-            return manifest
-        }
         let records: [ManagedPluginRecord]
         do {
             records = try managementStore.load()
@@ -126,6 +182,7 @@ extension PluginPlatformHost {
                 "插件已停用（用户意图），不予激活：\(pluginID.rawValue)"
             )
         }
+        if let manifest = catalog.manifest(for: pluginID) { return manifest }
         guard let manifest = assembleManifest(for: record) else {
             throw PluginError.dependencyUnavailable(
                 "插件 \(pluginID.rawValue) 装配失败"

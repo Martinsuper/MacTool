@@ -123,9 +123,17 @@ public protocol PluginPlatformActivator: Sendable {
     /// 执行已激活插件的指定命令（T40 命令入口缝隙）：宿主命令入口在
     /// 完成休眠激活后经本方法分发；实现方以结构化错误表达失败。
     func executeCommand(pluginID: PluginID, commandID: CommandID) async throws
+    func executeCommand(pluginID: PluginID, commandID: CommandID, input: JSONValue, options: CallOptions) async throws -> JSONValue
 }
 
 extension PluginPlatformActivator {
+    public func executeCommand(
+        pluginID: PluginID, commandID: CommandID, input: JSONValue, options: CallOptions
+    ) async throws -> JSONValue {
+        // Legacy activators have no result channel. Never report a fabricated result.
+        throw PluginError.dependencyUnavailable("插件未提供带结果的命令执行器")
+    }
+
     /// 缺省执行实现（T40）：未接入真实命令执行链的激活器诚实拒绝，
     /// 以 dependencyUnavailable 结构化失败，禁止假成功——既有注入实现
     /// （如 T39 测试替身与生产激活器）无需改动即可继续编译与启停。

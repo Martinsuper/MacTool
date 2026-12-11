@@ -1,21 +1,5 @@
-//
-// ScreenshotSessionBoundaryTests.swift
-// MacTool 插件平台 · MacToolPlatformTests
-//
-// T48 截图采集与会话边界单元测试：
-// - 权限拒绝矩阵（denied/notDetermined/restricted 时建会零后端调用）、
-//   未知目标拒绝、权限撤回后采集拒绝；
-// - 同目标独占（第二会话拒绝、终结后可再建、不同目标可并行）；
-// - 采集成功帧字段与摘要、二次采集拒绝、字节上限拒绝、采集中任务
-//   取消收敛无帧；结束幂等且覆盖令牌关闭恰一次、未知会话拒绝、
-//   多显示器确定性排序；
-// - 结束与取消竞态恰一终态：假采集被任务屏障挂起，测试主线程确定性
-//   编排认领顺序后放行，断言迟到帧不回填、终态唯一、关窗恰一次。
-// 全部经假缝隙与虚拟时钟驱动，严禁真实屏幕采集、真实窗口与真实睡眠；
-// 每个测试结束以资源计数断言覆盖窗口令牌归零。
-//
-
 import CoreTypes
+import FeaturePlugins
 import Foundation
 import PluginKernel
 import PluginSDK
