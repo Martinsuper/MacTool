@@ -73,8 +73,7 @@ struct UploadHistoryRow: View {
             Spacer(minLength: 4)
             if let url = URL(string: record.url) {
                 Button("复制") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                    ClipboardManager.copyToClipboard(text: url.absoluteString, skipHistory: true)
                 }
                 .help("复制链接")
                 Button("打开") { NSWorkspace.shared.open(url) }

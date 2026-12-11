@@ -41,7 +41,9 @@ final class ClipboardLibrary {
         var notice: String?
         let opened: SQLiteDatabase
         if persistent {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                     attributes: [.posixPermissions: 0o700])
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
             if !FileManager.default.fileExists(atPath: current.path) {
                 try Self.prepare(directory: directory, destination: current)
             }
@@ -72,6 +74,16 @@ final class ClipboardLibrary {
         } else {
             opened = try SQLiteDatabase(path: ":memory:", flags: SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
             try opened.exec(Self.schema)
+        }
+        if persistent {
+            // 明文历史库不许同机其他账户读取：目录 0700、主库与 WAL/SHM 0600（存量文件一并收紧）。
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            for suffix in ["", "-wal", "-shm"] {
+                let path = current.path + suffix
+                if FileManager.default.fileExists(atPath: path) {
+                    try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+                }
+            }
         }
         self.database = opened
         recoveryNotice = notice

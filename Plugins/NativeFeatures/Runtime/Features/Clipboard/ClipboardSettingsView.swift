@@ -9,7 +9,7 @@ struct ClipboardSettingsView: View {
     @AppStorage("ignoreAllAppsExceptListed") private var allowlist = false
     @AppStorage("pasteByDefault") private var autoPaste = false
     @AppStorage("clipboardCheckInterval") private var interval = 0.5
-    @AppStorage("mactool.clipboard.retention") private var retention = 0
+    @AppStorage("mactool.clipboard.retention") private var retention = 30
     @AppStorage("historySize") private var limit = 200
     @AppStorage("clearOnQuit") private var clearOnQuit = false
     @AppStorage("clearSystemClipboard") private var clearSystemClipboard = false

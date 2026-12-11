@@ -74,9 +74,8 @@ final class UploadManager {
                             let copyText = asMarkdown
                                 ? "![](\(url.absoluteString))"
                                 : url.absoluteString
-                            let pasteboard = NSPasteboard.general
-                            pasteboard.clearContents()
-                            pasteboard.setString(copyText, forType: .string)
+                            // 上传 URL 标记跳过本机剪贴板历史，避免链接被明文历史库留存。
+                            ClipboardManager.copyToClipboard(text: copyText, skipHistory: true)
                             () // capcap 截图历史库未移植
                             ScreenshotToast.show(
                                 message: asMarkdown ? L10n.uploadCopiedMarkdown : L10n.uploadCopied,

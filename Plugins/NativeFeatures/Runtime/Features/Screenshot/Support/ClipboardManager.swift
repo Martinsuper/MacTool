@@ -74,6 +74,8 @@ struct ClipboardManager {
         pasteboard.setString(text, forType: .string)
         if skipHistory {
             pasteboard.setString("1", forType: skipClipboardHistoryPasteboardType)
+            // 本机剪贴板插件按标准 ConcealedType 跳过记录（上传 URL、取色值等内部写入不进历史）。
+            pasteboard.setString("1", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
         }
     }
 }

@@ -579,8 +579,7 @@ final class FinderUploadWindowController: NSWindowController,
         let text = urls.map { url in
             asMarkdown ? "![](\(url.absoluteString))" : url.absoluteString
         }.joined(separator: "\n")
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        ClipboardManager.copyToClipboard(text: text, skipHistory: true)
     }
 
     private func showErrorLog(_ lines: [String]) {

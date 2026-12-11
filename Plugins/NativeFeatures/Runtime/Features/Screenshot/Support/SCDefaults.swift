@@ -1561,8 +1561,9 @@ struct SCDefaults { // swiftlint:disable:this type_body_length
         return ScreenshotImageQuality(rawValue: raw) ?? ScreenshotImageQuality.defaultValue
     }
 
-    static let defaultImageFilenameTemplate = "capcap-{date}-{time}"
-    static let defaultRecordingFilenameTemplate = "capcap-rec-{date}-{time}"
+    // 默认名带随机段：纯时间戳文件名可被按时间窗枚举猜出上传 URL。
+    static let defaultImageFilenameTemplate = "capcap-{date}-{time}-{rand:8}"
+    static let defaultRecordingFilenameTemplate = "capcap-rec-{date}-{time}-{rand:8}"
 
     static var imageFilenameTemplate: String {
         get {

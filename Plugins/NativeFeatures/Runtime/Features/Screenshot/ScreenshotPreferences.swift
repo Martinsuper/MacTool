@@ -3,10 +3,22 @@ import SwiftUI
 import Translation
 import UniformTypeIdentifiers
 
+/// 云端外发首次确认：每个服务确认一次后记住（UserDefaults），未确认的选择会被回退。
+private enum NetworkEgressConfirmation {
+    static func isConfirmed(_ key: String) -> Bool {
+        UserDefaults.standard.bool(forKey: "mactool.networkEgressConfirmed.\(key)")
+    }
+
+    static func markConfirmed(_ key: String) {
+        UserDefaults.standard.set(true, forKey: "mactool.networkEgressConfirmed.\(key)")
+    }
+}
+
 struct ScreenshotSettingsView: View {
     @AppStorage("screenshot.savePNGToDesktop") private var saveToDesktop = false
     @AppStorage("ocr.provider") private var ocr = ScreenshotOCR.apple
     @State private var editing: ProviderForm?
+    @State private var pendingOCR: ScreenshotOCR?
     @State private var permissions = AppPermissions.shared
 
     var body: some View {
@@ -25,6 +37,30 @@ struct ScreenshotSettingsView: View {
                 ForEach(ScreenshotOCR.allCases) { Text($0.label).tag($0) }
             }
             if ocr != .apple { Button("配置 \(ocr.label)…") { editing = .ocr(ocr) } }
+        }
+        .onChange(of: ocr) { _, newValue in
+            if newValue != .apple,
+               !NetworkEgressConfirmation.isConfirmed("ocr.\(newValue.rawValue)") {
+                pendingOCR = newValue
+            }
+        }
+        .confirmationDialog(
+            "将截图图片发送到云端识别？",
+            isPresented: Binding(
+                get: { pendingOCR != nil },
+                set: { if !$0 { pendingOCR = nil } }),
+            presenting: pendingOCR
+        ) { kind in
+            Button("仍要使用 \(kind.label)") {
+                NetworkEgressConfirmation.markConfirmed("ocr.\(kind.rawValue)")
+                pendingOCR = nil
+            }
+            Button("取消", role: .cancel) {
+                pendingOCR = nil
+                ocr = .apple
+            }
+        } message: { kind in
+            Text("之后每次文字识别都会把截图图片发送到 \(kind.label)。图片可能包含聊天、文档或密码页面，请确认该服务可信。")
         }
         MTSettingsSection("翻译", footer: "使用配置的网络翻译服务时，选中的文本会发送到该服务。") {
             ForEach(ScreenshotTranslation.allCases.filter { $0 != .apple }) { provider in
@@ -119,6 +155,7 @@ private struct ProviderFormView: View {
     @State private var enabled = false
     @State private var problem: String?
     @State private var cannotRead = false
+    @State private var showEgressConfirm = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -149,6 +186,50 @@ private struct ProviderFormView: View {
         .textFieldStyle(.roundedBorder)
         .padding(18).frame(width: 460)
         .onAppear { load() }
+        .confirmationDialog(
+            egressConfirmTitle, isPresented: $showEgressConfirm) {
+            Button("仍要启用") {
+                if let key = egressConfirmKey {
+                    NetworkEgressConfirmation.markConfirmed(key)
+                }
+                performSave()
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text(egressConfirmMessage)
+        }
+    }
+
+    /// 首次启用云端翻译/上传服务需确认数据外发（OCR 在服务选择处确认）。
+    private var egressConfirmKey: String? {
+        switch provider {
+        case .ocr: nil
+        case let .translation(kind):
+            enabled && kind != .apple ? "translation.\(kind.rawValue)" : nil
+        case let .upload(kind):
+            enabled ? "upload.\(kind.rawValue)" : nil
+        }
+    }
+
+    private var egressConfirmTitle: String {
+        switch provider {
+        case .ocr: ""
+        case .translation: "将文本发送到云端翻译？"
+        case .upload: "将图片上传到云存储？"
+        }
+    }
+
+    private var egressConfirmMessage: String {
+        switch provider {
+        case .ocr: return ""
+        case let .translation(kind):
+            let base = "之后选中文本会发送到 \(kind.label) 进行翻译。"
+            return kind == .deeplx
+                ? base + "注意：DeepLX 默认端点会把 API Key 放在请求 URL 中，该 Key 将出现在该服务端的请求日志里。"
+                : base
+        case let .upload(kind):
+            return "图片或文件会上传到 \(kind.label) 并生成访问链接；链接是否公开取决于该存储桶的权限设置。"
+        }
     }
 
     private func load() {
@@ -168,6 +249,14 @@ private struct ProviderFormView: View {
     }
 
     private func save() {
+        if let key = egressConfirmKey, !NetworkEgressConfirmation.isConfirmed(key) {
+            showEgressConfirm = true
+            return
+        }
+        performSave()
+    }
+
+    private func performSave() {
         do {
             let fields = values.mapValues { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             try provider.settings.save(fields)
