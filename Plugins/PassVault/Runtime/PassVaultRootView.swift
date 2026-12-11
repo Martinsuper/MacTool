@@ -336,13 +336,20 @@ struct PassVaultRootView: View {
                                 .font(.system(.callout, design: .monospaced))
                                 .autocorrectionDisabled()
                         }
+                        Text("配对码等同密码（内含保险库密钥）：仅在本机粘贴，不要截图外传；加入成功后输入框会自动清空。")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
                         PassVaultFormRow("设备名称") {
                             TextField("本机名称", text: $joinDeviceName)
                         }
                         HStack {
                             Spacer()
                             Button("加入同步网格") {
-                                Task { await viewModel.joinMesh(code: joinCode, deviceName: joinDeviceName) }
+                                Task {
+                                    if await viewModel.joinMesh(code: joinCode, deviceName: joinDeviceName) {
+                                        joinCode = ""
+                                    }
+                                }
                             }
                             .buttonStyle(.borderedProminent)
                             .disabled(viewModel.busy
@@ -1010,6 +1017,13 @@ struct PassVaultRootView: View {
         Bundle.main.path(forResource: "pwb", ofType: "") ?? "未找到（资源缺失）"
     }
 
+    /// 旧独立版数据目录仍存一份保险库副本（迁移从不删除旧文件）时提示用户手动清理。
+    private var legacyVaultExists: Bool {
+        let legacy = PassVaultPaths.legacyDirectory.appendingPathComponent("vault.db")
+        return legacy.path != viewModel.vaultPathText
+            && FileManager.default.fileExists(atPath: legacy.path)
+    }
+
     private var mcpConfigText: String {
         let config: JSONValue = .object([
             "mcpServers": .object([
@@ -1040,6 +1054,14 @@ struct PassVaultRootView: View {
                         pathRow(label: "Socket 路径", value: viewModel.socketPathText)
                         Divider()
                         pathRow(label: "pwb 助手路径", value: pwbPathText)
+                        if legacyVaultExists {
+                            Divider()
+                            Label("旧版目录 \(PassVaultPaths.legacyDirectory.path) 仍保留一份保险库副本，插件不会自动删除它。确认上方插件保险库可用后，可手动删除旧目录以消除双份副本。",
+                                  systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                                .textSelection(.enabled)
+                        }
                     }
                     .padding(14)
                 }

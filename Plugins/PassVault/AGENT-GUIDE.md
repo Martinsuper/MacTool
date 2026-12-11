@@ -111,18 +111,19 @@ claude mcp get passvault   # 核对 Command/Args；随后重启 Claude Code 会�
 
 ### 6.4 工具面（已实测，以服务端 `tools/list` 为准）
 
-服务器名 `passvault`，共三个工具：
+服务器名 `passvault`，共四个工具：
 
 | 工具 | 参数 | 语义与红线 |
 |---|---|---|
 | `search_items` | `query`、`limit`（默认 20，上限 100） | 只返回条目标题/URL/用户名/标签及引用 `pv://<标题>#<字段>`，**永不返回口令明文**。查不到先扩大 query 或放宽 limit，不要猜引用。 |
 | `resolve` | `ref`、`destination`（`clipboard` 默认 / `file`）、`ttl`（默认 15 秒） | 唯一取口令路径：把口令送进系统剪贴板（自动清除）或 0600 临时文件，agent 只收到回执、看不到明文。需用户在屏幕上 Touch ID 批准。`file` 模式下 agent **绝不读取该文件、不复述内容**——用户自己在终端 `cat`。SSH 无 GUI 时返回 pending id，让用户 `pwb approve <id>` 或在插件「待确认」页批准后再调一次。 |
 | `add_item` | `title`（必填）、`url`、`username`、`notes`、`tags`、`password`、`fields[]` | 存新条目。标题唯一且大小写不敏感、不可覆盖，**写入前先 `search_items` 防重复**；口令值只能用用户在本轮对话中亲口给的，**禁止编造**；结果只有 `{id, title}`，写入记审计。 |
+| `update_item` | `ref`（必填）、`notes`、`url`、`username`、`tags` | 维护**已有**条目的非秘密元数据。用 search 返回的 `ref` 定位（`#` 后字段段忽略）。Patch 语义：省略不改、空串清空、tags 传则整表替换（`[]` 清空）；至少传一个。**改不了标题和任何口令字段**——要换口令仍走 UI 设值，不要把秘密写进 notes。结果只有 `{id, title}`，审计记调用方与变更字段名（不记值）。改备注前若需保留原文，先向用户确认（search 不返回现有 notes）。 |
 
 ### 6.5 连通性自检（agent 可独立执行，全程不碰明文）
 
 1. `lsof -U | grep pwbd` 应显示 `MacToolPassVaultPlugin` 在监听预期 socket。
-2. 对 pwb 发 MCP 握手 + `tools/list`，应见 `add_item/resolve/search_items` 三个工具（stdio：依次喂 `initialize`、`notifications/initialized`、`tools/list` 三行 JSON-RPC）。
+2. 对 pwb 发 MCP 握手 + `tools/list`，应见 `add_item/resolve/search_items/update_item` 四个工具（stdio：依次喂 `initialize`、`notifications/initialized`、`tools/list` 三行 JSON-RPC）。旧版插件包只有前三个，缺 `update_item` 说明该升级插件（见 §2）。
 3. 调一次 `search_items`（空 query、小 limit）只核对返回了引用数组即算通，不需要读任何口令；返回 daemon unavailable 即回到 §7 排查前置条件。
 
 注意：MCP 模式下服务端以插件进程持有的库为准；`--vault` 参数按设置页原样带上（与 CLI 共用同一份启动参数，避免路径分叉）。曾经用开发机自编 `pwb`（不带 `--vault/--socket`）的旧配置不要沿用：它默认连旧版独立应用的库/路径，与插件库会分叉。

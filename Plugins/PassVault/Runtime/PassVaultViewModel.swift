@@ -562,11 +562,11 @@ final class PassVaultViewModel: ObservableObject {
         }
     }
 
-    /// 以配对码加入同步网格（后台任务；进度行于返回后整批显示）。
-    func joinMesh(code: String, deviceName: String) async {
+    /// 以配对码加入同步网格（后台任务；进度行于返回后整批显示）。成功返回 true 供 UI 清空配对码输入。
+    func joinMesh(code: String, deviceName: String) async -> Bool {
         guard let instance else {
             setError("插件实例已释放")
-            return
+            return false
         }
         busy = true
         defer { busy = false }
@@ -586,6 +586,7 @@ final class PassVaultViewModel: ObservableObject {
         switch outcome {
         case .failure(let error):
             setError(error.message)
+            return false
         case .success(let lines):
             joinProgress = lines
             do {
@@ -593,12 +594,14 @@ final class PassVaultViewModel: ObservableObject {
                 needsSetup = false
                 setSuccess("已加入同步网格")
                 await refreshLocked()
+                return true
             } catch let error as PassVaultBridgeError {
                 setError(error.description)
             } catch {
                 setError("\(error)")
             }
         }
+        return false
     }
 
     func loadAudit() async {

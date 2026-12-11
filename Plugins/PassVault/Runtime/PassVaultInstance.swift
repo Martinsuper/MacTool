@@ -37,11 +37,13 @@ final class PassVaultInstance: PluginModule, NativePlugin {
             try PassVaultPaths.ensureDirectory()
             try Task.checkCancellation()
             if FileManager.default.fileExists(atPath: PassVaultPaths.vaultPath.path) {
+                PassVaultPaths.tightenPermissions()
                 // 打开失败直接抛错：插件不进入激活态，由宿主呈现失败原因，
                 // 而不是以一个不可用的半开状态响应命令。
                 bridge = try PassVaultBridge.open(
                     vaultPath: PassVaultPaths.vaultPath.path,
                     socketPath: PassVaultPaths.socketPath.path)
+                PassVaultPaths.tightenPermissions()
                 needsSetup = false
             } else {
                 bridge = nil
@@ -126,6 +128,7 @@ final class PassVaultInstance: PluginModule, NativePlugin {
         bridge = try PassVaultBridge.open(
             vaultPath: PassVaultPaths.vaultPath.path,
             socketPath: PassVaultPaths.socketPath.path)
+        PassVaultPaths.tightenPermissions()
         needsSetup = false
     }
 

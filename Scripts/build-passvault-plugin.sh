@@ -40,6 +40,13 @@ if [ -n "$RUSTUP_STABLE_BIN" ] && command -v rustup >/dev/null 2>&1; then
   rustup target add aarch64-apple-darwin x86_64-apple-darwin >/dev/null 2>&1 || true
   export PATH="$RUSTUP_STABLE_BIN:$PATH"
 fi
+# 剔除构建机路径：Rust panic 位置会把 $HOME/.cargo 与仓库绝对路径编进二进制，
+# release 包随之泄露构建机用户名；映射为中性前缀并在产物后复检。
+# 注意不能用 --remap-path-prefix=$HOME=/home 兜底映射：会破坏 proc-macro 的
+# --extern 路径解析（实测 const-random E0463），只映射已知的两个前缀。
+# vendored OpenSSL 的 ENGINESDIR 等常量以其安装目录绝对路径写入、不受 rustc
+# 映射影响，是产物中仅存的构建路径残留（目标目录内路径，无源码信息），守护规则豁免。
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$PASSVAULT_DIR=/src --remap-path-prefix=$HOME/.cargo=/cargo"
 # 与 MacTool 宿主一致的最低系统版本；不固定时 Rust/C 对象会按本机
 # SDK 标记更高的 minos，导致低版本系统上无法加载。
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
@@ -65,6 +72,13 @@ for artifact in "$LIB_DIR/pwb" "$LIB_DIR/libpv_ffi.a"; do
   hits="$(strings "$artifact" | grep -c opendal || true)"
   if [ "$hits" -eq 0 ]; then
     echo "error: $artifact lacks sync-s3 support (no opendal strings); check the --features pv-pwb/sync-s3 flag" >&2
+    exit 1
+  fi
+  # 构建路径复检：Rust 源码路径（panic 位置）不得残留构建机路径；
+  # vendored OpenSSL 的安装目录常量（…/target/…/openssl-sys-*/out/…）豁免，不含源码信息。
+  leaks="$(strings "$artifact" | grep -c -e "$HOME/.cargo" -e "$PASSVAULT_DIR/crates" -e "$PASSVAULT_DIR/apps" || true)"
+  if [ "$leaks" -ne 0 ]; then
+    echo "error: $artifact embeds build-machine source paths; check RUSTFLAGS remap-path-prefix" >&2
     exit 1
   fi
 done

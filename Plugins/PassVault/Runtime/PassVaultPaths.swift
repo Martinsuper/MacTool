@@ -41,8 +41,27 @@ enum PassVaultPaths {
     @discardableResult
     static func ensureDirectory() throws -> URL {
         let dir = directory
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                  attributes: [.posixPermissions: 0o700])
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         return dir
+    }
+
+    /// 数据文件权限收紧：vault.db/policy.json 含同步元数据，sync.json 含 S3 密钥，
+    /// pwbd socket 限定属主可连。Rust 核心建文件时不保证 umask 收紧，由宿主侧补齐；
+    /// vault.db 本身加密，0600 属纵深防御。每次打开保险库后调用（含 socket 创建后）。
+    static func tightenPermissions() {
+        let fm = FileManager.default
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+        for name in ["vault.db", "policy.json", "sync.json", "approve.json"] {
+            let path = directory.appendingPathComponent(name).path
+            if fm.fileExists(atPath: path) {
+                try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: path)
+            }
+        }
+        if fm.fileExists(atPath: socketPath.path) {
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: socketPath.path)
+        }
     }
 
     static func migrateLegacyIfNeeded() throws {
