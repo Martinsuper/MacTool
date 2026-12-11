@@ -3,6 +3,8 @@
 > 目标：把 `voice-input-ble` 的 Swift 原生版电脑端（`mac/Sources/AIVoiceInput/`）改造成一个不修改 MacTool 宿主源码的独立原生插件包，由 MacTool 宿主的插件管理完成安装、启停与授权。本文以当前代码为准：MacTool 插件契约见 [插件开发者指南](plugin-developer-guide.md) 与 [原生功能插件](native-feature-plugins.md)；语音端现状见 voice-input-ble 仓库 README。
 >
 > 本文档已经 2026-12-11 的逐题审查决议（共 16 项）修订：SDK 以 Xcode 工程引用宿主 targets（非 SwiftPM 路径依赖，宿主仓库无 `Package.swift`）；插件 ID `com.folo.voiceinput`；能力声明复用 `input.post` 并新增三个 ID；菜单栏状态动画接受降级；密码凭据重新录入；双跑手动切换；ad-hoc 签名、版本起点 `1.0.0`；真机验收核心项分级熔断；TCC 归属前置到阶段一真机验证；原独立 App 双轨保留一个版本周期。
+>
+> 落地状态（2026-12-11）：插件已迁入 MacTool 仓库 `Plugins/VoiceInput/`（`VoiceInputPlugin` target + `Scripts/build-voiceinput-plugin.sh`，与 PassVault 同构），ai-passport 仓内原 `mactool-plugin/` 独立工程已删除，独立 App 不再纳入迁移考虑。下文「独立包工程结构」一节为迁移前形态，仅作历史记录。
 
 ## 1 结论与选型依据
 
