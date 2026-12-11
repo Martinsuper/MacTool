@@ -12,7 +12,13 @@
 //   脱敏 NSLog 记录（只含插件/命令 ID 与错误类别，不弹窗、不崩溃）；
 // - 快捷键值类型仅在接线层转换为 NSMenuItem 键等价物与掩码；保留命令
 //   ID 集合与快捷键映射由装配侧注入（缺省为空集/空映射），PluginUI
-//   快照模型不认识 AppKit 类型。
+//   快照模型不认识 AppKit 类型；
+// - 顶级菜单按插件折叠：多命令插件收进以插件名命名的子菜单，单命令
+//   插件直接平铺。平铺全部命令时顶级行数随「插件数 × 每插件命令数」
+//   膨胀并超出屏幕高度，折叠后只随插件数量增长；
+// - 折叠与否、每插件/每命令展示与否、插件顺序由宿主设置页自定义
+//   （StatusMenuCustomizationStore），每次构建实时读取，下一次打开
+//   菜单即生效；可用条目不足 2 时恒平铺（无可折叠内容）。
 //
 
 import AppKit
@@ -30,6 +36,8 @@ final class PluginMenuBuilder {
     private let managementStore: PluginManagementStore?
     private let reservedCommandIDs: Set<CommandID>
     private let keyEquivalents: [CommandID: PluginMenuKeyEquivalent]
+    /// 菜单自定义缝隙（默认标准 UserDefaults；设置页与本构建器共用同一键）。
+    private let customizationStore: StatusMenuCustomizationStore
 
     /// 已激活插件 ID 缓存（宿主公开访问器快照；构建菜单时只读使用）。
     private(set) var activatedPluginIDs: Set<PluginID> = []
@@ -42,13 +50,15 @@ final class PluginMenuBuilder {
         catalog: PluginCatalog,
         managementStore: PluginManagementStore? = nil,
         reservedCommandIDs: Set<CommandID> = [],
-        keyEquivalents: [CommandID: PluginMenuKeyEquivalent] = [:]
+        keyEquivalents: [CommandID: PluginMenuKeyEquivalent] = [:],
+        customizationStore: StatusMenuCustomizationStore = StatusMenuCustomizationStore()
     ) {
         self.host = host
         self.catalog = catalog
         self.managementStore = managementStore
         self.reservedCommandIDs = reservedCommandIDs
         self.keyEquivalents = keyEquivalents
+        self.customizationStore = customizationStore
     }
 
     /// 从宿主刷新已激活集合缓存（bootstrap 完成与命令调用成功后调用；
@@ -77,22 +87,59 @@ final class PluginMenuBuilder {
         Task { _ = await self.refreshActivatedPluginIDs() }
         guard !snapshot.isEmpty else { return [] }
 
+        // 顶级菜单按插件折叠（见文件头）：先按用户自定义过滤（插件级、
+        // 命令级隐藏）并重排，再逐组决定折叠/平铺——可用条目不足 2 时
+        // 恒平铺，平铺组之间以分隔线分区（子菜单行自带箭头、无需分区）。
+        // 子菜单父条目保持可用，即使其下条目全部因未激活被禁用，也能
+        // 展开查看原因；禁用标题行不再占用顶级行数。
+        let customization = customizationStore.load()
+        let groups = Self.groupedEntries(in: snapshot)
+        let groupsByPluginID = Dictionary(
+            groups.map { ($0.pluginID, $0.entries) }, uniquingKeysWith: { first, _ in first }
+        )
         var items: [NSMenuItem] = []
-        for (index, section) in snapshot.sections.enumerated() {
-            if index > 0 {
-                items.append(.separator())
-            }
-            // 区段标题稳定：标题行禁用，仅作分区标识（不响应点击）。
-            let owners = Set(section.entries.map(\.pluginID))
-            let title = owners.count == 1 ? owners.first.flatMap { catalog.manifest(for: $0)?.name } : nil
-            let header = NSMenuItem(title: title ?? "插件工具", action: nil, keyEquivalent: "")
-            header.isEnabled = false
-            items.append(header)
-            for entry in section.entries {
-                items.append(menuItem(for: entry))
+        for pluginID in customization.orderedPluginIDs(groups.map(\.pluginID)) {
+            guard customization.isPluginVisible(pluginID),
+                  let entries = groupsByPluginID[pluginID]
+            else { continue }
+            let visibleEntries = entries.filter { customization.isCommandVisible($0.commandID) }
+            guard !visibleEntries.isEmpty else { continue }
+            if customization.isCollapsed(pluginID), visibleEntries.count > 1 {
+                let title = catalog.manifest(for: pluginID)?.name ?? "插件工具"
+                let submenu = NSMenu(title: title)
+                for entry in visibleEntries {
+                    submenu.addItem(menuItem(for: entry))
+                }
+                let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+                item.submenu = submenu
+                items.append(item)
+            } else {
+                if !items.isEmpty { items.append(.separator()) }
+                for entry in visibleEntries {
+                    items.append(menuItem(for: entry))
+                }
             }
         }
         return items
+    }
+
+    /// 按插件分组的快照条目（折叠口径）：沿用快照分区序与区内条目序，
+    /// 同一插件跨区段出现时合并为一组（状态栏只按插件折叠，不按区段
+    /// 重复成行）。纯函数面，不触碰宿主对象，供菜单构建与单测共用。
+    static func groupedEntries(
+        in snapshot: PluginMenuSnapshot
+    ) -> [(pluginID: PluginID, entries: [PluginMenuEntry])] {
+        var order: [PluginID] = []
+        var entriesByPlugin: [PluginID: [PluginMenuEntry]] = [:]
+        for section in snapshot.sections {
+            for entry in section.entries {
+                if entriesByPlugin[entry.pluginID] == nil {
+                    order.append(entry.pluginID)
+                }
+                entriesByPlugin[entry.pluginID, default: []].append(entry)
+            }
+        }
+        return order.map { (pluginID: $0, entries: entriesByPlugin[$0] ?? []) }
     }
 
     /// 单条快照条目 → 菜单条目：标题与键等价物取自快照，失效条目禁用

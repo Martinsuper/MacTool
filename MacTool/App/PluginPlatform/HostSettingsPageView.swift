@@ -10,6 +10,8 @@
 //   「打开插件设置页面」入口（点击经宿主命令转发到插件自身窗口，
 //   进程插件的自定义界面无法嵌入宿主窗口）。未启用/未激活时禁用，
 //   与插件管理页行内设置按钮同口径。
+// - 侧栏首项为宿主固定页「状态栏菜单」：逐插件定制状态栏菜单的折叠、
+//   展示与顺序（StatusMenuSettingsView），窗口默认停在该页。
 // 本文件属 App 接线层，允许导入 SwiftUI/AppKit 与平台模块。
 //
 
@@ -54,15 +56,23 @@ private struct HostSettingsEntry: Identifiable {
     }
 }
 
-/// 宿主统一设置页：侧栏列出插件，详情区呈现该插件的全部设置贡献表单
-/// 与（若有）设置命令入口。
+/// 侧栏选择：宿主固定页（状态栏菜单自定义）或某插件的设置页。
+private enum HostSettingsSelection: Hashable {
+    case statusMenu
+    case plugin(PluginID)
+}
+
+/// 宿主统一设置页：侧栏含宿主固定页「状态栏菜单」与插件列表，
+/// 详情区呈现状态栏菜单自定义（StatusMenuSettingsView）或选中插件的
+/// 全部设置贡献表单与（若有）设置命令入口。
 struct HostSettingsPageView: View {
     /// 平台对象图（目录/宿主/管理存储/保存缝隙工厂的同一实例）。
     let platform: ProductionPluginPlatform
 
     @State private var entries: [HostSettingsEntry] = []
     @State private var isLoaded = false
-    @State private var selectedPluginID: PluginID?
+    /// 默认停在「状态栏菜单」页；取消选择（nil）时详情区亦回退该页。
+    @State private var selection: HostSettingsSelection? = .statusMenu
     /// 可调起设置命令的插件集合（已激活 ∪ 启用意图，与管理页同口径）。
     @State private var commandAvailablePluginIDs: Set<PluginID> = []
     @State private var commandErrorPluginID: PluginID?
@@ -75,65 +85,70 @@ struct HostSettingsPageView: View {
             detail
         }
         .frame(minWidth: 720, minHeight: 480)
-        .task { load() }
+        .task { await load() }
     }
 
-    /// 侧栏：插件列表（选中项决定详情区内容）。
+    /// 侧栏：宿主固定页「状态栏菜单」+ 插件列表（选中项决定详情区内容）。
+    /// 插件区段在条目加载完成前不出现；无插件时仅宿主页一行。
     @ViewBuilder private var sidebar: some View {
-        if entries.isEmpty {
-            VStack(spacing: 8) {
-                Image(systemName: "gearshape")
-                    .font(.title2)
-                    .foregroundStyle(.secondary)
-                Text(isLoaded ? "尚无可配置的插件" : "正在加载…")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+        List(selection: $selection) {
+            Section("宿主") {
+                Text("状态栏菜单").tag(HostSettingsSelection.statusMenu)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(12)
-        } else {
-            List(entries, selection: $selectedPluginID) { entry in
-                Text(entry.displayName).tag(entry.pluginID)
-            }
-            .navigationSplitViewColumnWidth(min: 180, ideal: 220)
-        }
-    }
-
-    /// 详情区：选中插件的设置贡献表单与设置命令入口。
-    @ViewBuilder private var detail: some View {
-        if let entry = entries.first(where: { $0.pluginID == selectedPluginID }) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.displayName).font(.title2.bold())
-                        Text(entry.pluginID.rawValue)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .textSelection(.enabled)
-                    }
-                    ForEach(Array(entry.contributions.enumerated()), id: \.element.route) { index, contribution in
-                        HostSettingsFormSection(
-                            platform: platform, pluginID: entry.pluginID, contribution: contribution
-                        )
-                        if index < entry.contributions.count - 1 { Divider() }
-                    }
-                    if let commandID = entry.settingsCommandID {
-                        commandSection(entry: entry, commandID: commandID)
+            if !entries.isEmpty {
+                Section("插件") {
+                    ForEach(entries) { entry in
+                        Text(entry.displayName).tag(HostSettingsSelection.plugin(entry.pluginID))
                     }
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+        .navigationSplitViewColumnWidth(min: 180, ideal: 220)
+    }
+
+    /// 详情区：选中宿主页时呈现状态栏菜单自定义，选中插件时呈现其
+    /// 设置贡献表单与设置命令入口；取消选择时回退宿主页。
+    @ViewBuilder private var detail: some View {
+        if case .plugin(let pluginID) = selection,
+           let entry = entries.first(where: { $0.pluginID == pluginID }) {
+            pluginDetail(entry: entry)
+        } else if selection == nil || selection == .statusMenu {
+            StatusMenuSettingsView(platform: platform)
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "gearshape").font(.largeTitle).foregroundStyle(.secondary)
-                Text("尚无插件提供设置入口")
+                Text(isLoaded ? "尚无插件提供设置入口" : "正在加载…")
                     .font(.headline)
                 Text("安装插件后，其设置会出现在这里。")
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    /// 插件详情：该插件的全部设置贡献表单与（若有）设置命令入口。
+    private func pluginDetail(entry: HostSettingsEntry) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(entry.displayName).font(.title2.bold())
+                    Text(entry.pluginID.rawValue)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
+                ForEach(Array(entry.contributions.enumerated()), id: \.element.route) { index, contribution in
+                    HostSettingsFormSection(
+                        platform: platform, pluginID: entry.pluginID, contribution: contribution
+                    )
+                    if index < entry.contributions.count - 1 { Divider() }
+                }
+                if let commandID = entry.settingsCommandID {
+                    commandSection(entry: entry, commandID: commandID)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -157,9 +172,12 @@ struct HostSettingsPageView: View {
     }
 
     /// 加载条目与命令可用性（清单/激活集/启用意图均为只读副本）。
-    private func load() {
+    /// 先等宿主 bootstrap 完成目录注册再枚举清单：页面可能在启动瞬间
+    /// 经 --show-settings 打开，此时直接枚举会读到空目录而误报无可配置插件
+    /// （与管理页 Handler 先 bootstrap 再取激活集同口径）。
+    private func load() async {
+        _ = await platform.host.bootstrap()
         entries = HostSettingsEntry.entries(from: platform.catalog.allManifests)
-        selectedPluginID = entries.first?.pluginID
         let enabled = (try? platform.managementStore.allRecords())
             .map { Set($0.filter(\.enabledIntent).map(\.pluginID)) } ?? []
         commandAvailablePluginIDs = Set(platform.host.activatedPluginIDs()).union(enabled)

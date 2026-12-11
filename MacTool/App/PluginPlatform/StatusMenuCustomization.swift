@@ -1,0 +1,168 @@
+//
+// StatusMenuCustomization.swift
+// MacTool App · PluginPlatform（应用组装面，不引用业务 Controller）
+//
+// 状态栏菜单的用户自定义（宿主设置页「状态栏菜单」页维护）：
+// - 是否折叠：全局默认（defaultCollapsed）+ 每插件覆盖（collapsedOverrides），
+//   覆盖值与全局默认相同时自动清除覆盖，回到「跟随全局」；
+// - 是否展示：每插件（hiddenPluginIDs）与每命令（hiddenCommandIDs）两级，
+//   插件被隐藏时其下命令的开关在设置页一并禁用；
+// - 展示顺序：pluginOrder 为用户拖拽后的插件 ID 序列，未列入的插件
+//   （新装）按快照原序追加在其后，不改变既有相对顺序。
+// 本配置是宿主界面偏好而非插件业务数据：只存 UserDefaults 单个 JSON 键，
+// 不进插件管理存储 / 声明式设置存储（避免与插件进程的设置缝隙耦合，
+// 也避免卸载插件时连带丢失其菜单偏好——重装后自动恢复）。
+// 菜单每次打开时由 PluginMenuBuilder 实时读取，设置修改下一次
+// 打开状态栏菜单即生效，无需重启或通知。
+//
+
+import Foundation
+import PluginSDK
+
+/// 状态栏菜单自定义值（Codable 值类型；缺省即现状行为：多命令折叠、全部展示、快照原序）。
+struct StatusMenuCustomization: Codable, Equatable {
+    /// 全局默认：多命令插件是否折叠为子菜单（缺省 true）。
+    var defaultCollapsed = true
+    /// 每插件折叠覆盖（插件 ID 原始字符串 → 是否折叠）；与全局默认相同的值不保留。
+    var collapsedOverrides: [String: Bool] = [:]
+    /// 被隐藏的插件 ID 原始字符串（排序去重存储，保证编码确定）。
+    var hiddenPluginIDs: [String] = []
+    /// 被隐藏的命令 ID 原始字符串（排序去重存储）。
+    var hiddenCommandIDs: [String] = []
+    /// 用户排序后的插件 ID 原始字符串序列（仅相对顺序有意义）。
+    var pluginOrder: [String] = []
+
+    init(
+        defaultCollapsed: Bool = true,
+        collapsedOverrides: [String: Bool] = [:],
+        hiddenPluginIDs: [String] = [],
+        hiddenCommandIDs: [String] = [],
+        pluginOrder: [String] = []
+    ) {
+        self.defaultCollapsed = defaultCollapsed
+        self.collapsedOverrides = collapsedOverrides
+        self.hiddenPluginIDs = hiddenPluginIDs
+        self.hiddenCommandIDs = hiddenCommandIDs
+        self.pluginOrder = pluginOrder
+    }
+
+    /// 宽容解码：字段缺失（旧版本/手工编辑）时逐项取缺省，不因单字段缺失整份丢失。
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        defaultCollapsed = try container.decodeIfPresent(Bool.self, forKey: .defaultCollapsed) ?? true
+        collapsedOverrides = try container.decodeIfPresent([String: Bool].self, forKey: .collapsedOverrides) ?? [:]
+        hiddenPluginIDs = try container.decodeIfPresent([String].self, forKey: .hiddenPluginIDs) ?? []
+        hiddenCommandIDs = try container.decodeIfPresent([String].self, forKey: .hiddenCommandIDs) ?? []
+        pluginOrder = try container.decodeIfPresent([String].self, forKey: .pluginOrder) ?? []
+    }
+
+    // MARK: - 有效值查询
+
+    /// 该插件是否折叠为子菜单：优先插件覆盖，缺省跟随全局默认。
+    func isCollapsed(_ pluginID: PluginID) -> Bool {
+        collapsedOverrides[pluginID.rawValue] ?? defaultCollapsed
+    }
+
+    /// 该插件是否设了折叠覆盖（设置页据此显示「跟随全局默认」恢复入口）。
+    func hasCollapsedOverride(_ pluginID: PluginID) -> Bool {
+        collapsedOverrides[pluginID.rawValue] != nil
+    }
+
+    /// 该插件是否在状态栏菜单中展示。
+    func isPluginVisible(_ pluginID: PluginID) -> Bool {
+        !hiddenPluginIDs.contains(pluginID.rawValue)
+    }
+
+    /// 该命令是否在状态栏菜单中展示（与所属插件的可见性独立判定）。
+    func isCommandVisible(_ commandID: CommandID) -> Bool {
+        !hiddenCommandIDs.contains(commandID.rawValue)
+    }
+
+    /// 按用户顺序重排插件 ID：pluginOrder 中已存在的在先（按其序），
+    /// 其余按入参原序追加；pluginOrder 中的失效 ID（已卸载）忽略。
+    func orderedPluginIDs(_ pluginIDs: [PluginID]) -> [PluginID] {
+        let present = Set(pluginIDs)
+        var result: [PluginID] = []
+        var seen: Set<PluginID> = []
+        for rawValue in pluginOrder {
+            guard let pluginID = try? PluginID(rawValue), present.contains(pluginID),
+                  seen.insert(pluginID).inserted
+            else { continue }
+            result.append(pluginID)
+        }
+        for pluginID in pluginIDs where seen.insert(pluginID).inserted {
+            result.append(pluginID)
+        }
+        return result
+    }
+
+    // MARK: - 修改
+
+    /// 写入折叠覆盖；与全局默认相同即清除覆盖（恢复跟随全局）。
+    mutating func setCollapsed(_ collapsed: Bool, pluginID: PluginID) {
+        if collapsed == defaultCollapsed {
+            collapsedOverrides.removeValue(forKey: pluginID.rawValue)
+        } else {
+            collapsedOverrides[pluginID.rawValue] = collapsed
+        }
+    }
+
+    /// 清除折叠覆盖，恢复跟随全局默认。
+    mutating func clearCollapsedOverride(pluginID: PluginID) {
+        collapsedOverrides.removeValue(forKey: pluginID.rawValue)
+    }
+
+    /// 设置插件可见性（隐藏即记入 hiddenPluginIDs，显示即移除）。
+    mutating func setPluginVisible(_ visible: Bool, pluginID: PluginID) {
+        hiddenPluginIDs = Self.updated(hiddenPluginIDs, rawValue: pluginID.rawValue, visible: visible)
+    }
+
+    /// 设置命令可见性。
+    mutating func setCommandVisible(_ visible: Bool, commandID: CommandID) {
+        hiddenCommandIDs = Self.updated(hiddenCommandIDs, rawValue: commandID.rawValue, visible: visible)
+    }
+
+    /// 保存用户排序后的插件序列。
+    mutating func setPluginOrder(_ pluginIDs: [PluginID]) {
+        pluginOrder = pluginIDs.map(\.rawValue)
+    }
+
+    /// 隐藏集合的增删（保持排序去重，编码结果确定）。
+    private static func updated(_ values: [String], rawValue: String, visible: Bool) -> [String] {
+        var set = Set(values)
+        if visible {
+            set.remove(rawValue)
+        } else {
+            set.insert(rawValue)
+        }
+        return set.sorted()
+    }
+}
+
+/// 状态栏菜单自定义的持久化缝隙（UserDefaults 单键 JSON）。菜单构建与
+/// 设置页共用同一缝隙、同一键，保证两边看到同一份配置；测试可注入
+/// 独立 suite 的 UserDefaults 互不干扰。
+struct StatusMenuCustomizationStore {
+    /// 持久化键（带版本后缀，未来 schema 升级走新键迁移而不破坏旧偏好）。
+    static let defaultsKey = "host.statusMenuCustomization.v1"
+
+    let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    /// 读取当前配置；无键或解码失败（损坏/被手工编辑坏）时返回缺省值，不抛错。
+    func load() -> StatusMenuCustomization {
+        guard let data = defaults.data(forKey: Self.defaultsKey),
+              let customization = try? JSONDecoder().decode(StatusMenuCustomization.self, from: data)
+        else { return StatusMenuCustomization() }
+        return customization
+    }
+
+    /// 保存配置（编码失败仅静默放弃本次保存，下次菜单构建仍按旧值/缺省值运行）。
+    func save(_ customization: StatusMenuCustomization) {
+        guard let data = try? JSONEncoder().encode(customization) else { return }
+        defaults.set(data, forKey: Self.defaultsKey)
+    }
+}
