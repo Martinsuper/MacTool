@@ -27,7 +27,7 @@ final class PassVaultWindowController {
             let hosting = NSHostingController(rootView: PassVaultRootView(viewModel: createdViewModel))
             self.hostingController = hosting
             let createdWindow = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 920, height: 600),
+                contentRect: NSRect(x: 0, y: 0, width: 980, height: 640),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered, defer: false)
             createdWindow.title = "密码库"
@@ -35,7 +35,7 @@ final class PassVaultWindowController {
             // 再次打开时复用已释放对象在 objc_retain 处崩溃（实测信号 11，
             // 宿主菜单表现为第一次点击无反应、插件进程重启后第二次才打开）。
             createdWindow.isReleasedWhenClosed = false
-            createdWindow.contentMinSize = NSSize(width: 760, height: 480)
+            createdWindow.contentMinSize = NSSize(width: 820, height: 540)
             // 必须以子控制器方式嵌入：直接把 hosting.view 设为 contentView
             // 会使 SwiftUI 在释放顺序上过度释放（停用关窗时崩溃，实测信号 11）。
             createdWindow.contentViewController = hosting

@@ -4,7 +4,7 @@ import PluginSDK
 /// PassVault 插件清单：独立进程原生插件，与 NativeFeatures 四插件同构。
 public enum PassVaultCatalog {
     public static let pluginID = "com.mactool.feature.passvault"
-    public static let version = "1.0.1"
+    public static let version = "1.0.2"
 
     /// 能力声明（id + 用途说明），供宿主审批界面展示。
     public static let capabilities: [(id: String, purpose: String)] = [

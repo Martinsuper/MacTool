@@ -14,11 +14,48 @@ private struct PassVaultFormRow<Content: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Text(label)
-                .frame(width: 88, alignment: .leading)
+                .frame(width: 86, alignment: .leading)
+                .foregroundStyle(.secondary)
             content()
         }
+    }
+}
+
+/// 条目头像色板（系统色，按标题哈希取色，避免自定义色值偏离系统外观）。
+private let pvAvatarColors: [Color] = [.blue, .purple, .pink, .orange, .teal, .green, .indigo, .brown]
+
+private func pvAvatarColor(_ title: String) -> Color {
+    let seed = title.unicodeScalars.map(\.value).reduce(0, +)
+    return pvAvatarColors[Int(seed) % pvAvatarColors.count]
+}
+
+/// 条目头像：标题首字 + 系统色圆底。
+private struct PassVaultAvatar: View {
+    let title: String
+    var size: CGFloat = 30
+
+    var body: some View {
+        Text(String(title.prefix(1)).uppercased())
+            .font(.system(size: size * 0.44, weight: .semibold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(pvAvatarColor(title), in: Circle())
+    }
+}
+
+/// 分组卡片容器：系统分组背景 + 细边框，macOS 设置页同款观感。
+private struct PassVaultCard<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        content()
+            .background(Color(nsColor: .textBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: 10))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5))
     }
 }
 
@@ -46,7 +83,7 @@ private struct PassVaultSetFieldRequest: Identifiable {
     let existingName: String?
 }
 
-/// 主窗口根视图：状态行 + 分段页签 + 各页内容 + 底部消息条。
+/// 主窗口根视图：头部（状态 + 分段页签）+ 各页内容 + 悬浮消息条。
 struct PassVaultRootView: View {
     @ObservedObject var viewModel: PassVaultViewModel
 
@@ -85,30 +122,22 @@ struct PassVaultRootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            statusHeader
+            headerBar
             Divider()
-            Picker("", selection: $viewModel.selectedTab) {
-                ForEach(PassVaultTab.allCases) { tab in
-                    Text(tab.title).tag(tab)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
 
             if viewModel.needsSetup {
                 setupGuideView
             } else {
                 tabContent
             }
-
+        }
+        .frame(minWidth: 820, minHeight: 540)
+        .overlay(alignment: .bottom) {
             if let message = viewModel.message {
-                Divider()
-                messageBar(message)
+                messagePill(message)
+                    .padding(.bottom, 14)
             }
         }
-        .frame(minWidth: 760, minHeight: 480)
         .sheet(isPresented: $showingAddItem) {
             PassVaultAddItemSheet(viewModel: viewModel)
         }
@@ -154,20 +183,29 @@ struct PassVaultRootView: View {
         }
     }
 
-    // MARK: - 状态行与消息条
+    // MARK: - 头部与消息条
 
-    private var statusHeader: some View {
-        HStack(spacing: 8) {
-            Image(systemName: viewModel.locked ? "lock.fill" : "lock.open.fill")
-                .foregroundStyle(viewModel.locked ? .primary : .secondary)
-            Text(viewModel.needsSetup ? "尚未创建保险库" : (viewModel.locked ? "已锁定" : "已解锁"))
-            Text(viewModel.vaultPathText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .textSelection(.enabled)
+    private var headerBar: some View {
+        HStack(spacing: 12) {
+            Picker("", selection: $viewModel.selectedTab) {
+                ForEach(PassVaultTab.allCases) { tab in
+                    Text(tab.title).tag(tab)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(maxWidth: 400)
+
             Spacer()
+
+            HStack(spacing: 5) {
+                Image(systemName: viewModel.locked ? "lock.fill" : "lock.open.fill")
+                    .font(.caption)
+                Text(viewModel.needsSetup ? "尚未创建保险库" : (viewModel.locked ? "已锁定" : "已解锁"))
+                    .font(.caption)
+            }
+            .foregroundStyle(viewModel.locked ? Color.primary : Color.secondary)
+
             if viewModel.busy {
                 ProgressView()
                     .controlSize(.small)
@@ -177,29 +215,32 @@ struct PassVaultRootView: View {
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
+            .buttonStyle(.borderless)
             .disabled(viewModel.busy || viewModel.needsSetup)
+            .accessibilityLabel("刷新")
             .help("刷新")
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
     }
 
-    private func messageBar(_ message: String) -> some View {
+    private func messagePill(_ message: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: viewModel.messageIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                .foregroundStyle(viewModel.messageIsError ? Color.red : Color.secondary)
+                .foregroundStyle(viewModel.messageIsError ? Color.red : Color.green)
             Text(message)
-                .font(.caption)
+                .font(.callout)
                 .foregroundStyle(viewModel.messageIsError ? Color.red : Color.primary)
                 .lineLimit(2)
-            Spacer()
             Button("关闭") { viewModel.message = nil }
                 .buttonStyle(.link)
-                .font(.caption)
+                .font(.callout)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5))
+        .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
     }
 
     // MARK: - 页签分发
@@ -224,52 +265,78 @@ struct PassVaultRootView: View {
 
     private var setupGuideView: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Text("尚未创建保险库")
-                    .font(.title2)
-                    .bold()
-                Text("创建新保险库后即可在此管理密码条目；也可以使用配对码加入已有同步网格。")
-                    .foregroundStyle(.secondary)
+            VStack(spacing: 18) {
+                VStack(spacing: 10) {
+                    Image(systemName: "key.fill")
+                        .font(.system(size: 26))
+                        .foregroundStyle(.tint)
+                        .frame(width: 58, height: 58)
+                        .background(Color.accentColor.opacity(0.14), in: Circle())
+                    Text("尚未创建保险库")
+                        .font(.title2)
+                        .fontWeight(.semibold)
+                    Text("创建新保险库后即可在此管理密码条目；也可以使用配对码加入已有同步网格。")
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 420)
+                }
+                .padding(.top, 28)
+
                 Button("创建新保险库") {
                     Task { await viewModel.createVault() }
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .disabled(viewModel.busy)
 
-                Divider()
-                HStack {
-                    Spacer()
-                    Text("或").foregroundStyle(.secondary)
-                    Spacer()
+                HStack(spacing: 12) {
+                    Divider()
+                    Text("或")
+                        .foregroundStyle(.secondary)
+                    Divider()
                 }
+                .frame(maxWidth: 420)
 
-                Text("使用配对码加入")
-                    .font(.headline)
-                PassVaultFormRow("配对码") {
-                    SecureField("粘贴配对码", text: $joinCode)
-                }
-                PassVaultFormRow("设备名称") {
-                    TextField("本机名称", text: $joinDeviceName)
-                }
-                Button("加入同步网格") {
-                    Task { await viewModel.joinMesh(code: joinCode, deviceName: joinDeviceName) }
-                }
-                .disabled(viewModel.busy
-                    || joinCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || joinDeviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-
-                if !viewModel.joinProgress.isEmpty {
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(Array(viewModel.joinProgress.enumerated()), id: \.offset) { _, line in
-                            Text(line)
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.secondary)
+                PassVaultCard {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("使用配对码加入")
+                            .font(.headline)
+                        PassVaultFormRow("配对码") {
+                            SecureField("粘贴配对码", text: $joinCode)
+                        }
+                        PassVaultFormRow("设备名称") {
+                            TextField("本机名称", text: $joinDeviceName)
+                        }
+                        HStack {
+                            Spacer()
+                            Button("加入同步网格") {
+                                Task { await viewModel.joinMesh(code: joinCode, deviceName: joinDeviceName) }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(viewModel.busy
+                                || joinCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                || joinDeviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        if !viewModel.joinProgress.isEmpty {
+                            VStack(alignment: .leading, spacing: 2) {
+                                ForEach(Array(viewModel.joinProgress.enumerated()), id: \.offset) { _, line in
+                                    Text(line)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                            .padding(10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color(nsColor: .controlBackgroundColor),
+                                        in: RoundedRectangle(cornerRadius: 8))
                         }
                     }
+                    .padding(16)
                 }
-                Spacer(minLength: 0)
+                .frame(width: 460)
             }
+            .frame(maxWidth: .infinity)
             .padding(24)
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -280,22 +347,28 @@ struct PassVaultRootView: View {
         if viewModel.locked {
             VStack(spacing: 12) {
                 Image(systemName: "lock.fill")
-                    .font(.system(size: 44))
+                    .font(.system(size: 30))
                     .foregroundStyle(.secondary)
+                    .frame(width: 76, height: 76)
+                    .background(Color(nsColor: .controlBackgroundColor), in: Circle())
                 Text("保险库已锁定")
-                    .font(.headline)
+                    .font(.title3)
+                    .fontWeight(.semibold)
                 Text("解锁后可查看与管理条目。")
                     .foregroundStyle(.secondary)
                 Button("解锁") {
                     Task { await viewModel.unlock() }
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
                 .disabled(viewModel.busy)
+                .padding(.top, 4)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             HStack(spacing: 0) {
                 itemListColumn
-                    .frame(width: 260)
+                    .frame(width: 272)
                 Divider()
                 itemDetailColumn
             }
@@ -313,125 +386,194 @@ struct PassVaultRootView: View {
                         Task { await viewModel.search(query: viewModel.query) }
                     }
             }
-            .padding(8)
+            .padding(10)
+
             List(viewModel.items, selection: $viewModel.selectedID) { item in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title)
-                        .bold()
-                        .lineLimit(1)
-                    if let username = item.username, !username.isEmpty {
-                        Text(username)
+                HStack(spacing: 10) {
+                    PassVaultAvatar(title: item.title)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(item.title)
+                            .fontWeight(.medium)
+                            .lineLimit(1)
+                        Text(item.username ?? item.url ?? "")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
                 }
+                .padding(.vertical, 3)
                 .tag(item.id)
             }
-            .onChange(of: viewModel.selectedID) { _, newID in
-                Task { await viewModel.select(id: newID) }
-            }
+            .listStyle(.sidebar)
+
+            Text("\(viewModel.items.count) 个条目")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
         }
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
     }
 
     @ViewBuilder
     private var itemDetailColumn: some View {
         if let detail = viewModel.detail {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text(detail.title)
-                        .font(.title2)
-                        .bold()
-                    LabeledContent("用户名", value: detail.username ?? "—")
-                        .textSelection(.enabled)
-                    LabeledContent("URL") {
-                        Text(detail.url ?? "—")
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .textSelection(.enabled)
-                    }
-                    if let notes = detail.notes, !notes.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("备注")
-                                .foregroundStyle(.secondary)
-                            Text(notes)
-                                .textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack(alignment: .top, spacing: 12) {
+                        PassVaultAvatar(title: detail.title, size: 44)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(detail.title)
+                                .font(.title2)
+                                .fontWeight(.semibold)
+                                .lineLimit(2)
+                            let subtitle = [detail.username, detail.url]
+                                .compactMap { $0 }
+                                .filter { !$0.isEmpty }
+                                .joined(separator: " · ")
+                            if !subtitle.isEmpty {
+                                Text(subtitle)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                            }
                         }
-                    }
-                    if !detail.tags.isEmpty {
-                        LabeledContent("标签", value: detail.tags.joined(separator: ", "))
-                    }
-
-                    Divider()
-                    HStack {
-                        Text("字段")
-                            .font(.headline)
                         Spacer()
-                        Button("+ 新增字段") {
-                            setFieldRequest = PassVaultSetFieldRequest(existingName: nil)
-                        }
-                        .disabled(viewModel.busy)
-                    }
-                    ForEach(detail.fields) { field in
-                        HStack(spacing: 8) {
-                            Text(field.name)
-                            if field.sensitive {
-                                Text("敏感")
-                                    .font(.caption2)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color(nsColor: .selectedContentBackgroundColor),
-                                                in: RoundedRectangle(cornerRadius: 4))
-                            }
-                            Spacer()
-                            Button("设值") {
-                                setFieldRequest = PassVaultSetFieldRequest(existingName: field.name)
-                            }
-                            .disabled(viewModel.busy)
-                            Button("复制") {
-                                Task { await viewModel.copyField(name: field.name) }
-                            }
-                            .disabled(viewModel.busy)
-                        }
-                    }
-                    if detail.fields.isEmpty {
-                        Text("尚未设置字段")
-                            .foregroundStyle(.secondary)
-                    }
-
-                    Divider()
-                    HStack(spacing: 8) {
-                        Button("新增条目") { showingAddItem = true }
-                            .disabled(viewModel.busy)
-                        Button("编辑元数据") { showingEditItem = true }
-                            .disabled(viewModel.busy)
-                        Spacer()
-                        Button("删除条目", role: .destructive) { showingDeleteConfirm = true }
-                            .disabled(viewModel.busy)
                         Button("锁定") {
                             Task { await viewModel.lock() }
                         }
+                        .buttonStyle(.bordered)
                         .disabled(viewModel.busy)
                     }
+
+                    if detail.username != nil || detail.url != nil
+                        || (detail.notes != nil && !detail.notes!.isEmpty)
+                        || !detail.tags.isEmpty {
+                        PassVaultCard {
+                            VStack(alignment: .leading, spacing: 9) {
+                                if let username = detail.username {
+                                    metaRow(icon: "person.fill", label: "用户名", value: username)
+                                }
+                                if let url = detail.url {
+                                    metaRow(icon: "link", label: "URL", value: url)
+                                }
+                                if let notes = detail.notes, !notes.isEmpty {
+                                    metaRow(icon: "note.text", label: "备注", value: notes)
+                                }
+                                if !detail.tags.isEmpty {
+                                    metaRow(icon: "tag.fill", label: "标签", value: detail.tags.joined(separator: ", "))
+                                }
+                            }
+                            .padding(14)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("字段")
+                                .font(.headline)
+                            Spacer()
+                            Button("+ 新增字段") {
+                                setFieldRequest = PassVaultSetFieldRequest(existingName: nil)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .disabled(viewModel.busy)
+                        }
+                        if detail.fields.isEmpty {
+                            Text("尚未设置字段")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            ForEach(detail.fields) { field in
+                                HStack(spacing: 8) {
+                                    Image(systemName: "key.fill")
+                                        .foregroundStyle(.secondary)
+                                    Text(field.name)
+                                        .fontWeight(.medium)
+                                    if field.sensitive {
+                                        Text("敏感")
+                                            .font(.caption2)
+                                            .fontWeight(.semibold)
+                                            .foregroundStyle(.orange)
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.orange.opacity(0.14), in: Capsule())
+                                    }
+                                    Spacer()
+                                    Button("设值") {
+                                        setFieldRequest = PassVaultSetFieldRequest(existingName: field.name)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(viewModel.busy)
+                                    Button("复制") {
+                                        Task { await viewModel.copyField(name: field.name) }
+                                    }
+                                    .buttonStyle(.borderedProminent)
+                                    .controlSize(.small)
+                                    .disabled(viewModel.busy)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 9)
+                                .background(Color(nsColor: .controlBackgroundColor),
+                                            in: RoundedRectangle(cornerRadius: 8))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 8)
+                                        .stroke(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 0.5))
+                            }
+                        }
+                    }
+
+                    HStack(spacing: 8) {
+                        Button("新增条目") { showingAddItem = true }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(viewModel.busy)
+                        Button("编辑元数据") { showingEditItem = true }
+                            .buttonStyle(.bordered)
+                            .disabled(viewModel.busy)
+                        Spacer()
+                        Button("删除条目", role: .destructive) { showingDeleteConfirm = true }
+                            .buttonStyle(.bordered)
+                            .disabled(viewModel.busy)
+                    }
                 }
-                .padding(16)
+                .padding(20)
+                .frame(maxWidth: 660, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         } else {
-            VStack(spacing: 8) {
+            VStack(spacing: 12) {
+                Image(systemName: "tray")
+                    .font(.system(size: 34))
+                    .foregroundStyle(.secondary)
                 Text("请选择条目")
                     .foregroundStyle(.secondary)
                 Button("新增条目") { showingAddItem = true }
+                    .buttonStyle(.borderedProminent)
                     .disabled(viewModel.busy)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
+    private func metaRow(icon: String, label: String, value: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(.secondary)
+                .frame(width: 20)
+            Text(label)
+                .foregroundStyle(.secondary)
+                .frame(width: 44, alignment: .leading)
+            Text(value)
+                .textSelection(.enabled)
+        }
+        .font(.callout)
+    }
+
     // MARK: - 审计页签
 
     private var auditTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("审计日志")
                     .font(.headline)
@@ -439,33 +581,49 @@ struct PassVaultRootView: View {
                 Button("刷新") {
                     Task { await viewModel.loadAudit() }
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .disabled(viewModel.busy)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 8)
-            List {
-                ForEach(Array(viewModel.auditRows.enumerated()), id: \.offset) { _, row in
-                    HStack(alignment: .top, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text(row.action).bold()
-                                Text(row.subject)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+
+            if viewModel.auditRows.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "list.bullet.clipboard")
+                        .font(.system(size: 30))
+                        .foregroundStyle(.secondary)
+                    Text("暂无审计记录")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                List {
+                    ForEach(Array(viewModel.auditRows.enumerated()), id: \.offset) { _, row in
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(row.action).fontWeight(.semibold)
+                                    Text(row.subject)
+                                }
+                                if !row.detail.isEmpty {
+                                    Text(row.detail)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(row.actor)
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
                             }
-                            if !row.detail.isEmpty {
-                                Text(row.detail)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Text(row.actor)
-                                .font(.caption2)
+                            Spacer()
+                            Text(formatTimestamp(row.ts))
+                                .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        Spacer()
-                        Text(formatTimestamp(row.ts))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                        .padding(.vertical, 3)
                     }
                 }
+                .listStyle(.inset)
             }
         }
         .onAppear {
@@ -483,51 +641,73 @@ struct PassVaultRootView: View {
     // MARK: - 待确认页签
 
     private var pendingTab: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("通过 SSH 会话发起的口令请求，需要在此输入确认口令批准（口令仅在本机与守护进程之间传递）。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                Image(systemName: "shield.lefthalf.filled")
+                    .foregroundStyle(.secondary)
+                Text("通过 SSH 会话发起的口令请求，需要在此输入确认口令批准（口令仅在本机与守护进程之间传递）。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+            }
+            .padding(12)
+            .background(Color(nsColor: .controlBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: 8))
+
             HStack(spacing: 8) {
                 SecureField("确认口令", text: $pendingPassphrase)
                     .frame(maxWidth: 320)
                 Button("刷新") {
                     Task { await viewModel.loadPending() }
                 }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
                 .disabled(viewModel.busy)
                 Spacer()
             }
-            .padding(.horizontal, 12)
+
             if viewModel.pendingList.isEmpty {
-                Text("没有待确认的请求")
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
+                VStack(spacing: 10) {
+                    Image(systemName: "tray")
+                        .font(.system(size: 30))
+                        .foregroundStyle(.secondary)
+                    Text("没有待确认的请求")
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(viewModel.pendingList) { request in
-                    HStack(alignment: .top, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(request.caller).bold()
-                            Text(request.reason)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(2)
-                            Text("剩余 \(request.expiresSecs) 秒 · 已尝试 \(request.attempts) 次")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("批准") {
-                            Task {
-                                await viewModel.approvePending(id: request.id, passphrase: pendingPassphrase)
+                List {
+                    ForEach(viewModel.pendingList) { request in
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(request.caller).fontWeight(.semibold)
+                                Text(request.reason)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                                Text("剩余 \(request.expiresSecs) 秒 · 已尝试 \(request.attempts) 次")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
                             }
+                            Spacer()
+                            Button("批准") {
+                                Task {
+                                    await viewModel.approvePending(id: request.id, passphrase: pendingPassphrase)
+                                }
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(viewModel.busy || pendingPassphrase.isEmpty)
                         }
-                        .disabled(viewModel.busy || pendingPassphrase.isEmpty)
+                        .padding(.vertical, 3)
                     }
                 }
+                .listStyle(.inset)
             }
             Spacer(minLength: 0)
         }
-        .padding(.top, 8)
+        .padding(16)
+        .frame(maxWidth: 720, alignment: .leading)
         .onAppear {
             Task { await viewModel.loadPending() }
         }
@@ -536,79 +716,105 @@ struct PassVaultRootView: View {
     // MARK: - 同步页签
 
     private var syncTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("同步")
-                    .font(.headline)
-                Spacer()
-                Button("刷新") {
-                    Task { await viewModel.loadSync() }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("同步")
+                        .font(.headline)
+                    Spacer()
+                    Button("刷新") {
+                        Task { await viewModel.loadSync() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(viewModel.busy)
                 }
-                .disabled(viewModel.busy)
+                if viewModel.syncEnabled {
+                    syncEnabledView
+                } else {
+                    syncEnableForm
+                }
+                // TODO: 中继轮换（sync_relay_update）暂不在 UI 提供，后续迭代补表单。
             }
-            if viewModel.syncEnabled {
-                syncEnabledView
-            } else {
-                syncEnableForm
-            }
-            // TODO: 中继轮换（sync_relay_update）暂不在 UI 提供，后续迭代补表单。
-            Spacer(minLength: 0)
+            .padding(16)
+            .frame(maxWidth: 680, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(12)
         .onAppear {
             Task { await viewModel.loadSync() }
         }
     }
 
     private var syncEnableForm: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("尚未启用同步。启用后本机将成为网格成员，口令的解密密钥可分发给已配对设备。")
-                .foregroundStyle(.secondary)
-            PassVaultFormRow("设备名称") {
-                TextField("本机名称", text: $syncDeviceName)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Image(systemName: "cloud")
+                        .font(.title3)
+                        .foregroundStyle(.secondary)
+                    Text("尚未启用同步。启用后本机将成为网格成员，口令的解密密钥可分发给已配对设备。")
+                        .foregroundStyle(.secondary)
+                }
             }
-            PassVaultFormRow("中继类型") {
-                Picker("", selection: $relayKind) {
-                    ForEach(RelayKind.allCases) { kind in
-                        Text(kind.title).tag(kind)
+            .padding(14)
+            .background(Color(nsColor: .controlBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: 10))
+
+            PassVaultCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    PassVaultFormRow("设备名称") {
+                        TextField("本机名称", text: $syncDeviceName)
+                    }
+                    PassVaultFormRow("中继类型") {
+                        Picker("", selection: $relayKind) {
+                            ForEach(RelayKind.allCases) { kind in
+                                Text(kind.title).tag(kind)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .frame(maxWidth: 320)
+                    }
+                    if relayKind == .fs {
+                        PassVaultFormRow("文件夹路径") {
+                            TextField("/path/to/relay", text: $fsPath)
+                        }
+                    } else {
+                        PassVaultFormRow("Endpoint") {
+                            TextField("https://s3.example.com", text: $s3Endpoint)
+                        }
+                        PassVaultFormRow("Region") {
+                            TextField("region", text: $s3Region)
+                        }
+                        PassVaultFormRow("Bucket") {
+                            TextField("bucket", text: $s3Bucket)
+                        }
+                        PassVaultFormRow("Prefix") {
+                            TextField("prefix（可空）", text: $s3Prefix)
+                        }
+                        PassVaultFormRow("Access Key") {
+                            TextField("access key", text: $s3AccessKey)
+                        }
+                        PassVaultFormRow("Secret Key") {
+                            SecureField("secret key", text: $s3SecretKey)
+                        }
                     }
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                .padding(16)
             }
-            if relayKind == .fs {
-                PassVaultFormRow("文件夹路径") {
-                    TextField("/path/to/relay", text: $fsPath)
+
+            HStack(spacing: 8) {
+                Button("启用同步") {
+                    Task {
+                        await viewModel.enableSync(deviceName: syncDeviceName, relay: makeRelayJSON())
+                    }
                 }
-            } else {
-                PassVaultFormRow("Endpoint") {
-                    TextField("https://s3.example.com", text: $s3Endpoint)
-                }
-                PassVaultFormRow("Region") {
-                    TextField("region", text: $s3Region)
-                }
-                PassVaultFormRow("Bucket") {
-                    TextField("bucket", text: $s3Bucket)
-                }
-                PassVaultFormRow("Prefix") {
-                    TextField("prefix（可空）", text: $s3Prefix)
-                }
-                PassVaultFormRow("Access Key") {
-                    TextField("access key", text: $s3AccessKey)
-                }
-                PassVaultFormRow("Secret Key") {
-                    SecureField("secret key", text: $s3SecretKey)
-                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.busy || !syncEnableFormValid)
+                Text("启用同步需要通过 Touch ID 确认（守护进程侧审批）。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
-            Button("启用同步") {
-                Task {
-                    await viewModel.enableSync(deviceName: syncDeviceName, relay: makeRelayJSON())
-                }
-            }
-            .disabled(viewModel.busy || !syncEnableFormValid)
-            Text("启用同步需要通过 Touch ID 确认（守护进程侧审批）。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 
@@ -648,82 +854,96 @@ struct PassVaultRootView: View {
     }
 
     private var syncEnabledView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                LabeledContent("保险库 ID", value: syncStatusText("vault_id"))
-                    .textSelection(.enabled)
-                LabeledContent("设备名称", value: syncStatusText("device_name"))
-                LabeledContent("中继类型", value: syncStatusText("relay_kind"))
-                LabeledContent("轮询间隔（秒）", value: syncStatusText("poll_secs"))
-                LabeledContent("元数据版本", value: syncStatusText("meta_version"))
-                LabeledContent("待推送操作", value: syncStatusText("queued_ops"))
-
-                Divider()
-                Text("设备列表")
-                    .font(.headline)
-                if viewModel.syncPeers.isEmpty {
-                    Text("暂无设备信息")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(viewModel.syncPeers) { peer in
-                        HStack(spacing: 8) {
-                            Text(peer.name)
-                            if peer.isSelf {
-                                Text("本机")
-                                    .font(.caption2)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color(nsColor: .selectedContentBackgroundColor),
-                                                in: RoundedRectangle(cornerRadius: 4))
-                            }
-                            Spacer()
-                            Text(peer.fingerprint)
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 14) {
+            PassVaultCard {
+                VStack(alignment: .leading, spacing: 8) {
+                    LabeledContent("保险库 ID", value: syncStatusText("vault_id"))
+                        .textSelection(.enabled)
+                    LabeledContent("设备名称", value: syncStatusText("device_name"))
+                    LabeledContent("中继类型", value: syncStatusText("relay_kind"))
+                    LabeledContent("轮询间隔（秒）", value: syncStatusText("poll_secs"))
+                    LabeledContent("元数据版本", value: syncStatusText("meta_version"))
+                    LabeledContent("待推送操作", value: syncStatusText("queued_ops"))
                 }
+                .padding(14)
+            }
 
-                Divider()
-                Text("待授权设备")
-                    .font(.headline)
-                if viewModel.syncPendingJoins.isEmpty {
-                    Text("没有待授权的设备")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(viewModel.syncPendingJoins) { join in
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(join.name)
-                                Text(join.fingerprint)
+            PassVaultCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("设备列表", systemImage: "laptopcomputer")
+                        .font(.headline)
+                    if viewModel.syncPeers.isEmpty {
+                        Text("暂无设备信息")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(viewModel.syncPeers) { peer in
+                            HStack(spacing: 8) {
+                                Text(peer.name)
+                                if peer.isSelf {
+                                    Text("本机")
+                                        .font(.caption2)
+                                        .fontWeight(.semibold)
+                                        .foregroundStyle(.tint)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.accentColor.opacity(0.14), in: Capsule())
+                                }
+                                Spacer()
+                                Text(peer.fingerprint)
                                     .font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(.secondary)
                                     .textSelection(.enabled)
                             }
-                            Spacer()
-                            Button("授权") {
-                                authorizeTarget = join
-                            }
-                            .disabled(viewModel.busy)
                         }
                     }
                 }
-
-                Divider()
-                HStack(spacing: 8) {
-                    Button("立即同步") {
-                        Task { await viewModel.syncNow() }
-                    }
-                    .disabled(viewModel.busy)
-                    Spacer()
-                    Button("停用同步", role: .destructive) {
-                        showingDisableSyncConfirm = true
-                    }
-                    .disabled(viewModel.busy)
-                }
+                .padding(14)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+
+            PassVaultCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    Label("待授权设备", systemImage: "person.badge.key")
+                        .font(.headline)
+                    if viewModel.syncPendingJoins.isEmpty {
+                        Text("没有待授权的设备")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(viewModel.syncPendingJoins) { join in
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(join.name)
+                                    Text(join.fingerprint)
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .textSelection(.enabled)
+                                }
+                                Spacer()
+                                Button("授权") {
+                                    authorizeTarget = join
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.small)
+                                .disabled(viewModel.busy)
+                            }
+                        }
+                    }
+                }
+                .padding(14)
+            }
+
+            HStack(spacing: 8) {
+                Button("立即同步") {
+                    Task { await viewModel.syncNow() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(viewModel.busy)
+                Spacer()
+                Button("停用同步", role: .destructive) {
+                    showingDisableSyncConfirm = true
+                }
+                .buttonStyle(.bordered)
+                .disabled(viewModel.busy)
+            }
         }
     }
 
@@ -753,46 +973,62 @@ struct PassVaultRootView: View {
 
     private var settingsTab: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                LabeledContent("保险库路径") {
-                    Text(viewModel.vaultPathText)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                }
-                LabeledContent("Socket 路径") {
-                    Text(viewModel.socketPathText)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
-                }
-                LabeledContent("pwb 助手路径") {
-                    Text(pwbPathText)
-                        .font(.system(.caption, design: .monospaced))
-                        .textSelection(.enabled)
+            VStack(alignment: .leading, spacing: 14) {
+                PassVaultCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("路径", systemImage: "folder")
+                            .font(.headline)
+                        pathRow(label: "保险库路径", value: viewModel.vaultPathText)
+                        Divider()
+                        pathRow(label: "Socket 路径", value: viewModel.socketPathText)
+                        Divider()
+                        pathRow(label: "pwb 助手路径", value: pwbPathText)
+                    }
+                    .padding(14)
                 }
 
-                Divider()
-                HStack {
-                    Text("MCP 配置")
-                        .font(.headline)
-                    Spacer()
-                    Button("复制配置") {
-                        let pasteboard = NSPasteboard.general
-                        pasteboard.clearContents()
-                        pasteboard.setString(mcpConfigText, forType: .string)
+                PassVaultCard {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Label("MCP 配置", systemImage: "terminal")
+                                .font(.headline)
+                            Spacer()
+                            Button("复制配置") {
+                                let pasteboard = NSPasteboard.general
+                                pasteboard.clearContents()
+                                pasteboard.setString(mcpConfigText, forType: .string)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        }
+                        Text(mcpConfigText)
+                            .font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(12)
+                            .background(Color(nsColor: .controlBackgroundColor),
+                                        in: RoundedRectangle(cornerRadius: 8))
+                        Text("将以上 JSON 粘贴到 MCP 客户端配置：command 指向插件包内 pwb 助手，args 固定为 --vault/--socket 与子命令 mcp。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
+                    .padding(14)
                 }
-                TextEditor(text: .constant(mcpConfigText))
-                    .font(.system(.caption, design: .monospaced))
-                    .frame(height: 170)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color(nsColor: .separatorColor), lineWidth: 1))
-                Text("将以上 JSON 粘贴到 MCP 客户端配置：command 指向插件包内 pwb 助手，args 固定为 --vault/--socket 与子命令 mcp。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
             .padding(16)
+            .frame(maxWidth: 680, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func pathRow(label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.system(.caption, design: .monospaced))
+                .textSelection(.enabled)
+                .lineLimit(2)
         }
     }
 }
@@ -817,9 +1053,10 @@ private struct PassVaultAddItemSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             Text("新增条目")
-                .font(.headline)
+                .font(.title3)
+                .fontWeight(.semibold)
             PassVaultFormRow("标题 *") {
                 TextField("标题", text: $title)
             }
@@ -859,10 +1096,13 @@ private struct PassVaultAddItemSheet: View {
             Button("+ 添加字段") {
                 fields.append(FieldDraft(name: "", value: ""))
             }
+            .buttonStyle(.borderless)
+            .controlSize(.small)
 
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }
+                    .buttonStyle(.bordered)
                 Button("保存") {
                     let draftFields = fields.map { (name: $0.name, value: $0.value) }
                     Task {
@@ -872,11 +1112,12 @@ private struct PassVaultAddItemSheet: View {
                     }
                     dismiss()
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(viewModel.busy
                     || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(16)
+        .padding(20)
         .frame(width: 480)
     }
 }
@@ -903,9 +1144,10 @@ private struct PassVaultEditItemSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             Text("编辑元数据")
-                .font(.headline)
+                .font(.title3)
+                .fontWeight(.semibold)
             PassVaultFormRow("标题 *") {
                 TextField("标题", text: $title)
             }
@@ -931,6 +1173,7 @@ private struct PassVaultEditItemSheet: View {
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }
+                    .buttonStyle(.bordered)
                 Button("保存") {
                     Task {
                         await viewModel.updateItem(
@@ -939,11 +1182,12 @@ private struct PassVaultEditItemSheet: View {
                     }
                     dismiss()
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(viewModel.busy
                     || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(16)
+        .padding(20)
         .frame(width: 420)
     }
 }
@@ -965,9 +1209,10 @@ private struct PassVaultSetFieldSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             Text(request.existingName == nil ? "新增字段" : "设置字段值")
-                .font(.headline)
+                .font(.title3)
+                .fontWeight(.semibold)
             PassVaultFormRow("字段名") {
                 TextField("字段名", text: $name)
                     .disabled(request.existingName != nil)
@@ -978,15 +1223,17 @@ private struct PassVaultSetFieldSheet: View {
             HStack {
                 Spacer()
                 Button("取消") { dismiss() }
+                    .buttonStyle(.bordered)
                 Button("保存") {
                     Task { await viewModel.setField(name: name, value: value) }
                     dismiss()
                 }
+                .buttonStyle(.borderedProminent)
                 .disabled(viewModel.busy
                     || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(16)
+        .padding(20)
         .frame(width: 380)
     }
 }
