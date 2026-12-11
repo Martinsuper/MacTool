@@ -43,7 +43,11 @@ fi
 # 与 MacTool 宿主一致的最低系统版本；不固定时 Rust/C 对象会按本机
 # SDK 标记更高的 minos，导致低版本系统上无法加载。
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
-  MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --profile "$CARGO_PROFILE" -p pv-ffi -p pv-pwb --target "$target"
+  # sync-s3 必须带上：插件的「启用同步（S3）」与配对码加入都走对象存储中继，
+  # 缺了它 relay_from_config 直接报 "this build has no object-storage support"。
+  # pv-ffi 本身没有 sync-s3 feature，用 namespaced 写法；同次构建里 pv-pwb 与
+  # pv-ffi 共享 pv-sync，feature 统一后 pv-service 路径同样启用（已核对 cargo tree）。
+  MACOSX_DEPLOYMENT_TARGET=14.0 cargo build --profile "$CARGO_PROFILE" -p pv-ffi -p pv-pwb --features pv-pwb/sync-s3 --target "$target"
 done
 lipo -create \
   "$PASSVAULT_DIR/target/aarch64-apple-darwin/$CARGO_PROFILE/libpv_ffi.a" \
@@ -54,6 +58,16 @@ lipo -create \
   "$PASSVAULT_DIR/target/x86_64-apple-darwin/$CARGO_PROFILE/pwb" \
   -output "$LIB_DIR/pwb"
 chmod +x "$LIB_DIR/pwb"
+# 回归护栏：两个产物都应包含 opendal（sync-s3 启用标志），缺失说明 feature 没带上，
+# 打出的插件必然在 S3 中继/配对加入时失败，构建期直接拦下。
+# 注意不能用 grep -q：pipefail 下 strings 被 SIGPIPE 杀掉会误判失败，须计数后判断。
+for artifact in "$LIB_DIR/pwb" "$LIB_DIR/libpv_ffi.a"; do
+  hits="$(strings "$artifact" | grep -c opendal || true)"
+  if [ "$hits" -eq 0 ]; then
+    echo "error: $artifact lacks sync-s3 support (no opendal strings); check the --features pv-pwb/sync-s3 flag" >&2
+    exit 1
+  fi
+done
 cd "$ROOT"
 
 # --- Swift plugin app + plugin tool ----------------------------------------

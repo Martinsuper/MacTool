@@ -186,42 +186,70 @@ struct PassVaultRootView: View {
     // MARK: - 头部与消息条
 
     private var headerBar: some View {
-        HStack(spacing: 12) {
-            Picker("", selection: $viewModel.selectedTab) {
-                ForEach(PassVaultTab.allCases) { tab in
-                    Text(tab.title).tag(tab)
+        VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    ForEach(PassVaultTab.allCases) { tab in
+                        Button(tab.title) {
+                            viewModel.selectedTab = tab
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 13, weight: viewModel.selectedTab == tab ? .semibold : .regular))
+                        .foregroundStyle(viewModel.selectedTab == tab ? Color.white : Color.secondary)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 5)
+                        .background(viewModel.selectedTab == tab ? Color.primary : Color.clear,
+                                    in: Capsule())
+                        .disabled(viewModel.busy)
+                    }
                 }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(maxWidth: 400)
 
-            Spacer()
+                Spacer()
 
-            HStack(spacing: 5) {
-                Image(systemName: viewModel.locked ? "lock.fill" : "lock.open.fill")
-                    .font(.caption)
-                Text(viewModel.needsSetup ? "尚未创建保险库" : (viewModel.locked ? "已锁定" : "已解锁"))
-                    .font(.caption)
-            }
-            .foregroundStyle(viewModel.locked ? Color.primary : Color.secondary)
+                HStack(spacing: 5) {
+                    Image(systemName: viewModel.locked ? "lock.fill" : "lock.open.fill")
+                        .font(.caption)
+                    Text(viewModel.needsSetup ? "尚未创建保险库" : (viewModel.locked ? "已锁定" : "已解锁"))
+                        .font(.caption)
+                }
+                .foregroundStyle(viewModel.locked ? Color.primary : Color.secondary)
 
-            if viewModel.busy {
-                ProgressView()
-                    .controlSize(.small)
+                if viewModel.busy {
+                    ProgressView()
+                        .controlSize(.small)
+                }
+                Button {
+                    Task { await viewModel.refresh() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .buttonStyle(.borderless)
+                .disabled(viewModel.busy || viewModel.needsSetup)
+                .accessibilityLabel("刷新")
+                .help("刷新")
             }
-            Button {
-                Task { await viewModel.refresh() }
-            } label: {
-                Image(systemName: "arrow.clockwise")
+
+            if viewModel.selectedTab == .vault && !viewModel.needsSetup {
+                HStack(spacing: 7) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("搜索标题、用户名、标签", text: $viewModel.query)
+                        .textFieldStyle(.plain)
+                        .onSubmit {
+                            Task { await viewModel.search(query: viewModel.query) }
+                        }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(Color(nsColor: .textBackgroundColor), in: Capsule())
+                .overlay(Capsule().stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5))
+                .frame(maxWidth: 520)
+                .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderless)
-            .disabled(viewModel.busy || viewModel.needsSetup)
-            .accessibilityLabel("刷新")
-            .help("刷新")
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.top, 10)
+        .padding(.bottom, viewModel.selectedTab == .vault && !viewModel.needsSetup ? 12 : 10)
     }
 
     private func messagePill(_ message: String) -> some View {
@@ -370,185 +398,219 @@ struct PassVaultRootView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            HStack(spacing: 0) {
-                itemListColumn
-                    .frame(width: 272)
-                Divider()
-                itemDetailColumn
+            HStack(alignment: .top, spacing: 16) {
+                entryGrid
+                detailPanel
+                    .frame(width: 302)
             }
+            .padding(16)
         }
     }
 
-    private var itemListColumn: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(.secondary)
-                TextField("搜索标题、用户名、标签", text: $viewModel.query)
-                    .textFieldStyle(.roundedBorder)
-                    .onSubmit {
-                        Task { await viewModel.search(query: viewModel.query) }
-                    }
-            }
-            .padding(10)
-
-            List(viewModel.items, selection: $viewModel.selectedID) { item in
-                HStack(spacing: 10) {
-                    PassVaultAvatar(title: item.title)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(item.title)
-                            .fontWeight(.medium)
-                            .lineLimit(1)
-                        Text(item.username ?? item.url ?? "")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
+    private var entryGrid: some View {
+        Group {
+            if viewModel.items.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "tray")
+                        .font(.system(size: 30))
+                        .foregroundStyle(.secondary)
+                    Text("暂无条目")
+                        .foregroundStyle(.secondary)
+                    Button("新增条目") { showingAddItem = true }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(viewModel.busy)
                 }
-                .padding(.vertical, 3)
-                .tag(item.id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: [
+                        GridItem(.flexible(), spacing: 10),
+                        GridItem(.flexible(), spacing: 10),
+                    ], spacing: 10) {
+                        ForEach(viewModel.items) { item in
+                            entryCard(item)
+                        }
+                    }
+                    .padding(.bottom, 4)
+                }
             }
-            .listStyle(.sidebar)
-
-            Text("\(viewModel.items.count) 个条目")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 7)
         }
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.55))
+        .frame(maxWidth: .infinity)
+    }
+
+    private func entryCard(_ item: ItemMetaDTO) -> some View {
+        let selected = viewModel.selectedID == item.id
+        return Button {
+            viewModel.selectedID = item.id
+            Task { await viewModel.select(id: item.id) }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                PassVaultAvatar(title: item.title, size: 34)
+                Text(item.title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(item.username ?? item.url ?? "—")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    ForEach(item.tags.prefix(2), id: \.self) { tag in
+                        Text(tag)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
+                    }
+                    Spacer()
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color(nsColor: .textBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: 12))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(selected ? Color.accentColor : Color(nsColor: .separatorColor).opacity(0.6),
+                            lineWidth: selected ? 2 : 0.5))
+            .shadow(color: selected ? Color.accentColor.opacity(0.15) : .clear, radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .disabled(viewModel.busy)
     }
 
     @ViewBuilder
-    private var itemDetailColumn: some View {
+    private var detailPanel: some View {
         if let detail = viewModel.detail {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    HStack(alignment: .top, spacing: 12) {
-                        PassVaultAvatar(title: detail.title, size: 44)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(detail.title)
-                                .font(.title2)
-                                .fontWeight(.semibold)
-                                .lineLimit(2)
-                            let subtitle = [detail.username, detail.url]
-                                .compactMap { $0 }
-                                .filter { !$0.isEmpty }
-                                .joined(separator: " · ")
-                            if !subtitle.isEmpty {
-                                Text(subtitle)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                        }
-                        Spacer()
-                        Button("锁定") {
-                            Task { await viewModel.lock() }
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(viewModel.busy)
+            VStack(alignment: .leading, spacing: 12) {
+                PassVaultAvatar(title: detail.title, size: 42)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(detail.title)
+                        .font(.system(size: 16, weight: .semibold))
+                        .lineLimit(2)
+                    let subtitle = [detail.username, detail.url]
+                        .compactMap { $0 }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: " · ")
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                            .textSelection(.enabled)
                     }
-
-                    if detail.username != nil || detail.url != nil
-                        || (detail.notes != nil && !detail.notes!.isEmpty)
-                        || !detail.tags.isEmpty {
-                        PassVaultCard {
-                            VStack(alignment: .leading, spacing: 9) {
-                                if let username = detail.username {
-                                    metaRow(icon: "person.fill", label: "用户名", value: username)
-                                }
-                                if let url = detail.url {
-                                    metaRow(icon: "link", label: "URL", value: url)
-                                }
-                                if let notes = detail.notes, !notes.isEmpty {
-                                    metaRow(icon: "note.text", label: "备注", value: notes)
-                                }
-                                if !detail.tags.isEmpty {
-                                    metaRow(icon: "tag.fill", label: "标签", value: detail.tags.joined(separator: ", "))
-                                }
-                            }
-                            .padding(14)
+                }
+                if let notes = detail.notes, !notes.isEmpty {
+                    Text(notes)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(4)
+                        .textSelection(.enabled)
+                }
+                if !detail.tags.isEmpty {
+                    HStack(spacing: 5) {
+                        ForEach(detail.tags, id: \.self) { tag in
+                            Text(tag)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color(nsColor: .controlBackgroundColor), in: Capsule())
                         }
                     }
+                }
 
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("字段")
-                                .font(.headline)
+                Divider()
+
+                HStack {
+                    Text("字段")
+                        .font(.headline)
+                    Spacer()
+                    Button("+ 新增字段") {
+                        setFieldRequest = PassVaultSetFieldRequest(existingName: nil)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(viewModel.busy)
+                }
+                if detail.fields.isEmpty {
+                    Text("尚未设置字段")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(detail.fields) { field in
+                        HStack(spacing: 8) {
+                            Image(systemName: "key.fill")
+                                .foregroundStyle(.secondary)
+                            Text(field.name)
+                                .font(.system(size: 13, weight: .medium))
+                            if field.sensitive {
+                                Text("敏感")
+                                    .font(.caption2)
+                                    .fontWeight(.semibold)
+                                    .foregroundStyle(.orange)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.orange.opacity(0.14), in: Capsule())
+                            }
                             Spacer()
-                            Button("+ 新增字段") {
-                                setFieldRequest = PassVaultSetFieldRequest(existingName: nil)
+                            Button("设值") {
+                                setFieldRequest = PassVaultSetFieldRequest(existingName: field.name)
                             }
                             .buttonStyle(.bordered)
                             .controlSize(.small)
                             .disabled(viewModel.busy)
-                        }
-                        if detail.fields.isEmpty {
-                            Text("尚未设置字段")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            ForEach(detail.fields) { field in
-                                HStack(spacing: 8) {
-                                    Image(systemName: "key.fill")
-                                        .foregroundStyle(.secondary)
-                                    Text(field.name)
-                                        .fontWeight(.medium)
-                                    if field.sensitive {
-                                        Text("敏感")
-                                            .font(.caption2)
-                                            .fontWeight(.semibold)
-                                            .foregroundStyle(.orange)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(Color.orange.opacity(0.14), in: Capsule())
-                                    }
-                                    Spacer()
-                                    Button("设值") {
-                                        setFieldRequest = PassVaultSetFieldRequest(existingName: field.name)
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                    .disabled(viewModel.busy)
-                                    Button("复制") {
-                                        Task { await viewModel.copyField(name: field.name) }
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
-                                    .disabled(viewModel.busy)
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .background(Color(nsColor: .controlBackgroundColor),
-                                            in: RoundedRectangle(cornerRadius: 8))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .stroke(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 0.5))
+                            Button("复制") {
+                                Task { await viewModel.copyField(name: field.name) }
                             }
-                        }
-                    }
-
-                    HStack(spacing: 8) {
-                        Button("新增条目") { showingAddItem = true }
                             .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
                             .disabled(viewModel.busy)
-                        Button("编辑元数据") { showingEditItem = true }
-                            .buttonStyle(.bordered)
-                            .disabled(viewModel.busy)
-                        Spacer()
-                        Button("删除条目", role: .destructive) { showingDeleteConfirm = true }
-                            .buttonStyle(.bordered)
-                            .disabled(viewModel.busy)
+                        }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .background(Color(nsColor: .controlBackgroundColor),
+                                    in: RoundedRectangle(cornerRadius: 9))
                     }
                 }
-                .padding(20)
-                .frame(maxWidth: 660, alignment: .leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Divider()
+
+                HStack(spacing: 8) {
+                    Button("新增条目") { showingAddItem = true }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(viewModel.busy)
+                    Button("编辑元数据") { showingEditItem = true }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(viewModel.busy)
+                }
+                HStack(spacing: 8) {
+                    Button("删除条目", role: .destructive) { showingDeleteConfirm = true }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(viewModel.busy)
+                    Spacer()
+                    Button("锁定") {
+                        Task { await viewModel.lock() }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(viewModel.busy)
+                }
             }
+            .padding(16)
+            .background(Color(nsColor: .textBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.06), radius: 10, y: 4)
         } else {
-            VStack(spacing: 12) {
+            VStack(spacing: 10) {
                 Image(systemName: "tray")
-                    .font(.system(size: 34))
+                    .font(.system(size: 30))
                     .foregroundStyle(.secondary)
                 Text("请选择条目")
                     .foregroundStyle(.secondary)
@@ -556,22 +618,13 @@ struct PassVaultRootView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(viewModel.busy)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, minHeight: 260)
+            .background(Color(nsColor: .textBackgroundColor),
+                        in: RoundedRectangle(cornerRadius: 14))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .stroke(Color(nsColor: .separatorColor).opacity(0.6), lineWidth: 0.5))
         }
-    }
-
-    private func metaRow(icon: String, label: String, value: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon)
-                .foregroundStyle(.secondary)
-                .frame(width: 20)
-            Text(label)
-                .foregroundStyle(.secondary)
-                .frame(width: 44, alignment: .leading)
-            Text(value)
-                .textSelection(.enabled)
-        }
-        .font(.callout)
     }
 
     // MARK: - 审计页签
