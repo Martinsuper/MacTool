@@ -1,6 +1,7 @@
 import AppKit
 import CryptoKit
 import Observation
+import PluginSDK
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -45,13 +46,18 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     var schedule = ClipboardPollPolicy()
     var lastPasteboardChange = -1
     let preferences = UserDefaults.standard
+    /// 标量设置同步层（宿主存储 ↔ UserDefaults，见 ClipboardSettingsSync）：
+    /// 激活时由进程入口注入 context.settings 后创建，未注入时全部设置仍走本地缺省。
+    var settingsSync: ClipboardSettingsSync?
     let pasteboard = NSPasteboard.general
     private let pasteActivation = PasteActivationWaiter()
 
     func boot() {
         preferences.register(defaults: [
             "historySize": 200, "clipboardCheckInterval": 0.15, "pasteByDefault": false,
-            "mactool.clipboard.pasteSequenceInterval": 0.6
+            "mactool.clipboard.pasteSequenceInterval": 0.6,
+            // 新用户默认只保留 30 天（注册默认值不覆盖用户显式设置，含选 0「按容量」）。
+            "mactool.clipboard.retention": 30
         ])
         if AppRuntime.shouldRunAppStartupSideEffects,
            preferences.object(forKey: "mactool.clipboard.types") == nil,
@@ -94,7 +100,24 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
         scheduleNextPoll(in: schedule.delay(at: now))
     }
 
+    /// 注入宿主设置存储并启动双向同步（激活时由 NativeFeatureInstance 调用）：
+    /// 先把 UserDefaults 既有显式值迁入存储，再镜像存储值回本地并开始监听两侧变化。
+    func attachSettings(_ access: any SettingsAccess) async {
+        guard let sync = try? ClipboardSettingsSync(access: access) else { return }
+        settingsSync?.stop()
+        settingsSync = sync
+        await sync.start(controller: self)
+    }
+
+    /// 存储值镜像进 UserDefaults 后回调：间隔与保留策略立即按新值生效。
+    func settingsDidChangeFromStore() {
+        refreshTimer()
+        applyRetention()
+    }
+
     func stop() {
+        settingsSync?.stop()
+        settingsSync = nil
         monitoring = false
         timer?.invalidate()
         timer = nil

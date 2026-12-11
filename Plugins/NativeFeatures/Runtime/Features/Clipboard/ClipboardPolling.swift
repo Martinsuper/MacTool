@@ -60,6 +60,7 @@ extension ClipboardController {
 
     /// Timer callback: detects a pasteboard change and re-arms the next poll.
     @objc private func pollPasteboard() {
+        Task { @MainActor [weak self] in await self?.settingsSync?.syncFromStoreThrottled() }
         capturePendingChange()
         scheduleNextPoll(in: schedule.delay(at: now))
     }

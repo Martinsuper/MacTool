@@ -1,5 +1,6 @@
 import Foundation
 @testable import MacTool
+import NativeFeatureContracts
 import PluginSDK
 import PluginUI
 import XCTest
@@ -169,6 +170,28 @@ final class PluginMenuBuilderTests: XCTestCase {
         XCTAssertEqual(decoded.pluginOrder, ["com.example.beta"])
         XCTAssertEqual(decoded.commandOrder, [:])
         XCTAssertTrue(decoded.hiddenPluginIDs.isEmpty)
+    }
+
+    func testClipboardManifestPassesValidation() throws {
+        let manifest = try NativeFeatureCatalog.manifest(for: .clipboard)
+        let issues = ManifestValidator.validateManifest(json: manifest.jsonRepresentation)
+        XCTAssertTrue(issues.isEmpty, "清单校验失败：\(issues)")
+    }
+
+    func testClipboardManifestDeclaresSettingsContribution() throws {
+        let manifest = try NativeFeatureCatalog.manifest(for: .clipboard)
+        XCTAssertEqual(manifest.contributions.settings.map(\.route), [NativeFeatureCatalog.clipboardSettingsRouteRaw])
+        let properties = manifest.contributions.settings.first?.schema.properties ?? [:]
+        for key in ["pauseRecording", "pasteByDefault", "checkInterval", "historySize", "retentionDays", "popupPosition"] {
+            XCTAssertNotNil(properties[key], "缺少声明字段：\(key)")
+        }
+        // 其余原生功能不声明设置贡献（仍走各自插件窗口）。
+        for kind in [NativeFeatureKind.screenshot, .launcher, .scroll] {
+            XCTAssertTrue(
+                try NativeFeatureCatalog.manifest(for: kind).contributions.settings.isEmpty,
+                "\(kind.rawValue) 不应声明设置贡献"
+            )
+        }
     }
 
     func testDeclarativeSettingsRouting() throws {

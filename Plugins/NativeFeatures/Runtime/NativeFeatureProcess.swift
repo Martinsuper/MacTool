@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import ExtensionTransport
 import NativeFeatureContracts
 import PluginSDK
@@ -18,6 +19,11 @@ public enum NativeFeatureProcess {
         }
         guard let kind = NativeFeatureKind(rawValue: raw),
               let manifest = try? NativeFeatureCatalog.manifest(for: kind) else { exit(2) }
+        if kind == .clipboard {
+            // 剪贴板历史为明文：进程级 umask 0077 使运行期新建的 WAL/SHM 等文件
+            // 默认 0600（SQLite 按 umask 建文件，启动后 chmod 只能修存量）。
+            _ = Darwin.umask(0o077)
+        }
         if CommandLine.arguments.contains("--print-manifest") {
             FileHandle.standardOutput.write(Data(StrictJSON.encode(manifest.jsonRepresentation)))
             return
@@ -72,6 +78,9 @@ private final class NativeFeatureInstance: PluginModule, NativePlugin {
             try Task.checkCancellation()
             let feature = controller.prepare(kind)
             self.feature = feature
+            if let clipboard = feature as? ClipboardController {
+                await clipboard.attachSettings(context.settings)
+            }
             if kind == .screenshot { EditorImageImportWarmup.warm() }
             feature.start()
         }
