@@ -36,6 +36,16 @@ char *pv_join_mesh(const char *vault_path, const char *code,
  * Caller owns it: release with pv_free_string. Returns "" if none. */
 char *pv_take_last_error(void);
 
+/* Run the pwb CLI in-process (same implementation as the standalone
+ * pwb binary). argv[0] is the program name ("pwb"); argv must hold
+ * argc NUL-terminated strings and stay valid for the call. Blocks
+ * until the subcommand finishes (daemon/mcp run until stopped);
+ * returns the CLI exit code. The plugin binary enters this mode only
+ * when launched through the bundled Resources/pwb launcher, which
+ * sets MACTOOL_PASSVAULT_PWB_MODE=1 and execs this binary — stdout
+ * stays reserved for command output / MCP JSON-RPC. */
+int pv_pwb_main(int argc, const char * const argv[]);
+
 void pv_close(PvHandle *handle);
 void pv_free_string(char *s);
 

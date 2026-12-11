@@ -6,7 +6,7 @@
 
 ## 1. 架构速览（先理解再动手）
 
-- 插件是独立 `.app` 进程（`MacToolPassVaultPlugin`），进程内经 C ABI（`Bridge/pv_ffi.h` → `libpv_ffi.a`）链接 Rust 核心 `pv-service`。**插件进程就是保险库的唯一持库进程**，同时在 Unix socket 上兼任 `pwbd` 守护进程，服务于包内 `pwb` 助手（MCP stdio server 与 CLI 都经此 socket 转发）。
+- 插件是独立 `.app` 进程（`MacToolPassVaultPlugin`），进程内经 C ABI（`Bridge/pv_ffi.h` → `libpv_ffi.a`）链接 Rust 核心 `pv-service`。**插件进程就是保险库的唯一持库进程**，同时在 Unix socket 上兼任 `pwbd` 守护进程，服务于包内 `pwb` 助手（MCP stdio server 与 CLI 都经此 socket 转发）。包内 `Resources/pwb` 自内部合并版起是 tiny 启动器：置 `MACTOOL_PASSVAULT_PWB_MODE=1` 后 exec 插件主二进制的 pwb 模式（Rust 核心全包仅链一份），路径与 argv 行为不变，agent 无感知。
 - 因此不存在"另外再起一个 daemon"这回事：MCP/CLI 可用的前提是 **MacTool 在运行、插件已激活、保险库已解锁**。
 - 数据目录（插件私有）：`~/Library/Application Support/MacTool-Data/plugins/com.mactool.feature.passvault/`，含 `vault.db`、`sync.json`（含 S3 密钥，0600，绝不进 git/日志）、`policy.json`、`approve.json`。
 - 旧版独立 PassVault 应用的数据在 `~/Library/Application Support/passvault/`。插件首次激活时单向复制（不移动、不覆盖）`vault.db` 等文件到插件目录。插件目录的库是安装插件后的权威库；不要再让新配置指向旧目录的库。

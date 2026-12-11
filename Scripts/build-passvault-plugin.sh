@@ -63,12 +63,11 @@ lipo -create \
 lipo -create \
   "$PASSVAULT_DIR/target/aarch64-apple-darwin/$CARGO_PROFILE/pwb" \
   "$PASSVAULT_DIR/target/x86_64-apple-darwin/$CARGO_PROFILE/pwb" \
-  -output "$LIB_DIR/pwb"
-chmod +x "$LIB_DIR/pwb"
+  -output "$LIB_DIR/pwb-rust"
 # 回归护栏：两个产物都应包含 opendal（sync-s3 启用标志），缺失说明 feature 没带上，
 # 打出的插件必然在 S3 中继/配对加入时失败，构建期直接拦下。
 # 注意不能用 grep -q：pipefail 下 strings 被 SIGPIPE 杀掉会误判失败，须计数后判断。
-for artifact in "$LIB_DIR/pwb" "$LIB_DIR/libpv_ffi.a"; do
+for artifact in "$LIB_DIR/pwb-rust" "$LIB_DIR/libpv_ffi.a"; do
   hits="$(strings "$artifact" | grep -c opendal || true)"
   if [ "$hits" -eq 0 ]; then
     echo "error: $artifact lacks sync-s3 support (no opendal strings); check the --features pv-pwb/sync-s3 flag" >&2
@@ -82,6 +81,13 @@ for artifact in "$LIB_DIR/pwb" "$LIB_DIR/libpv_ffi.a"; do
     exit 1
   fi
 done
+# 包内 pwb 改为 tiny 启动器（Plugins/PassVault/Launcher/pwb_launcher.c）：
+# Rust 核心只链进主二进制一份，启动器置环境标记后 exec 主二进制的
+# pwb 模式（pv_pwb_main），argv/PID/父进程全透传。Rust pwb 本体
+# （Lib/pwb-rust）仅供上方 sync-s3 护栏校验，不再进包。
+clang -O2 -arch arm64 -arch x86_64 -mmacosx-version-min=14.0 \
+  -o "$LIB_DIR/pwb" "$ROOT/Plugins/PassVault/Launcher/pwb_launcher.c"
+chmod +x "$LIB_DIR/pwb"
 cd "$ROOT"
 
 # --- Swift plugin app + plugin tool ----------------------------------------
@@ -108,6 +114,17 @@ fi
 mkdir -p "$source"
 app="$DERIVED/Build/Products/$CONFIG/$PRODUCT.app"
 ditto "$app" "$source/$PRODUCT.app"
+# strip 符号表减体积（实测两二进制合计约 −19 MB 未压缩）；
+# 发生在 package 打包签名之前，staging 副本不靠既有签名执行，
+# --print-manifest 跑的是构建产物原路径，不受影响。
+strip "$source/$PRODUCT.app/Contents/MacOS/$PRODUCT" \
+      "$source/$PRODUCT.app/Contents/Resources/pwb"
+# strip 使既有 ad-hoc 签名失效（arm64 直接 SIGKILL），必须立即重签
+# 并保留原 entitlements；Developer ID/公证流程后续在此换签名身份。
+codesign --force --deep --sign - \
+  --entitlements "$ROOT/Plugins/PassVault/Generated/MacToolPassVaultPlugin.entitlements" \
+  "$source/$PRODUCT.app"
+codesign --verify --deep "$source/$PRODUCT.app"
 "$app/Contents/MacOS/$PRODUCT" --print-manifest > "$source/manifest.json"
 "$TOOL" validate "$source"
 lipo "$app/Contents/MacOS/$PRODUCT" -verify_arch arm64
