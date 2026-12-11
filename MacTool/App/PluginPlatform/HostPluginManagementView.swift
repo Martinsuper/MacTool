@@ -161,7 +161,9 @@ struct HostPluginManagementView: View {
     private func content(_ descriptor: PluginManagementDescriptor) -> some View {
         let anchors = sectionAnchors(descriptor)
         if let scrollProxy, anchors.count > 1 {
-            HStack(spacing: 6) {
+            // 窄列时横向滚动而非挤压换行（双栏布局下管理列仅约 264pt）。
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
                 ForEach(anchors, id: \.anchor) { anchor in
                     Button(anchor.title) {
                         withAnimation { scrollProxy.scrollTo(anchor.anchor, anchor: .top) }
@@ -178,6 +180,7 @@ struct HostPluginManagementView: View {
                         Capsule().strokeBorder(Color(nsColor: .separatorColor).opacity(0.3), lineWidth: 0.5)
                     }
                     .controlSize(.small)
+                    }
                 }
             }
         }

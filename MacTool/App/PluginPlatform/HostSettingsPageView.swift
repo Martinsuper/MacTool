@@ -141,7 +141,7 @@ struct HostSettingsPageView: View {
         } detail: {
             detail
         }
-        .frame(minWidth: 680, minHeight: 440)
+        .frame(minWidth: 860, minHeight: 440)
         .task { await load() }
         // 窗口常驻复用、重开不换内容视图：显形时重载条目（补齐开窗后才登记的插件）。
         .onAppear { Task { await load() } }
@@ -240,32 +240,69 @@ struct HostSettingsPageView: View {
             Divider()
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
-                        ForEach(entry.contributions, id: \.route) { contribution in
-                            SettingsDesignSectionCard(title: contribution.title) {
-                                HostSettingsFormSection(
-                                    platform: platform, pluginID: entry.pluginID,
-                                    contribution: contribution
-                                )
-                            }
-                        }
-                        if let managementCommandID = entry.managementCommandID {
-                            HostPluginManagementView(
-                                platform: platform, pluginID: entry.pluginID,
-                                commandID: managementCommandID,
-                                isAvailable: isAvailable,
-                                scrollProxy: proxy
-                            )
-                            // 按插件身份隔离状态：否则切 tab 时 @State 描述会残留上一个插件的。
-                            .id(entry.pluginID)
-                        }
-                    }
-                    .padding(SettingsDesignMetrics.pagePadding)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    detailColumns(entry: entry, proxy: proxy)
+                        .padding(SettingsDesignMetrics.pagePadding)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    /// 详情双栏布局（卡片网格）：宽度足够时表单与插件管理并排，窄时单栏。
+    /// 两列各设最小 260pt 理想宽，使 ViewThatFits 在详情可用宽度不足时回退单栏。
+    @ViewBuilder
+    private func detailColumns(entry: HostSettingsEntry, proxy: ScrollViewProxy) -> some View {
+        let hasForm = !entry.contributions.isEmpty
+        let hasManagement = entry.managementCommandID != nil
+        if hasForm, hasManagement {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: SettingsDesignMetrics.sectionSpacing) {
+                    formColumn(entry: entry)
+                    managementColumn(entry: entry, proxy: proxy)
+                        .frame(width: 264, alignment: .leading)
+                }
+                VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
+                    formColumn(entry: entry)
+                    managementColumn(entry: entry, proxy: proxy)
+                }
+            }
+        } else if hasForm {
+            formColumn(entry: entry)
+        } else if hasManagement {
+            managementColumn(entry: entry, proxy: proxy)
+        }
+    }
+
+    /// 表单列：各设置贡献一张分节卡。
+    @ViewBuilder
+    private func formColumn(entry: HostSettingsEntry) -> some View {
+        VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
+            ForEach(entry.contributions, id: \.route) { contribution in
+                SettingsDesignSectionCard(title: contribution.title) {
+                    HostSettingsFormSection(
+                        platform: platform, pluginID: entry.pluginID,
+                        contribution: contribution
+                    )
+                }
+            }
+        }
+        .frame(minWidth: 240, idealWidth: 240, maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// 插件管理列（状态/操作/快捷键/列表分区）。
+    @ViewBuilder
+    private func managementColumn(entry: HostSettingsEntry, proxy: ScrollViewProxy) -> some View {
+        if let managementCommandID = entry.managementCommandID {
+            HostPluginManagementView(
+                platform: platform, pluginID: entry.pluginID,
+                commandID: managementCommandID,
+                isAvailable: commandAvailablePluginIDs.contains(entry.pluginID),
+                scrollProxy: proxy
+            )
+            // 按插件身份隔离状态：否则切 tab 时 @State 描述会残留上一个插件的。
+            .id(entry.pluginID)
+        }
     }
 
     /// 固定页头：图标瓦片 + 名称 + 版本副题（插件 ID 收进悬停提示）；
@@ -422,7 +459,7 @@ enum HostSettingsPageWindow {
             rootView: HostSettingsPageView(platform: platform, selectionModel: selectionModel)
         )
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 800, height: 540),
+            contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false

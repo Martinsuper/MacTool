@@ -18,17 +18,17 @@ public enum SettingsDesignMetrics {
     /// 分组卡片之间的垂直间距。
     public static let sectionSpacing: CGFloat = 12
     /// 卡片圆角半径。
-    public static let cardRadius: CGFloat = 8
+    public static let cardRadius: CGFloat = 10
     /// 卡片横向内边距。
     public static let cardPaddingHorizontal: CGFloat = 12
     /// 卡片纵向内边距。
-    public static let cardPaddingVertical: CGFloat = 10
+    public static let cardPaddingVertical: CGFloat = 8
     /// 卡片内行间距。
     public static let rowSpacing: CGFloat = 6
     /// 页头图标瓦片尺寸。
     public static let headerIconSize: CGFloat = 28
     /// 表单标签列宽：左对齐固定宽，使各行控件左边缘对齐。
-    public static let labelColumnWidth: CGFloat = 160
+    public static let labelColumnWidth: CGFloat = 140
 }
 
 /// 分节标题：11pt 半粗、次级色、大写追踪（中文不受大写变换影响，仅拉开字距）。
@@ -247,11 +247,11 @@ public struct SettingsDesignStatCard: View {
                     .foregroundStyle(.secondary)
             }
             Text(value)
-                .font(.callout.weight(.semibold))
+                .font(.system(size: 15, weight: .semibold))
                 .lineLimit(1)
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             Color(nsColor: .controlBackgroundColor).opacity(0.85),
