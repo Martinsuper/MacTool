@@ -14,3 +14,5 @@
 数据：插件数据目录 `~/Library/Application Support/MacTool-Data/plugins/com.mactool.feature.passvault/`；旧版独立保险库位于 `~/Library/Application Support/passvault/`，首次激活仅复制不移动（含 vault.db、policy.json、sync.json、approve.json）。
 
 当前状态：SwiftUI 主窗口已实现（保险库列表/详情/字段复制与设值、新增与编辑、审计、待确认远程批准、同步状态与设备授权、设置页 MCP 配置、首次建库与配对加入）；同步中继更新（relay_update）UI 未做。宿主命令的远程错误经 performForHost 映射为 invalidState 并保留原文。
+
+Agent 安装、使用与排障（下载校验、宿主安装、源码构建、MCP 配置、工具红线）见 [AGENT-GUIDE.md](AGENT-GUIDE.md)。
