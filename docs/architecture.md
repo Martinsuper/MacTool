@@ -318,7 +318,7 @@ PR / main 检查工作流执行固定版本 SwiftLint / SwiftFormat、脚本语�
 | SQLite 在 MainActor 同步执行 | 大库搜索、迁移和归档可能阻塞 UI | 根据基准将数据库连接迁入独立串行执行域，向 UI 返回快照 | 部分完成：`SQLiteDatabase` 改串行队列 confined（同步 API 不变）；搜索/刷新快照/采集写库/保留清理/导入导出改 async 热路径（带代次的搜索、串行采集在飞标记）；全量 actor 化与生命周期协议 async 化仍待后续 |
 | 单例与具体 Controller 相互定位 | 功能和共享层存在双向耦合，隔离测试成本上升 | 在新增代码中注入权限、存储、输出与窗口能力，逐步收窄全局依赖 | 部分完成：两处应用级 `shared` IUO 改可选；`Feature` 新增能力协议（主动作/工具菜单/设置视图/输入监听上报/诊断字节/UI 测试钩子），设置壳与权限面不再字面引用具体控制器 |
 | 模块边界由目录约定维持 | 编译器不限制跨功能访问 | 先明确接口；在复用、构建耗时或测试需求出现后再评估独立 Target / Package | 部分完成：四插件改为同源运行时按编译条件隔离的四个 Target（产物仅含自身 Feature，`Scripts/build-native-plugins.sh` 符号断言 + `Scripts/feature-file-guards.py` 守卫校验入 CI）；真·多库拆分（Shared 库公开化）待演进 |
-| 平台库语言模式停留在 Swift 5 | 并发错误靠约定而非编译器 | 逐 Target 迁 Swift 6 | 六个平台库 + 宿主 App 已迁 Swift 6（`ExtensionTransport` 因跨 actor 发送非 Sendable 实例待专项迁移，保持 Swift 5，见 project.yml 注记） |
+| 平台库语言模式停留在 Swift 5 | 并发错误靠约定而非编译器 | 逐 Target 迁 Swift 6 | **已完成**：全部 Target（平台库、宿主、原生运行时、插件与测试）均为 Swift 6；`ExtensionTransport` 会话容器已由 actor 改 `@MainActor` 类消除跨域传递，截图域跨隔离传递以不可变盒子/锁等值迁移 |
 | 插件包签名为开发模式未签名 | 不能证明发布者身份 | Ed25519 真实签名 + 宿主 release 强制验签 | 代码已落地（`PackageSigning` + 环境/构建设置注入 + 往返测试），待在 production secrets 中配置密钥对（见[发布就绪报告](release-readiness.md) L1） |
 
 ## 10. 维护与相关资料
