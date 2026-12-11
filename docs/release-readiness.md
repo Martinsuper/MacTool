@@ -3,6 +3,7 @@
 > 对应任务：[插件平台开发任务拆解](plugin-implementation-tasks.md) T60「完成发布检查与文档同步」
 > 执行分支：`codex/plugin-platform-development`（未切换、未提交、未推送）
 > 本波次约束：单任务文档与检查脚本；未运行 `xcodegen generate` 或 `xcodebuild`，完整构建与全量测试由父终端 `t3v` 执行。本报告不宣称已发布：生产签名、公证与真实发布渠道均不在本机执行范围内，相关项如实记为待办（见第 3 节）。
+> 2026-12-11 复核：下表 L6、L7、L9、L10 已关闭（凭据清除已真实实现、工作流输出通道已通、CI 已含工具测试、HEAD 已至 v2.0.6 并发布）；L1 代码通道已落地（Ed25519 真实签名/验签，待配置密钥）；第 1、2 节为 v1.1.1 时点实跑记录，仅作历史证据，不代表当前工作树状态。
 
 ## 1 发布检查实跑记录（本波次实际执行）
 
@@ -41,16 +42,16 @@
 
 | 编号 | 限制 | 当前口径与证据 | 影响 | 后续接入点 |
 | --- | --- | --- | --- | --- |
-| L1 | 插件包真实签名生成与验签 | 默认签名闭包恒返回未签名；默认验签器恒拒绝并报「未配置签名验证器」；验收全程为确定性假签名 | CLI 打出的包只能以开发模式证明完整性自洽，不能证明发布者身份；真实签名包在默认 CLI 下 `verify` 将失败 | 装配方注入签名闭包与验签器（`MacToolPluginTool/PackageToolCore.swift` 默认装配、`PackageToolTypes.swift` 的 `UnconfiguredPackageSignatureVerifier`）；指南第 1、7 节已标注待接入 |
+| L1 | 插件包真实签名生成与验签 | **实现已落地（2026-12-11），密钥待配置**：Ed25519 签名/验签由 `PluginKernel/Packages/PackageSigning.swift` 真实实现（`PackageSigning.signer/verifier`）；打包工具经环境变量 `MACTOOL_PLUGIN_SIGNING_KEY_HEX` 注入私钥签名、`MACTOOL_PLUGIN_PUBLIC_KEY_HEX` 注入验签器；宿主在 Info.plist 注入 `MacToolPluginPublicKey`（构建设置 `MACTOOL_PLUGIN_PUBLIC_KEY_HEX`）后自动切换 release 强制验签，未注入保持 development。密钥对生成：`Scripts/generate-plugin-signing-key.swift`；发布流水线已透传可选 secrets | 代码通道已通：配置两项 secret 后打包即签名、宿主强制验签；未配置时维持现状（未签名 + 开发模式诊断），不冒充已签名。`PackageToolCommandTests.testEd25519SignedPackageVerifiesAndTamperFails` 覆盖往返/错钥/篡改 | 在仓库 production 环境配置 `MACTOOL_PLUGIN_SIGNING_KEY_HEX` 与 `MACTOOL_PLUGIN_PUBLIC_KEY_HEX`（用生成脚本一次性生成） |
 | L2 | 生产 App 签名与公证凭据 | `production` 环境 5 项密钥名称全部缺失（第 1 节实测退出码 `1`） | 只能走免证书（ad-hoc、未公证）分发；Developer ID + 公证路径当前不可用 | 在仓库 `Settings → Environments → production` 配置 5 项密钥后，经 `.github/workflows/release.yml` 的 `developer-id` 路径或 `./make-dmg.sh --production` 执行（见 README「打包与发布」节） |
 | L3 | 真实服务账户验收（20 项 Provider） | 目录与测试只含假端点（`.invalid`/localhost）、假账户与假传输；真实调用一律经注入缝隙，测试默认假后端 | 17 项扩展 Provider 与首批 3 项的线上兼容性、真实凭据形态均未证 | 逐 Provider 以测试账户执行真实验收（任务 T55 验收范围）；夹具口径见 `ProviderCatalog.swift` 的 `TestAccountFixtureGuide` 与兼容矩阵第 4 节 |
 | L4 | TCC 与真实系统人工验收 | 屏幕录制、输入监控、真实热键注册、真实菜单点击与窗口呈现、真实应用激活六项均未在本机执行 | 模拟权限通过只证明降级逻辑，真实授权流程、真实采集与真实事件改写未证 | 隔离测试账户人工走查（[业务回归报告](business-regression-report.md) 第 4 节逐项步骤） |
 | L5 | 原生插件重建装配（`dev` 工具） | CLI 默认原生重建器恒拒绝，类别 `unconfigured` | `dev` 对 `inProcess` 形态在当前 CLI 装配下必失败，工具明确拒绝不冒充已重建宿主 | 宿主侧装配真实重建（构建并重启开发宿主）后经协议注入 `DevNativeRebuilding` 实现（替换 `MacToolPluginTool/DevSessionProduction.swift` 的未配置实现）；指南第 9 节 |
-| L6 | 生产插件凭据清除设施 | 生产装配的凭据清除缝隙恒以 `invalidState` 结构化拒绝（「设施尚未在生产组装中注册，拒绝冒充已清除」） | 管理页「清除数据并卸载」在生产环境当前必然失败（诚实拒绝，非假成功）；设置清除为真实实现 | 凭据设施接入后按 `PluginCredentialPurgeSeam` 协议注册生产实现（替换点：`MacTool/App/PluginPlatform/ManagementPageHandler.swift` 的 `ManagementPageCredentialPurge`） |
-| L7 | 生产命令执行面与工作流输出通道 | 宿主命令入口经 `PluginPlatformActivator.executeCommand(pluginID:commandID:)` 分发，生产激活器未实现该面、缺省实现以 `dependencyUnavailable` 拒绝；工作流节点执行适配器在激活与路径调用后仍以 `dependencyUnavailable` 表达输出通道未接入 | 声明式工作流的端到端真实执行尚未打通；经菜单命令入口的执行在真实链接线前被结构化拒绝（激活仍真实发生） | 命令路由补齐 JSONValue 参数/输出通道后替换适配器内部（缺省实现出处：`MacTool/PluginKernel/Management/PluginPlatformHostTypes.swift` 第 128–140 行；适配器诚实边界：`MacTool/App/PluginPlatform/WorkflowExecution.swift` 文件头） |
+| L6 | 生产插件凭据清除设施 | **已关闭（2026-12-11 复核）**：`ManagementPageHandler.swift` 的 `ManagementPageCredentialPurge` 已改为真实实现，调用 `KeychainPluginCredentialVault().purgeCredentials(for:)` 清除钥匙串凭据；设置清除同样为真实实现 | 已解除：管理页「清除数据并卸载」在生产环境可真实清除凭据 | 无 |
+| L7 | 生产命令执行面与工作流输出通道 | **已关闭（2026-12-11 复核）**：生产激活器已实现带结果的 `executeCommand(pluginID:commandID:input:options:)`（原生/进程经命令路由、声明式经工作流执行器），`HostWorkflowNodeExecutor` 直接返回其 JSONValue 输出；已有真实输出测试（`ProductionPluginPlatformTests.testWorkflowNodeForwardsParamsAndReturnsRealOutput` 等）。旧注释与本行原口径已同步修正 | 已解除：声明式工作流可端到端返回真实输出。剩余仅协议缺省实现对未重写激活器的兼容拒绝（生产装配不受影响） | 无 |
 | L8 | 空闲 CPU / RSS 数值阈值 | 未采样：以计数归零（任务/租约/流/存储全零）为通过门槛，CPU/RSS 无数值结论 | 不得宣称任何 CPU 或常驻内存数值达标 | 父终端以系统工具采样后回填定标（[性能与资源预算基线](performance-budget.md) B11 与第 4、5 节） |
-| L9 | CI 未覆盖工具测试目标 | `check.yml` 只运行 `MacToolCoreTests` 与 `MacToolPlatformTests`，无 `MacToolPluginToolTests` 步骤；工具 42/42 为父终端本机运行结论 | 工具回归在 CI 上无门禁，仅靠本地/父终端复跑 | 配置侧修改 `check.yml` 增设工具测试步骤（本波次禁改配置，仅登记） |
-| L10 | 当前工作树未提交、未打标 | HEAD 仍为 `aa64925`（tag `v1.1.1`）；插件平台全部代码处于未提交工作树 | 不得宣称当前工作树已发布或已被 tag 覆盖；`--require-tag` 的通过只针对 HEAD 提交 | 由父终端决定提交范围与后续打标（本波次禁提交、禁推送） |
+| L9 | CI 未覆盖工具测试目标 | **已关闭（2026-12-11 复核）**：`check.yml` 已增设 `MacToolPluginTool` scheme 的 `MacToolPluginToolTests` 测试步骤；同批另增插件 Target 同构校验（`Scripts/check-plugin-target-parity.py`）与 x86_64 编译切片验证 | 已解除：工具回归进入 CI 门禁 | 无 |
+| L10 | 当前工作树未提交、未打标 | **已关闭（2026-12-11 复核）**：HEAD 为 `748a331`（v2.0.6，Build 17），插件平台代码已随 2.0.x 系列发布；当前工作树另有一批设置页统一化改动未提交，发布前仍须先提交并打标 | 历史项已解除；未提交改动不得宣称已随 v2.0.6 发布 | 提交在途改动后按版本流程打标 |
 | L11 | 设计文档早期示例已被实际行为 supersede | [开发与测试规范](plugin-development.md) 第 9 节仍为设计期命令写法（如 `--template process-swift`、`test . --suite …`、单文件包名），其开篇与 SDK 协议开篇仍为目标规范口径；[架构设计](architecture.md) 为 `aa64925` 基线快照（目标三 Target、无插件机制口径） | 只读设计文档会误判当前工具面与工程形态 | 以[插件开发者指南](plugin-developer-guide.md)（实际命令面）、[兼容矩阵](compatibility-matrix.md)（常量）与代码为准；设计文档口径本波次按约束不改写，后续修订轮次再同步 |
 | L12 | 外部包 x86_64 入口未真实执行 | 验收夹具中 `macos-x86_64` 入口为占位字节，本机 arm64 宿主仅真实执行 arm64 入口（全部声明入口仍须通过完整性登记核验） | Intel 上的真实进程握手/执行证据缺失 | 在 Intel 机器或 CI 通用构建后执行对应入口（[端到端验收报告](plugin-acceptance-report.md)「已知覆盖限制」节） |
 | L13 | Swift 模板仅为入口桩 | 模板只含模块名/入口符号两常量与入口函数，不含业务 `PluginModule`/`CommandHandler` | 用模板验证通过不等于插件可运行，真实原生插件须按 SDK 实现并与宿主共同构建 | 开发者按 SDK 补齐实现（指南第 3.1 节诚实边界） |

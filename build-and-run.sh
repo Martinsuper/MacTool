@@ -74,6 +74,7 @@ step "编译 ${CONFIG}（日志: ${BUILD_LOG}）"
 if ! xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration "$CONFIG" \
   -destination 'platform=macOS' -derivedDataPath "$DERIVED_DATA" \
   CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$SIGNING_IDENTITY" DEVELOPMENT_TEAM="$SIGNING_TEAM" \
+  "MACTOOL_PLUGIN_PUBLIC_KEY_HEX=${MACTOOL_PLUGIN_PUBLIC_KEY_HEX:-}" \
   CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES build > "$BUILD_LOG" 2>&1; then
   # 只回显真正的错误行，避免刷屏
   grep -E "(error:|BUILD FAILED)" "$BUILD_LOG" | head -40 >&2 || tail -80 "$BUILD_LOG" >&2

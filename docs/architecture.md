@@ -2,10 +2,21 @@
 
 # MacTool 架构设计
 
-> 文档日期：2026-12-09  
-> 代码基线：`aa64925`（`chore(release): prepare MacTool v1.1.1`）  
-> 工程版本：1.1.1，Build 10  
+> 文档日期：2026-12-09（2026-12-11 刷新基线与布局）
+> 代码基线：`748a331`（`chore(release): bump MacTool to 2.0.6`）
+> 工程版本：2.0.6，Build 17
 > 范围：当前仓库已实现的架构；演进建议单列，不代表已完成。
+
+## 0. 当前架构速览（v2.0.6）
+
+生产形态是"干净宿主 + 独立进程插件"，与第 2 节的单体图不同，阅读旧正文时以本节为准：
+
+- **宿主 `MacTool`** 只链接平台库（`PluginKernel`、`PluginSDK`、`PlatformServices`、`ExtensionTransport`、`CoreTypes`、`ServiceContracts`、`PluginUI`），负责插件安装/启停/更新事务、统一设置页（插件管理、权限、宿主设置、状态菜单定制）、诊断与命令路由；不链接任何业务 Feature 实现，不启动剪贴板/输入监听。
+- **原生功能插件**（剪贴板、截图、启动器、滚动）是四个独立签名的 `.app`，共用 `Plugins/NativeFeatures/Runtime` 经 `NativeFeatureProcess` 按 `MacToolFeatureID` 装配单个 Feature 后以子进程运行，数据隔离在 `MacTool-Data/plugins/<pluginID>/`。已知结构问题：四插件当前全量链接同一运行时后仅装配其一，体积几乎相同——拆分进度见第 9 节。
+- **平台测试面**：`MacToolPlatformTests`（平台库独立测试）、`MacToolCoreTests`（宿主核心测试，经 TEST_HOST 加载）、`NativeFeatureRuntimeTests`（原生运行时测试，经全量功能测试宿主加载）、`MacToolPluginToolTests`（打包工具），CI 三套件均已覆盖（见 `.github/workflows/check.yml`）。
+- **签名现状**：默认 ad-hoc 分发；插件包验签仍为 development 模式（未签名只记诊断），真实签名/公证通道待凭据接入（见[发布就绪报告](release-readiness.md) L1/L2）。
+
+第 1 节起的正文是 v1.1.1 单体时代的设计快照，业务概念（采集、去重、投递、编辑链路）仍有效，但路径、入口与部署形态以本节和原生插件文档为准。
 
 ## 1. 系统定位与设计约束
 
@@ -55,30 +66,47 @@ flowchart TB
 ### 2.1 源码与工程布局
 
 ```text
-MacTool/
-├── App/                       入口、生命周期、统一设置、Feature 协议
-│   └── Settings/              设置导航、概览、权限等页面
-├── Shared/                    全局热键、权限、凭据、诊断、单实例
-│   └── UI/                    通用设置组件、品牌样式、应用通知
-└── Features/
-    ├── Clipboard/             剪贴板采集、存储、搜索、粘贴与界面
-    ├── Scroll/                输入监听、滚动投递、规则与设置
-    ├── Launcher/              应用目标、热键、启动与隐藏
-    └── Screenshot/
-        ├── Capture/           冻结快照、窗口检测、选区浮层
-        ├── Editor/            AppKit 编辑器、标注、长截图、美化
-        ├── Import/            图片后台解码、预览、内存预算、Finder 批量钉图
-        ├── OCR/               OCR、翻译及结果面板
-        ├── Upload/            上传适配器、签名、进度与配置桥接
-        ├── Support/           截图偏好、编码、文件名、输出等支持能力
-        ├── UI/                截图专用 UI
-        └── Utilities/         截止时间与主 RunLoop 调度等工具
-MacToolCoreTests/              核心逻辑及部分 AppKit 集成测试
+MacTool/                       平台库（静态库 Target，见 project.yml）
+├── App/                       宿主入口、AppDelegate、统一设置宿主页面
+│   └── PluginPlatform/        插件管理/权限/设置页、声明式 UI、状态栏渲染
+├── CoreTypes/                 JSON 值/模式、标识符等基础类型
+├── ServiceContracts/          能力服务契约
+├── PluginSDK/                 插件清单、协议、公开 SDK
+├── PluginKernel/              目录、生命周期、命令路由、更新事务
+├── PlatformServices/          系统能力后端（文件/网络/应用/剪贴板等）
+├── ExtensionTransport/        宿主↔插件进程传输
+├── PluginUI/                  声明式设置表单、管理页模型、设置设计系统
+├── FeaturePlugins/            示例/内置声明式功能插件（非生产宿主业务）
+└── ProviderPlugins/           Provider 目录与契约实现
+Plugins/NativeFeatures/
+├── Contracts/                 四功能插件清单契约
+├── Runner/                    插件进程入口（按 MacToolFeatureID 分发）
+└── Runtime/
+    ├── Shared/                全局热键、权限、凭据、诊断、单实例、通用 UI
+    ├── Settings/              功能设置桥接
+    └── Features/
+        ├── Clipboard/         采集、存储（SQLite FTS5）、搜索、粘贴与界面
+        ├── Scroll/            输入监听、滚动投递、规则与设置
+        ├── Launcher/          应用目标、热键、启动与隐藏
+        └── Screenshot/
+            ├── Capture/       冻结快照、窗口检测、选区浮层
+            ├── Editor/        AppKit 编辑器、标注、长截图、美化
+            ├── Import/          图片后台解码、预览、内存预算、Finder 批量钉图
+            ├── OCR/             OCR、翻译及结果面板
+            ├── Upload/          上传适配器、签名、进度与历史
+            ├── Support/         截图偏好、编码、文件名、输出等支持能力
+            ├── Utilities/       截止时间与主 RunLoop 调度等工具
+            └── UI/              截图专用 UI
+Plugins/PassVault/             密码库插件（含 Rust pv_ffi + pwb 助手）
+Plugins/VoiceInput/            语音输入插件
+MacToolCoreTests/              宿主核心与平台测试（Platform/ 子集独立成测试 Target）
+MacToolNativeFeatureTests/     原生运行时测试（经全量功能测试宿主）
+VoiceInputPlatformTests/       语音输入平台测试
 MacToolUITests/                设置、剪贴板、导入、OCR / 上传等交互测试
-Scripts/                      发布预检、签名、基准及 UI smoke 脚本
-project.yml                   XcodeGen 工程配置源
-.github/workflows/            检查与发布工作流
-docs/                         架构、性能、验收与发布文档
+Scripts/                       发布预检、签名、插件构建、清理与校验脚本
+project.yml                    XcodeGen 工程配置源
+.github/workflows/             检查与发布工作流
+docs/                          架构、性能、验收与发布文档
 ```
 
 工程包含 `MacTool` 应用、`MacToolCoreTests` 宿主单元测试和 `MacToolUITests` UI 测试三个 Target。`MacToolCoreTests` 通过 `TEST_HOST` / `BUNDLE_LOADER` 加载应用，并非独立的 Core 库。

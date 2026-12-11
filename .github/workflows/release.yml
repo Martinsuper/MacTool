@@ -25,7 +25,7 @@ jobs:
     environment: production
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       # 发布前先校验 tag 与 project.yml 版本一致，避免构建完成后才失败。
       # 支持 semver 预发布段：v1.1.0-beta.1 对应 MARKETING_VERSION 1.1.0-beta.1。
@@ -52,6 +52,12 @@ jobs:
           exit "$missing"
 
       - name: Build universal release
+        env:
+          # 可选发布者签名密钥对（未配置时插件未签名、宿主开发模式，向后兼容）：
+          # 私钥种子在打包时经工具环境变量注入签名闭包；公钥在构建宿主时
+          # 写入 Info.plist 使宿主强制 release 验签。生成：Scripts/generate-plugin-signing-key.swift
+          MACTOOL_PLUGIN_SIGNING_KEY_HEX: ${{ secrets.MACTOOL_PLUGIN_SIGNING_KEY_HEX }}
+          MACTOOL_PLUGIN_PUBLIC_KEY_HEX: ${{ secrets.MACTOOL_PLUGIN_PUBLIC_KEY_HEX }}
         run: |
           set -euo pipefail
           xcodebuild -version
@@ -67,6 +73,7 @@ jobs:
           xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Release \
             -destination 'platform=macOS' -derivedDataPath ./DerivedDataRelease \
             ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGN_STYLE=Manual \
+            "MACTOOL_PLUGIN_PUBLIC_KEY_HEX=${MACTOOL_PLUGIN_PUBLIC_KEY_HEX}" \
             CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES build
           app=DerivedDataRelease/Build/Products/Release/MacTool.app
           Scripts/check-clean-host.sh "$app"
@@ -112,7 +119,7 @@ jobs:
           export MACTOOL_SIGNING_IDENTITY
           ./make-dmg.sh --production
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: MacTool-${{ env.RELEASE_SIGNING }}
           if-no-files-found: error

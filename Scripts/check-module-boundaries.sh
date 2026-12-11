@@ -57,6 +57,10 @@ EXPECTED_DEPS = {
   "MacTool" => %w[PluginKernel PluginSDK PlatformServices ExtensionTransport CoreTypes ServiceContracts PluginUI],
   "NativeFeatureContracts" => ["PluginSDK"],
   "NativeFeatureRuntime" => %w[PluginSDK PluginUI ExtensionTransport NativeFeatureContracts],
+  "NativeFeatureClipboardRuntime" => %w[PluginSDK PluginUI ExtensionTransport NativeFeatureContracts],
+  "NativeFeatureScreenshotRuntime" => %w[PluginSDK PluginUI ExtensionTransport NativeFeatureContracts],
+  "NativeFeatureLauncherRuntime" => %w[PluginSDK PluginUI ExtensionTransport NativeFeatureContracts],
+  "NativeFeatureScrollRuntime" => %w[PluginSDK PluginUI ExtensionTransport NativeFeatureContracts],
   "CoreTypes" => [],
   "ServiceContracts" => ["CoreTypes"],
   "PluginSDK" => ["ServiceContracts", "CoreTypes"],
@@ -212,7 +216,7 @@ def check_sources(base)
     end
   end
   host_dir = File.join(base, "MacTool", "App")
-  forbidden = %w[FeaturePlugins ProviderPlugins NativeFeatureRuntime NativeFeatureContracts]
+  forbidden = %w[FeaturePlugins ProviderPlugins NativeFeatureRuntime NativeFeatureClipboardRuntime NativeFeatureScreenshotRuntime NativeFeatureLauncherRuntime NativeFeatureScrollRuntime NativeFeatureContracts]
   scan_imports(host_dir).each do |imp|
     errors << "边界错误：空宿主不得导入业务模块 #{imp}" if forbidden.include?(imp)
   end
