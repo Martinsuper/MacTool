@@ -373,14 +373,39 @@ public final class ExternalPluginLifecycleCoordinator {
         guard record.phase == .active, let session = record.session,
             let generation = record.generation else {
             if record.phase == .dormant { return nil }
+            // 停用回收中会话已断线清空（stopping 且无会话）：落回 dormant
+            // 幂等返回，避免残留阶段使后续停用/卸载被永久拒绝。
+            if record.phase == .stopping, record.session == nil {
+                record.phase = .dormant
+                return nil
+            }
             throw Self.invalidState(
                 "当前阶段 \(record.phase.rawValue) 不允许停用", pluginID: pluginID
             )
         }
         record.phase = .stopping
-        let summary = try await session.deactivate(
-            generation: generation.token, reason: reason
-        )
+        let summary: ExternalDeactivationSummary
+        do {
+            summary = try await session.deactivate(
+                generation: generation.token, reason: reason
+            )
+        } catch {
+            // 停用失败（如 RPC 超时/断线/插件侧拒绝）：旧代次在途操作
+            // 仍须失效收敛，会话强制回收并落回 dormant 后原样抛出，
+            // 保证重试停用/卸载可达，不永久卡在 stopping。
+            operations.invalidateGeneration(
+                generation.token, reason: "外部插件已停用（\(reason.rawValue)）"
+            )
+            await notifyGenerationInvalidated(
+                pluginID: pluginID, reason: "外部插件已停用（\(reason.rawValue)）"
+            )
+            await session.terminate(gracePeriodMs: deactivateGracePeriodMs)
+            record.session = nil
+            record.bindings = nil
+            record.phase = .dormant
+            record.failureMessage = String(describing: error)
+            throw error
+        }
         // 旧代次全部未终结操作提交 staleGeneration 终态（迟到结果丢弃；
         // 含暂存代次的在途操作由代次失效观察者一并收敛）。
         operations.invalidateGeneration(

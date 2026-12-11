@@ -510,7 +510,14 @@ final class ProductionPluginManagementPageHandler:
             throw PluginError.invalidState("内置插件可停用，不能独立卸载")
         }
         if await host.activatedPluginIDs().contains(pluginID) {
-            try await host.deactivatePlugin(pluginID: pluginID, reason: .disabled)
+            do {
+                try await host.deactivatePlugin(pluginID: pluginID, reason: .disabled)
+            } catch {
+                // 优雅停用失败后宿主已强制回收运行会话并落回可停用态：
+                // 再试一次停用（幂等成功即满足卸载前置条件），仍失败才
+                // 透传错误终止卸载，避免单次停用抖动永久阻塞卸载。
+                try await host.deactivatePlugin(pluginID: pluginID, reason: .disabled)
+            }
         }
         _ = try await uninstallTransaction.uninstall(
             pluginID: pluginID,
