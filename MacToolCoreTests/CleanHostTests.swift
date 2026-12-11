@@ -25,6 +25,17 @@ final class CleanHostTests: XCTestCase {
         XCTAssertEqual(enabledByTitle["退出 MacTool"], true)
     }
 
+    func testClosingLastWindowDoesNotTerminateHost() {
+        // 菜单栏常驻：插件管理/设置关窗不应连带退出宿主（回归：关窗即退出）。
+        XCTAssertFalse(MacToolAppDelegate().applicationShouldTerminateAfterLastWindowClosed(NSApp))
+    }
+
+    func testSetStatusItemVisibleWithoutCreatedItemIsNoOp() {
+        // 未启动实例无状态项：显隐切换应安全无操作（启动时以存储为准）。
+        MacToolAppDelegate().setStatusItemVisible(false)
+        MacToolAppDelegate().setStatusItemVisible(true)
+    }
+
     func testActivationActionMapping() {
         XCTAssertEqual(HostSingleInstanceGuard.activationAction(forArguments: []), "management")
         XCTAssertEqual(HostSingleInstanceGuard.activationAction(forArguments: ["--show-settings"]), "settings")

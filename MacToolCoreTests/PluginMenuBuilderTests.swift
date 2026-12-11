@@ -137,6 +137,54 @@ final class PluginMenuBuilderTests: XCTestCase {
         XCTAssertEqual(customization.orderedPluginIDs([alpha, beta, charlie]), [beta, alpha, charlie])
     }
 
+    func testOrderedCommandIDsPrefersUserOrderWithinPlugin() throws {
+        let alpha = try PluginID("com.example.alpha")
+        let beta = try PluginID("com.example.beta")
+        let open = try CommandID(alpha.rawValue + ".open")
+        let editor = try CommandID(alpha.rawValue + ".editor")
+        let settings = try CommandID(alpha.rawValue + ".settings")
+        let foreign = try CommandID(beta.rawValue + ".open")
+
+        var customization = StatusMenuCustomization()
+        XCTAssertEqual(
+            customization.orderedCommandIDs([open, editor, settings], pluginID: alpha),
+            [open, editor, settings]
+        )
+
+        customization.setCommandOrder([settings, foreign, open], pluginID: alpha)
+        // 组内优先序生效、外插件命令忽略、未列入者按原序追加。
+        XCTAssertEqual(
+            customization.orderedCommandIDs([open, editor, settings], pluginID: alpha),
+            [settings, open, editor]
+        )
+        // 其他插件的组内顺序不受影响。
+        XCTAssertEqual(customization.orderedCommandIDs([foreign], pluginID: beta), [foreign])
+    }
+
+    func testCustomizationDecodesLegacyJSONWithoutCommandOrder() throws {
+        // 旧版本持久化形态（无 commandOrder 键）应逐项取缺省而非整份失败。
+        let legacy = Data(#"{"defaultCollapsed":false,"pluginOrder":["com.example.beta"]}"#.utf8)
+        let decoded = try JSONDecoder().decode(StatusMenuCustomization.self, from: legacy)
+        XCTAssertFalse(decoded.defaultCollapsed)
+        XCTAssertEqual(decoded.pluginOrder, ["com.example.beta"])
+        XCTAssertEqual(decoded.commandOrder, [:])
+        XCTAssertTrue(decoded.hiddenPluginIDs.isEmpty)
+    }
+
+    func testStatusItemVisibilityDefaultsShownAndHonorsExplicitChoice() throws {
+        // 缺失（从未设置/旧配置升级、无 showStatusItem 键）默认显示图标。
+        XCTAssertTrue(StatusMenuCustomization().showsStatusItem)
+        let legacy = Data(#"{"defaultCollapsed":true}"#.utf8)
+        let decoded = try JSONDecoder().decode(StatusMenuCustomization.self, from: legacy)
+        XCTAssertNil(decoded.showStatusItem)
+        XCTAssertTrue(decoded.showsStatusItem)
+
+        // 显式关闭/开启按用户选择生效，且旧遗留键（feature.menuBar.enabled /
+        // hideStatusItem）不参与解析：其存在不影响默认显示结论。
+        XCTAssertFalse(StatusMenuCustomization(showStatusItem: false).showsStatusItem)
+        XCTAssertTrue(StatusMenuCustomization(showStatusItem: true).showsStatusItem)
+    }
+
     func testCustomizationStoreRoundTripsAndCorruptDataFallsBackToDefault() throws {
         let alpha = try PluginID("com.example.alpha")
         let beta = try PluginID("com.example.beta")

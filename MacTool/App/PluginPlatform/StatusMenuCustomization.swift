@@ -3,12 +3,17 @@
 // MacTool App · PluginPlatform（应用组装面，不引用业务 Controller）
 //
 // 状态栏菜单的用户自定义（宿主设置页「状态栏菜单」页维护）：
+// - 菜单栏图标：showStatusItem 三态（nil=从未设置，默认显示；显式
+//   true/false 按用户选择持久化）。旧版单体应用遗留键
+//   （feature.menuBar.enabled / hideStatusItem）不参与解析——其值由已
+//   移除的代码路径写入，遵循会让图标永久消失（见 MacToolAppDelegate）；
 // - 是否折叠：全局默认（defaultCollapsed）+ 每插件覆盖（collapsedOverrides），
 //   覆盖值与全局默认相同时自动清除覆盖，回到「跟随全局」；
 // - 是否展示：每插件（hiddenPluginIDs）与每命令（hiddenCommandIDs）两级，
 //   插件被隐藏时其下命令的开关在设置页一并禁用；
 // - 展示顺序：pluginOrder 为用户拖拽后的插件 ID 序列，未列入的插件
-//   （新装）按快照原序追加在其后，不改变既有相对顺序。
+//   （新装）按快照原序追加在其后，不改变既有相对顺序；commandOrder
+//   为每插件内菜单项的用户顺序（拖拽排序），未列入的命令同理追加。
 // 本配置是宿主界面偏好而非插件业务数据：只存 UserDefaults 单个 JSON 键，
 // 不进插件管理存储 / 声明式设置存储（避免与插件进程的设置缝隙耦合，
 // 也避免卸载插件时连带丢失其菜单偏好——重装后自动恢复）。
@@ -31,19 +36,27 @@ struct StatusMenuCustomization: Codable, Equatable {
     var hiddenCommandIDs: [String] = []
     /// 用户排序后的插件 ID 原始字符串序列（仅相对顺序有意义）。
     var pluginOrder: [String] = []
+    /// 每插件内的用户命令顺序（插件 ID 原始字符串 → 命令 ID 原始字符串序列）。
+    var commandOrder: [String: [String]] = [:]
+    /// 菜单栏图标显隐：nil 表示从未设置（默认显示），仅由设置页开关写入。
+    var showStatusItem: Bool?
 
     init(
         defaultCollapsed: Bool = true,
         collapsedOverrides: [String: Bool] = [:],
         hiddenPluginIDs: [String] = [],
         hiddenCommandIDs: [String] = [],
-        pluginOrder: [String] = []
+        pluginOrder: [String] = [],
+        commandOrder: [String: [String]] = [:],
+        showStatusItem: Bool? = nil
     ) {
         self.defaultCollapsed = defaultCollapsed
         self.collapsedOverrides = collapsedOverrides
         self.hiddenPluginIDs = hiddenPluginIDs
         self.hiddenCommandIDs = hiddenCommandIDs
         self.pluginOrder = pluginOrder
+        self.commandOrder = commandOrder
+        self.showStatusItem = showStatusItem
     }
 
     /// 宽容解码：字段缺失（旧版本/手工编辑）时逐项取缺省，不因单字段缺失整份丢失。
@@ -54,9 +67,14 @@ struct StatusMenuCustomization: Codable, Equatable {
         hiddenPluginIDs = try container.decodeIfPresent([String].self, forKey: .hiddenPluginIDs) ?? []
         hiddenCommandIDs = try container.decodeIfPresent([String].self, forKey: .hiddenCommandIDs) ?? []
         pluginOrder = try container.decodeIfPresent([String].self, forKey: .pluginOrder) ?? []
+        commandOrder = try container.decodeIfPresent([String: [String]].self, forKey: .commandOrder) ?? [:]
+        showStatusItem = try container.decodeIfPresent(Bool.self, forKey: .showStatusItem)
     }
 
     // MARK: - 有效值查询
+
+    /// 菜单栏图标是否显示：显式设置优先，缺失（从未设置/旧配置升级）默认显示。
+    var showsStatusItem: Bool { showStatusItem ?? true }
 
     /// 该插件是否折叠为子菜单：优先插件覆盖，缺省跟随全局默认。
     func isCollapsed(_ pluginID: PluginID) -> Bool {
@@ -81,17 +99,30 @@ struct StatusMenuCustomization: Codable, Equatable {
     /// 按用户顺序重排插件 ID：pluginOrder 中已存在的在先（按其序），
     /// 其余按入参原序追加；pluginOrder 中的失效 ID（已卸载）忽略。
     func orderedPluginIDs(_ pluginIDs: [PluginID]) -> [PluginID] {
-        let present = Set(pluginIDs)
-        var result: [PluginID] = []
-        var seen: Set<PluginID> = []
-        for rawValue in pluginOrder {
-            guard let pluginID = try? PluginID(rawValue), present.contains(pluginID),
-                  seen.insert(pluginID).inserted
-            else { continue }
-            result.append(pluginID)
+        Self.orderedRawValues(preferred: pluginOrder, present: pluginIDs.map(\.rawValue))
+            .compactMap { try? PluginID($0) }
+    }
+
+    /// 按用户顺序重排某插件内的命令 ID（口径同 orderedPluginIDs）。
+    func orderedCommandIDs(_ commandIDs: [CommandID], pluginID: PluginID) -> [CommandID] {
+        Self.orderedRawValues(
+            preferred: commandOrder[pluginID.rawValue] ?? [],
+            present: commandIDs.map(\.rawValue)
+        )
+        .compactMap { try? CommandID($0) }
+    }
+
+    /// 顺序合成（插件/命令共用）：preferred 中 present 者在先（按其序去重），
+    /// present 其余者按原序追加；preferred 中的失效原始值忽略。
+    private static func orderedRawValues(preferred: [String], present: [String]) -> [String] {
+        let presentSet = Set(present)
+        var result: [String] = []
+        var seen: Set<String> = []
+        for rawValue in preferred where presentSet.contains(rawValue) && seen.insert(rawValue).inserted {
+            result.append(rawValue)
         }
-        for pluginID in pluginIDs where seen.insert(pluginID).inserted {
-            result.append(pluginID)
+        for rawValue in present where seen.insert(rawValue).inserted {
+            result.append(rawValue)
         }
         return result
     }
@@ -125,6 +156,11 @@ struct StatusMenuCustomization: Codable, Equatable {
     /// 保存用户排序后的插件序列。
     mutating func setPluginOrder(_ pluginIDs: [PluginID]) {
         pluginOrder = pluginIDs.map(\.rawValue)
+    }
+
+    /// 保存某插件内用户排序后的命令序列（组内菜单顺序）。
+    mutating func setCommandOrder(_ commandIDs: [CommandID], pluginID: PluginID) {
+        commandOrder[pluginID.rawValue] = commandIDs.map(\.rawValue)
     }
 
     /// 隐藏集合的增删（保持排序去重，编码结果确定）。

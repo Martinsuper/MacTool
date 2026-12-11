@@ -16,9 +16,9 @@
 // - 顶级菜单按插件折叠：多命令插件收进以插件名命名的子菜单，单命令
 //   插件直接平铺。平铺全部命令时顶级行数随「插件数 × 每插件命令数」
 //   膨胀并超出屏幕高度，折叠后只随插件数量增长；
-// - 折叠与否、每插件/每命令展示与否、插件顺序由宿主设置页自定义
-//   （StatusMenuCustomizationStore），每次构建实时读取，下一次打开
-//   菜单即生效；可用条目不足 2 时恒平铺（无可折叠内容）。
+// - 折叠与否、每插件/每命令展示与否、插件顺序与组内菜单顺序由宿主
+//   设置页自定义（StatusMenuCustomizationStore），每次构建实时读取，
+//   下一次打开菜单即生效；可用条目不足 2 时恒平铺（无可折叠内容）。
 //
 
 import AppKit
@@ -104,10 +104,17 @@ final class PluginMenuBuilder {
             else { continue }
             let visibleEntries = entries.filter { customization.isCommandVisible($0.commandID) }
             guard !visibleEntries.isEmpty else { continue }
-            if customization.isCollapsed(pluginID), visibleEntries.count > 1 {
+            // 组内顺序：用户命令顺序优先，未列入者按快照原序（orderedCommandIDs）。
+            let entriesByCommandID = Dictionary(
+                visibleEntries.map { ($0.commandID, $0) }, uniquingKeysWith: { first, _ in first }
+            )
+            let orderedEntries = customization
+                .orderedCommandIDs(visibleEntries.map(\.commandID), pluginID: pluginID)
+                .compactMap { entriesByCommandID[$0] }
+            if customization.isCollapsed(pluginID), orderedEntries.count > 1 {
                 let title = catalog.manifest(for: pluginID)?.name ?? "插件工具"
                 let submenu = NSMenu(title: title)
-                for entry in visibleEntries {
+                for entry in orderedEntries {
                     submenu.addItem(menuItem(for: entry))
                 }
                 let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
@@ -115,7 +122,7 @@ final class PluginMenuBuilder {
                 items.append(item)
             } else {
                 if !items.isEmpty { items.append(.separator()) }
-                for entry in visibleEntries {
+                for entry in orderedEntries {
                     items.append(menuItem(for: entry))
                 }
             }

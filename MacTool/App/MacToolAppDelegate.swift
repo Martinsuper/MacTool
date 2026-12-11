@@ -17,12 +17,27 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     Self.shared = self
     NSApp.setActivationPolicy(.accessory)
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    // 显式 autosave 名与旧版单体应用的自动名（Item-0，其 Visible 持久值
+    // 可能为 0）脱钩：新名下无历史记录，默认可见；此后显隐由宿主设置
+    // （StatusMenuCustomization.showStatusItem）决定并持久化。旧遗留键
+    // feature.menuBar.enabled / hideStatusItem 不参与解析（写入它们的是
+    // 已移除的代码路径，遵循会让图标永久消失）。
+    statusItem.autosaveName = "MacTool.statusItem"
     statusItem.button?.image = NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: "MacTool")
     statusItem.button?.image?.isTemplate = true
     statusItem.button?.toolTip = "MacTool 插件宿主"
     statusItem.button?.target = self
     statusItem.button?.action = #selector(showMenu)
     statusItem.button?.setAccessibilityIdentifier("mactool-status-button")
+    let showsStatusItem = StatusMenuCustomizationStore().load().showsStatusItem
+    statusItem.isVisible = showsStatusItem
+    // 启动诊断一行（无凭据/用户数据）：解析后图标生效值、创建结果与旧键在场情况。
+    NSLog(
+      "MacTool host: statusItem created=%@ visible=%@ image=%@ legacyFeatureMenuBarEnabled=%@ legacyHideStatusItem=%@",
+      "true", String(statusItem.isVisible), String(statusItem.button?.image != nil),
+      String(UserDefaults.standard.object(forKey: "feature.menuBar.enabled") != nil),
+      String(UserDefaults.standard.object(forKey: "hideStatusItem") != nil)
+    )
     if HostAppRuntime.shouldRunAppStartupSideEffects {
       platform = ProductionPluginPlatform.makeIfAvailable()
       if let platform {
@@ -73,6 +88,12 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     statusItem.menu = nil
   }
 
+  /// 设置页「在菜单栏显示图标」开关的实时应用（持久化由设置页经
+  /// StatusMenuCustomizationStore 完成，本方法只切换当前状态项）。
+  func setStatusItemVisible(_ visible: Bool) {
+    statusItem?.isVisible = visible
+  }
+
   @objc private func openManagement() {
     guard let platform else { return }
     PluginManagementPageWindow.present(platform: platform)
@@ -99,6 +120,12 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   func applicationWillTerminate(_ notification: Notification) {
     if let activationObserver { DistributedNotificationCenter.default().removeObserver(activationObserver) }
   }
+
+  // 菜单栏常驻应用：插件管理/设置等窗口只是临时面板，关掉最后一个
+  // 窗口不应退出宿主；退出只经状态栏菜单的「退出 MacTool」。
+  // 前提是经典 AppKit 主循环（见 MacToolApp.swift）：SwiftUI App 场景
+  // 生命周期会绕过本委托直接终止，此回调在彼时不被咨询。
+  func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard let platform else { return .terminateNow }

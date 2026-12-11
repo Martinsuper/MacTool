@@ -443,20 +443,18 @@ private struct DeclarativeSettingsFieldEditorView: View {
 /// 声明式界面窗口静态呈现入口（供 AppDelegate 后续一行接线）。
 @MainActor
 enum DeclarativeUIWindow {
-    /// 设置表单窗口（与组件窗口各自持有，互不串页：此前两者共用一个
-    /// 驻留引用，先开其一再调另一入口只会激活错位窗口）；关闭后
-    /// 清引用并释放（见 WindowCloseDelegate），重开新建。
+    /// 设置表单窗口与组件窗口各自常驻复用（互不串页：此前两者共用一个
+    /// 驻留引用，先开其一再调另一入口只会激活错位窗口）；关闭不释放、
+    /// 重开不换内容视图（关窗释放曾致段错误，见插件管理窗口注释），
+    /// 重复调用仅激活既有窗口。
     private static var retainedSettingsWindow: NSWindow?
     private static var retainedComponentWindow: NSWindow?
-    /// 关闭回调持有者（窗口 delegate 为弱引用，须静态持有至关闭）。
-    private static var settingsCloseDelegate: WindowCloseDelegate?
-    private static var componentCloseDelegate: WindowCloseDelegate?
     /// 呈现进行中标记（防重复创建竞态）。
     private static var isPresenting = false
 
     /// 呈现设置表单窗口：经生产工厂装配真实设置存储保存缝隙，
-    /// 加载快照后呈现；重复调用仅激活既有设置表单窗口。保存缝隙装配
-    /// 失败时不呈现窗口（不伪造可配置状态）。
+    /// 加载快照后呈现；已有窗口仅激活前置。保存缝隙装配失败时不呈现
+    /// 窗口（不伪造可配置状态）。
     static func present(
         platform: ProductionPluginPlatform,
         pluginID: PluginID,
@@ -480,21 +478,13 @@ enum DeclarativeUIWindow {
             let form = DeclarativeSettingsFormModel(
                 contribution: contribution, saver: saver
             )
-            let window = presentHostingView(
-                rootView: DeclarativeSettingsFormView(form: form),
-                title: contribution.title
-            )
-            retainedSettingsWindow = window
-            let delegate = WindowCloseDelegate {
-                retainedSettingsWindow = nil; settingsCloseDelegate = nil
-            }
-            window.delegate = delegate
-            settingsCloseDelegate = delegate
+            let hostingView = NSHostingView(rootView: DeclarativeSettingsFormView(form: form))
+            retainedSettingsWindow = presentHostingView(hostingView, title: contribution.title)
         }
     }
 
     /// 呈现声明式组件树窗口（工具界面）：按钮经命令回调转发，
-    /// 图像字节经加载缝隙；重复调用仅激活既有组件窗口。
+    /// 图像字节经加载缝隙；已有窗口仅激活前置。
     static func present(
         component: DeclarativeComponent,
         title: String,
@@ -507,24 +497,15 @@ enum DeclarativeUIWindow {
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let window = presentHostingView(
-            rootView: DeclarativeComponentView(
-                component: component, onCommand: onCommand,
-                resourceLoader: resourceLoader
-            ),
-            title: title
-        )
-        retainedComponentWindow = window
-        let delegate = WindowCloseDelegate {
-            retainedComponentWindow = nil; componentCloseDelegate = nil
-        }
-        window.delegate = delegate
-        componentCloseDelegate = delegate
+        let hostingView = NSHostingView(rootView: DeclarativeComponentView(
+            component: component, onCommand: onCommand,
+            resourceLoader: resourceLoader
+        ))
+        retainedComponentWindow = presentHostingView(hostingView, title: title)
     }
 
-    /// 创建呈现窗口（调用方已保证对应类别无既有窗口，并负责持有引用）。
-    private static func presentHostingView<V: View>(rootView: V, title: String) -> NSWindow {
-        let hostingView = NSHostingView(rootView: rootView)
+    /// 创建呈现窗口（调用方负责持有引用；窗口常驻复用，关闭不释放）。
+    private static func presentHostingView(_ hostingView: NSView, title: String) -> NSWindow {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 640, height: 460),
             styleMask: [.titled, .closable, .resizable],
@@ -534,7 +515,7 @@ enum DeclarativeUIWindow {
         window.title = title
         window.contentView = hostingView
         window.center()
-        window.isReleasedWhenClosed = true
+        window.isReleasedWhenClosed = false
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         return window

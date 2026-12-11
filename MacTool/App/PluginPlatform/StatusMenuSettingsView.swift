@@ -5,8 +5,10 @@
 // 宿主统一设置页的「状态栏菜单」页：逐插件定制状态栏菜单的
 // - 折叠：全局默认 + 每插件覆盖（展开插件行可见「跟随全局默认」恢复入口）；
 // - 展示：插件级与命令级两级开关，插件隐藏时其下命令开关一并禁用；
-// - 顺序：行内上下移按钮调整顶级菜单中插件的先后（macOS 的 SwiftUI
-//   List 无 onMove，故不用拖拽；命令在插件内仍按声明序）。
+// - 顺序：拖拽排序（macOS 的 SwiftUI List 无 onMove，故用原生
+//   draggable/dropDestination 自行实现）——拖插件行调整顶级菜单中
+//   插件的先后，展开后拖菜单项调整其在组内的顺序；落点按目标行
+//   上/下半区决定插入到目标之前/之后，目标行高亮提示当前落点行。
 // 修改即时写入 StatusMenuCustomizationStore，下一次打开状态栏菜单即
 // 生效；条目列表与状态栏菜单同源（同一快照分组口径），所见即所得。
 // 本文件属 App 接线层，允许导入 SwiftUI/AppKit 与平台模块。
@@ -17,11 +19,12 @@ import PluginSDK
 import PluginUI
 import SwiftUI
 
-/// 设置页中的一个插件菜单组（值快照：插件名 + 其全部菜单命令条目）。
+/// 设置页中的一个插件菜单组（值快照：插件名 + 其全部菜单命令条目，
+/// entries 按当前用户命令顺序排列，拖拽时就地重排）。
 private struct StatusMenuSettingsGroup: Identifiable {
     let pluginID: PluginID
     let displayName: String
-    let entries: [PluginMenuEntry]
+    var entries: [PluginMenuEntry]
 
     var id: PluginID { pluginID }
 }
@@ -37,15 +40,24 @@ struct StatusMenuSettingsView: View {
     @State private var customization = StatusMenuCustomization()
     @State private var groups: [StatusMenuSettingsGroup] = []
     @State private var expandedPluginIDs: Set<PluginID> = []
+    /// 拖拽落点行高测量（判定落点在行上半区还是下半区）与当前高亮行。
+    @State private var pluginRowHeights: [PluginID: CGFloat] = [:]
+    @State private var commandRowHeights: [CommandID: CGFloat] = [:]
+    @State private var dropTargetPluginID: PluginID?
+    @State private var dropTargetCommandID: CommandID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("状态栏菜单").font(.title2.bold())
-                Text("自定义点击菜单栏图标时出现的插件菜单：每个插件可单独设置折叠与展示，用上下箭头调整插件顺序。修改后下一次打开菜单即生效。")
+                Text("自定义点击菜单栏图标时出现的插件菜单：拖拽插件行调整顺序，展开后可单独设置折叠与展示、拖拽菜单项调整组内顺序。修改后下一次打开菜单即生效。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+            Toggle("在菜单栏显示 MacTool 图标", isOn: statusItemVisibleBinding())
+            Text("关闭后菜单栏图标隐藏，重启保持关闭；重新开启立即显示。")
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Toggle("默认折叠多命令插件为子菜单", isOn: $customization.defaultCollapsed)
             Text("关闭后插件的菜单项将平铺显示在状态栏菜单中（单个插件可在下方覆盖此设置）。只有 1 个可见菜单项的插件始终平铺。")
                 .font(.caption)
@@ -56,56 +68,12 @@ struct StatusMenuSettingsView: View {
                     .foregroundStyle(.secondary)
             } else {
                 List {
-                    ForEach(Array(groups.enumerated()), id: \.element.pluginID) { index, group in
-                        DisclosureGroup(isExpanded: expandedBinding(group.pluginID)) {
-                            VStack(alignment: .leading, spacing: 8) {
-                                Toggle(
-                                    "在状态栏菜单中显示此插件",
-                                    isOn: pluginVisibleBinding(group.pluginID)
-                                )
-                                HStack(spacing: 8) {
-                                    Toggle(
-                                        "折叠为子菜单",
-                                        isOn: collapsedBinding(group.pluginID)
-                                    )
-                                    .disabled(!customization.isPluginVisible(group.pluginID))
-                                    if customization.hasCollapsedOverride(group.pluginID) {
-                                        Button("跟随全局默认") { clearCollapsedOverride(group.pluginID) }
-                                            .controlSize(.small)
-                                    }
-                                }
-                                Divider()
-                                Text("菜单项")
-                                    .font(.headline)
-                                    .foregroundStyle(.secondary)
-                                ForEach(group.entries, id: \.commandID) { entry in
-                                    Toggle(
-                                        entry.title,
-                                        isOn: commandVisibleBinding(entry.commandID)
-                                    )
-                                    .disabled(!customization.isPluginVisible(group.pluginID))
-                                }
-                            }
-                            .padding(.vertical, 4)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Text(group.displayName)
-                                Text("\(visibleCount(in: group)) 个菜单")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
-                                if !customization.isPluginVisible(group.pluginID) {
-                                    Text("已隐藏")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                reorderButtons(for: group, at: index)
-                            }
-                        }
+                    ForEach(groups) { group in
+                        pluginRow(group)
                     }
                 }
                 HStack {
-                    Text("展开可逐项设置展示与折叠；用上下箭头调整顺序。")
+                    Text("拖拽插件行调整顺序；展开可逐项设置展示与折叠、拖拽菜单项调整组内顺序。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer()
@@ -115,23 +83,107 @@ struct StatusMenuSettingsView: View {
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .task { await load() }
+        .task { load() }
+        // 窗口常驻复用、重开不换内容视图：显形时重建分组（补齐开窗后才登记的插件）。
+        .onAppear { load() }
         .onChange(of: customization) { _, newValue in store.save(newValue) }
+    }
+
+    // MARK: - 插件行（拖拽排序 + 展开编辑）
+
+    private func pluginRow(_ group: StatusMenuSettingsGroup) -> some View {
+        DisclosureGroup(isExpanded: expandedBinding(group.pluginID)) {
+            VStack(alignment: .leading, spacing: 8) {
+                Toggle(
+                    "在状态栏菜单中显示此插件",
+                    isOn: pluginVisibleBinding(group.pluginID)
+                )
+                HStack(spacing: 8) {
+                    Toggle(
+                        "折叠为子菜单",
+                        isOn: collapsedBinding(group.pluginID)
+                    )
+                    .disabled(!customization.isPluginVisible(group.pluginID))
+                    if customization.hasCollapsedOverride(group.pluginID) {
+                        Button("跟随全局默认") { clearCollapsedOverride(group.pluginID) }
+                            .controlSize(.small)
+                    }
+                }
+                Divider()
+                Text("菜单项")
+                    .font(.headline)
+                    .foregroundStyle(.secondary)
+                ForEach(group.entries, id: \.commandID) { entry in
+                    commandRow(entry, in: group)
+                }
+            }
+            .padding(.vertical, 4)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help("拖拽调整插件顺序")
+                    .accessibilityLabel("拖拽手柄")
+                Text(group.displayName)
+                Text("\(visibleCount(in: group)) 个菜单")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Spacer()
+                if !customization.isPluginVisible(group.pluginID) {
+                    Text("已隐藏")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .draggable(group.pluginID.rawValue)
+        }
+        .background(dropTargetPluginID == group.pluginID ? Color.accentColor.opacity(0.12) : Color.clear)
+        .overlay { measuredHeight { pluginRowHeights[group.pluginID] = $0 } }
+        .dropDestination(for: String.self, action: { items, location in
+            dropPlugin(items, targetPluginID: group.pluginID, locationY: location.y)
+        }, isTargeted: { targeted in setPluginTarget(targeted, pluginID: group.pluginID) })
+    }
+
+    /// 组内菜单项行：手柄拖拽调整组内顺序（Toggle 点击不受拖拽影响）。
+    private func commandRow(_ entry: PluginMenuEntry, in group: StatusMenuSettingsGroup) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "line.3.horizontal")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .help("拖拽调整菜单顺序")
+                .accessibilityLabel("拖拽手柄")
+            Toggle(entry.title, isOn: commandVisibleBinding(entry.commandID))
+                .disabled(!customization.isPluginVisible(group.pluginID))
+        }
+        .draggable(entry.commandID.rawValue)
+        .background(dropTargetCommandID == entry.commandID ? Color.accentColor.opacity(0.12) : Color.clear)
+        .overlay { measuredHeight { commandRowHeights[entry.commandID] = $0 } }
+        .dropDestination(for: String.self, action: { items, location in
+            dropCommand(items, targetCommandID: entry.commandID, pluginID: group.pluginID, locationY: location.y)
+        }, isTargeted: { targeted in setCommandTarget(targeted, commandID: entry.commandID) })
+    }
+
+    /// 行高测量覆盖层（供落点上下半区判定；onAppear/onChange 时回写避免更新期写状态）。
+    @ViewBuilder private func measuredHeight(_ record: @escaping (CGFloat) -> Void) -> some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onAppear { record(proxy.size.height) }
+                .onChange(of: proxy.size.height) { _, newHeight in record(newHeight) }
+        }
+        .allowsHitTesting(false)
     }
 
     // MARK: - 数据加载
 
     /// 加载当前自定义并按「用户顺序 ∘ 快照原序」重建插件行（与菜单构建同口径）。
-    /// 先等宿主 bootstrap 完成目录注册再枚举清单：本页随设置窗口在启动瞬间
-    /// 打开时直接枚举会读到空目录、误报尚无插件贡献菜单。
-    private func load() async {
-        _ = await platform.host.bootstrap()
+    private func load() {
         customization = store.load()
         rebuildGroups()
     }
 
     /// 由菜单快照分组重建插件行：条目标题/归属与状态栏菜单同源，
-    /// 展示顺序为 customization.pluginOrder 优先、快照原序兜底。
+    /// 插件顺序与组内命令顺序均为用户顺序优先、快照原序兜底。
     private func rebuildGroups() {
         let enabled = (try? platform.managementStore.allRecords()).map {
             Set($0.filter(\.enabledIntent).map(\.pluginID))
@@ -148,50 +200,25 @@ struct StatusMenuSettingsView: View {
             snapshotGroups.map { ($0.pluginID, $0.entries) }, uniquingKeysWith: { first, _ in first }
         )
         groups = customization.orderedPluginIDs(snapshotGroups.map(\.pluginID)).compactMap { pluginID in
-            guard let entries = entriesByPluginID[pluginID] else { return nil }
+            guard let storedEntries = entriesByPluginID[pluginID] else { return nil }
+            let byCommandID = Dictionary(
+                storedEntries.map { ($0.commandID, $0) }, uniquingKeysWith: { first, _ in first }
+            )
+            let orderedEntries = customization
+                .orderedCommandIDs(storedEntries.map(\.commandID), pluginID: pluginID)
+                .compactMap { byCommandID[$0] }
             return StatusMenuSettingsGroup(
                 pluginID: pluginID,
                 displayName: platform.catalog.manifest(for: pluginID)?.name ?? pluginID.rawValue,
-                entries: entries
+                entries: orderedEntries
             )
         }
     }
 
-    /// 恢复默认：清掉全部自定义（折叠/隐藏/顺序），插件行回到快照原序。
+    /// 恢复默认：清掉全部自定义（折叠/隐藏/插件与组内顺序），回到快照原序。
     private func reset() {
         customization = StatusMenuCustomization()
         rebuildGroups()
-    }
-
-    /// 行内上下移按钮（首行禁上移、末行禁下移；macOS List 无 onMove）。
-    @ViewBuilder private func reorderButtons(for group: StatusMenuSettingsGroup, at index: Int) -> some View {
-        HStack(spacing: 2) {
-            Button { movePlugin(group.pluginID, by: -1) } label: {
-                Image(systemName: "chevron.up")
-            }
-            .buttonStyle(.borderless)
-            .disabled(index == 0)
-            .help("上移")
-            .accessibilityLabel("将\(group.displayName)上移")
-            Button { movePlugin(group.pluginID, by: 1) } label: {
-                Image(systemName: "chevron.down")
-            }
-            .buttonStyle(.borderless)
-            .disabled(index == groups.count - 1)
-            .help("下移")
-            .accessibilityLabel("将\(group.displayName)下移")
-        }
-    }
-
-    /// 行序变化同步写入 pluginOrder（命令在组内顺序不变）；越界移动忽略。
-    private func movePlugin(_ pluginID: PluginID, by offset: Int) {
-        guard let index = groups.firstIndex(where: { $0.pluginID == pluginID }),
-              groups.indices.contains(index + offset)
-        else { return }
-        groups.swapAt(index, index + offset)
-        var updated = customization
-        updated.setPluginOrder(groups.map(\.pluginID))
-        customization = updated
     }
 
     private func clearCollapsedOverride(_ pluginID: PluginID) {
@@ -205,6 +232,52 @@ struct StatusMenuSettingsView: View {
         return group.entries.filter { customization.isCommandVisible($0.commandID) }.count
     }
 
+    // MARK: - 拖拽落盘（落点行上半区插到目标前、下半区插到目标后）
+
+    private func dropPlugin(_ items: [String], targetPluginID: PluginID, locationY: CGFloat) -> Bool {
+        guard let raw = items.first, let draggedID = try? PluginID(raw), draggedID != targetPluginID,
+              let from = groups.firstIndex(where: { $0.pluginID == draggedID }),
+              let targetIndex = groups.firstIndex(where: { $0.pluginID == targetPluginID })
+        else { return false }
+        let halfHeight = (pluginRowHeights[targetPluginID] ?? 32) / 2
+        var insertionIndex = locationY < halfHeight ? targetIndex : targetIndex + 1
+        var reordered = groups
+        let moved = reordered.remove(at: from)
+        if from < insertionIndex { insertionIndex -= 1 }
+        reordered.insert(moved, at: insertionIndex)
+        groups = reordered
+
+        var updated = customization
+        updated.setPluginOrder(reordered.map(\.pluginID))
+        customization = updated
+        return true
+    }
+
+    private func dropCommand(
+        _ items: [String], targetCommandID: CommandID, pluginID: PluginID, locationY: CGFloat
+    ) -> Bool {
+        guard let raw = items.first, let draggedID = try? CommandID(raw), draggedID != targetCommandID,
+              let groupIndex = groups.firstIndex(where: { $0.pluginID == pluginID })
+        else { return false }
+        var reordered = groups
+        var entries = reordered[groupIndex].entries
+        guard let from = entries.firstIndex(where: { $0.commandID == draggedID }),
+              let targetIndex = entries.firstIndex(where: { $0.commandID == targetCommandID })
+        else { return false }
+        let halfHeight = (commandRowHeights[targetCommandID] ?? 24) / 2
+        var insertionIndex = locationY < halfHeight ? targetIndex : targetIndex + 1
+        let moved = entries.remove(at: from)
+        if from < insertionIndex { insertionIndex -= 1 }
+        entries.insert(moved, at: insertionIndex)
+        reordered[groupIndex].entries = entries
+        groups = reordered
+
+        var updated = customization
+        updated.setCommandOrder(entries.map(\.commandID), pluginID: pluginID)
+        customization = updated
+        return true
+    }
+
     // MARK: - 绑定（复制-修改-回写 @State 的小桥；写触发 onChange 落盘）
 
     private func expandedBinding(_ pluginID: PluginID) -> Binding<Bool> {
@@ -213,6 +286,30 @@ struct StatusMenuSettingsView: View {
             set: { expanded in
                 if expanded { expandedPluginIDs.insert(pluginID) }
                 else { expandedPluginIDs.remove(pluginID) }
+            }
+        )
+    }
+
+    /// 落点高亮进出：离开某行时仅当高亮仍属于它才清，避免离开旧行晚于进入新行时误删高亮。
+    private func setPluginTarget(_ targeted: Bool, pluginID: PluginID) {
+        if targeted { dropTargetPluginID = pluginID }
+        else if dropTargetPluginID == pluginID { dropTargetPluginID = nil }
+    }
+
+    private func setCommandTarget(_ targeted: Bool, commandID: CommandID) {
+        if targeted { dropTargetCommandID = commandID }
+        else if dropTargetCommandID == commandID { dropTargetCommandID = nil }
+    }
+
+    /// 菜单栏图标开关：写 customization（onChange 落盘）并实时应用到状态项。
+    private func statusItemVisibleBinding() -> Binding<Bool> {
+        Binding(
+            get: { customization.showsStatusItem },
+            set: { visible in
+                var updated = customization
+                updated.showStatusItem = visible
+                customization = updated
+                MacToolAppDelegate.shared?.setStatusItemVisible(visible)
             }
         )
     }

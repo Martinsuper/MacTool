@@ -86,6 +86,8 @@ struct HostSettingsPageView: View {
         }
         .frame(minWidth: 720, minHeight: 480)
         .task { await load() }
+        // 窗口常驻复用、重开不换内容视图：显形时重载条目（补齐开窗后才登记的插件）。
+        .onAppear { Task { await load() } }
     }
 
     /// 侧栏：宿主固定页「状态栏菜单」+ 插件列表（选中项决定详情区内容）。
@@ -244,13 +246,12 @@ private struct HostSettingsFormSection: View {
 /// 宿主统一设置页窗口静态呈现入口（供 AppDelegate 接线）。
 @MainActor
 enum HostSettingsPageWindow {
-    /// 持有窗口直至关闭；关闭后清引用并释放（见 WindowCloseDelegate），
-    /// 重开时条目与可用性按最新目录/激活集重新加载。
+    /// 窗口常驻复用（进程生命周期内至多一个）：关闭不释放、重开不换
+    /// 内容视图（关窗释放与重开换视图均曾引发段错误，症状为关窗即
+    /// 整应用退出）；条目与可用性在视图 onAppear 时按最新目录重载。
     private static var retainedWindow: NSWindow?
-    /// 关闭回调持有者（窗口 delegate 为弱引用，须静态持有至关闭）。
-    private static var closeDelegate: WindowCloseDelegate?
 
-    /// 呈现设置页窗口；重复调用仅激活既有窗口，不重复创建。
+    /// 呈现设置页窗口；已有窗口仅激活前置，不重复创建。
     static func present(platform: ProductionPluginPlatform) {
         if let window = retainedWindow {
             window.makeKeyAndOrderFront(nil)
@@ -267,10 +268,7 @@ enum HostSettingsPageWindow {
         window.title = "设置"
         window.contentView = hostingView
         window.center()
-        window.isReleasedWhenClosed = true
-        let delegate = WindowCloseDelegate { retainedWindow = nil; closeDelegate = nil }
-        window.delegate = delegate
-        closeDelegate = delegate
+        window.isReleasedWhenClosed = false
         retainedWindow = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
