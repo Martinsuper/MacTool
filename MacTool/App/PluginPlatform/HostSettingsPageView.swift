@@ -56,10 +56,20 @@ private struct HostSettingsEntry: Identifiable {
     }
 }
 
-/// 侧栏选择：宿主固定页（状态栏菜单自定义）或某插件的设置页。
-private enum HostSettingsSelection: Hashable {
+/// 侧栏选择：宿主固定页（状态栏菜单自定义、权限与系统）或某插件的设置页。
+enum HostSettingsSelection: Hashable {
     case statusMenu
+    case permissions
     case plugin(PluginID)
+}
+
+/// 侧栏选择模型（窗口常驻复用时由呈现入口改写）：状态栏菜单里声明式
+/// 插件的「设置…」分流到本页对应 tab 时经此切换，无需换内容视图。
+@MainActor
+@Observable
+final class HostSettingsSelectionModel {
+    /// 默认停在「状态栏菜单」页；取消选择（nil）时详情区亦回退该页。
+    var selection: HostSettingsSelection? = .statusMenu
 }
 
 /// 宿主统一设置页：侧栏含宿主固定页「状态栏菜单」与插件列表，
@@ -68,11 +78,13 @@ private enum HostSettingsSelection: Hashable {
 struct HostSettingsPageView: View {
     /// 平台对象图（目录/宿主/管理存储/保存缝隙工厂的同一实例）。
     let platform: ProductionPluginPlatform
+    /// 侧栏选择模型（由窗口呈现入口持有并改写，支持常驻窗口内切 tab）。
+    let selectionModel: HostSettingsSelectionModel
 
     @State private var entries: [HostSettingsEntry] = []
     @State private var isLoaded = false
-    /// 默认停在「状态栏菜单」页；取消选择（nil）时详情区亦回退该页。
-    @State private var selection: HostSettingsSelection? = .statusMenu
+
+    private var selection: HostSettingsSelection? { selectionModel.selection }
     /// 可调起设置命令的插件集合（已激活 ∪ 启用意图，与管理页同口径）。
     @State private var commandAvailablePluginIDs: Set<PluginID> = []
     @State private var commandErrorPluginID: PluginID?
@@ -93,9 +105,13 @@ struct HostSettingsPageView: View {
     /// 侧栏：宿主固定页「状态栏菜单」+ 插件列表（选中项决定详情区内容）。
     /// 插件区段在条目加载完成前不出现；无插件时仅宿主页一行。
     @ViewBuilder private var sidebar: some View {
-        List(selection: $selection) {
+        List(selection: Binding(
+            get: { selectionModel.selection },
+            set: { selectionModel.selection = $0 }
+        )) {
             Section("宿主") {
                 Text("状态栏菜单").tag(HostSettingsSelection.statusMenu)
+                Text("权限与系统").tag(HostSettingsSelection.permissions)
             }
             if !entries.isEmpty {
                 Section("插件") {
@@ -114,6 +130,8 @@ struct HostSettingsPageView: View {
         if case .plugin(let pluginID) = selection,
            let entry = entries.first(where: { $0.pluginID == pluginID }) {
             pluginDetail(entry: entry)
+        } else if selection == .permissions {
+            HostPermissionsPageView()
         } else if selection == nil || selection == .statusMenu {
             StatusMenuSettingsView(platform: platform)
         } else {
@@ -250,15 +268,26 @@ enum HostSettingsPageWindow {
     /// 内容视图（关窗释放与重开换视图均曾引发段错误，症状为关窗即
     /// 整应用退出）；条目与可用性在视图 onAppear 时按最新目录重载。
     private static var retainedWindow: NSWindow?
+    /// 选择模型常驻持有（与窗口同生命周期，供菜单分流时跨窗口改写选择）。
+    private static var retainedSelectionModel: HostSettingsSelectionModel?
 
     /// 呈现设置页窗口；已有窗口仅激活前置，不重复创建。
-    static func present(platform: ProductionPluginPlatform) {
+    /// selectedPluginID 非 nil 时切换到该插件 tab（菜单「设置…」声明式分流用）。
+    static func present(platform: ProductionPluginPlatform, selectedPluginID: PluginID? = nil) {
         if let window = retainedWindow {
+            if let selectedPluginID {
+                retainedSelectionModel?.selection = .plugin(selectedPluginID)
+            }
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let hostingView = NSHostingView(rootView: HostSettingsPageView(platform: platform))
+        let selectionModel = HostSettingsSelectionModel()
+        if let selectedPluginID { selectionModel.selection = .plugin(selectedPluginID) }
+        retainedSelectionModel = selectionModel
+        let hostingView = NSHostingView(
+            rootView: HostSettingsPageView(platform: platform, selectionModel: selectionModel)
+        )
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 860, height: 600),
             styleMask: [.titled, .closable, .resizable],

@@ -18,7 +18,9 @@
 //   膨胀并超出屏幕高度，折叠后只随插件数量增长；
 // - 折叠与否、每插件/每命令展示与否、插件顺序与组内菜单顺序由宿主
 //   设置页自定义（StatusMenuCustomizationStore），每次构建实时读取，
-//   下一次打开菜单即生效；可用条目不足 2 时恒平铺（无可折叠内容）。
+//   下一次打开菜单即生效；可用条目不足 2 时恒平铺（无可折叠内容）；
+// - 「设置…」按类型分流：声明了设置贡献的插件跳宿主统一设置页对应
+//   tab（openPluginSettings 回调），其余富 UI 插件保持命令直达。
 //
 
 import AppKit
@@ -38,6 +40,8 @@ final class PluginMenuBuilder {
     private let keyEquivalents: [CommandID: PluginMenuKeyEquivalent]
     /// 菜单自定义缝隙（默认标准 UserDefaults；设置页与本构建器共用同一键）。
     private let customizationStore: StatusMenuCustomizationStore
+    /// 声明式插件「设置…」分流回调（由 AppDelegate 装配到统一设置页 tab）；nil 时全走命令直达。
+    private let openPluginSettings: ((PluginID) -> Void)?
 
     /// 已激活插件 ID 缓存（宿主公开访问器快照；构建菜单时只读使用）。
     private(set) var activatedPluginIDs: Set<PluginID> = []
@@ -51,7 +55,8 @@ final class PluginMenuBuilder {
         managementStore: PluginManagementStore? = nil,
         reservedCommandIDs: Set<CommandID> = [],
         keyEquivalents: [CommandID: PluginMenuKeyEquivalent] = [:],
-        customizationStore: StatusMenuCustomizationStore = StatusMenuCustomizationStore()
+        customizationStore: StatusMenuCustomizationStore = StatusMenuCustomizationStore(),
+        openPluginSettings: ((PluginID) -> Void)? = nil
     ) {
         self.host = host
         self.catalog = catalog
@@ -59,6 +64,7 @@ final class PluginMenuBuilder {
         self.reservedCommandIDs = reservedCommandIDs
         self.keyEquivalents = keyEquivalents
         self.customizationStore = customizationStore
+        self.openPluginSettings = openPluginSettings
     }
 
     /// 从宿主刷新已激活集合缓存（bootstrap 完成与命令调用成功后调用；
@@ -149,6 +155,18 @@ final class PluginMenuBuilder {
         return order.map { (pluginID: $0, entries: entriesByPlugin[$0] ?? []) }
     }
 
+    /// 菜单设置分流判定（纯函数）：命令为归属插件的「<id>.settings」且该插件
+    /// 声明了设置贡献（count > 0）时返回插件 ID（跳宿主统一页 tab），否则 nil
+    /// （富 UI 插件保持命令直达自己的设置窗口）。
+    static func declarativeSettingsPluginID(
+        for commandID: CommandID, pluginID: PluginID, declarativeSettingsCount: Int
+    ) -> PluginID? {
+        guard commandID.rawValue == pluginID.rawValue + ".settings",
+              declarativeSettingsCount > 0
+        else { return nil }
+        return pluginID
+    }
+
     /// 单条快照条目 → 菜单条目：标题与键等价物取自快照，失效条目禁用
     /// 并以工具提示携带失效原因；目标为本构建器（点击异步执行命令）。
     private func menuItem(for entry: PluginMenuEntry) -> NSMenuItem {
@@ -171,11 +189,22 @@ final class PluginMenuBuilder {
 
     /// 插件条目点击：解析命令 ID 后异步调用宿主命令入口（休眠激活在
     /// 宿主内部完成）；成功后刷新激活集合缓存；失败仅脱敏日志一行。
+    /// 例外：声明了设置贡献的插件的「设置…」命令不走命令入口，改跳宿主
+    /// 统一设置页对应 tab（分流判定见 declarativeSettingsPluginID）。
     @objc private func pluginMenuItemClicked(_ sender: NSMenuItem) {
         guard let rawValue = sender.representedObject as? String,
             let commandID = try? CommandID(rawValue)
         else {
             NSLog("MacTool plugin menu: invalid represented command")
+            return
+        }
+        if let openPluginSettings,
+           let ownerID = catalog.command(for: commandID)?.pluginID,
+           let pluginID = Self.declarativeSettingsPluginID(
+               for: commandID, pluginID: ownerID,
+               declarativeSettingsCount: catalog.manifest(for: ownerID)?.contributions.settings.count ?? 0
+           ) {
+            openPluginSettings(pluginID)
             return
         }
         let host = self.host

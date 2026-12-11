@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 @testable import MacTool
 import XCTest
 
@@ -28,6 +29,21 @@ final class CleanHostTests: XCTestCase {
     func testClosingLastWindowDoesNotTerminateHost() {
         // 菜单栏常驻：插件管理/设置关窗不应连带退出宿主（回归：关窗即退出）。
         XCTAssertFalse(MacToolAppDelegate().applicationShouldTerminateAfterLastWindowClosed(NSApp))
+    }
+
+    func testFinderAutomationStatusMapping() {
+        XCTAssertEqual(HostFinderAutomationStatus(result: noErr), .granted)
+        XCTAssertEqual(
+            HostFinderAutomationStatus(result: OSStatus(errAEEventWouldRequireUserConsent)),
+            .notRequested
+        )
+        XCTAssertEqual(
+            HostFinderAutomationStatus(result: OSStatus(errAEEventNotPermitted)), .denied
+        )
+        XCTAssertEqual(
+            HostFinderAutomationStatus(result: OSStatus(procNotFound)), .finderNotRunning
+        )
+        XCTAssertEqual(HostFinderAutomationStatus(result: -1), .unavailable(-1))
     }
 
     func testSetStatusItemVisibleWithoutCreatedItemIsNoOp() {

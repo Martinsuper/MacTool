@@ -171,6 +171,32 @@ final class PluginMenuBuilderTests: XCTestCase {
         XCTAssertTrue(decoded.hiddenPluginIDs.isEmpty)
     }
 
+    func testDeclarativeSettingsRouting() throws {
+        let alpha = try PluginID("com.example.alpha")
+        let settings = try CommandID(alpha.rawValue + ".settings")
+        let open = try CommandID(alpha.rawValue + ".open")
+
+        // 声明式插件的 .settings 命令 → 跳宿主统一页 tab。
+        XCTAssertEqual(
+            PluginMenuBuilder.declarativeSettingsPluginID(
+                for: settings, pluginID: alpha, declarativeSettingsCount: 1
+            ),
+            alpha
+        )
+        // 富 UI 插件（无设置贡献）保持命令直达。
+        XCTAssertNil(
+            PluginMenuBuilder.declarativeSettingsPluginID(
+                for: settings, pluginID: alpha, declarativeSettingsCount: 0
+            )
+        )
+        // 非 .settings 命令不分流。
+        XCTAssertNil(
+            PluginMenuBuilder.declarativeSettingsPluginID(
+                for: open, pluginID: alpha, declarativeSettingsCount: 2
+            )
+        )
+    }
+
     func testStatusItemVisibilityDefaultsShownAndHonorsExplicitChoice() throws {
         // 缺失（从未设置/旧配置升级、无 showStatusItem 键）默认显示图标。
         XCTAssertTrue(StatusMenuCustomization().showsStatusItem)

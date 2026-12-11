@@ -41,7 +41,13 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     if HostAppRuntime.shouldRunAppStartupSideEffects {
       platform = ProductionPluginPlatform.makeIfAvailable()
       if let platform {
-        menuBuilder = PluginMenuBuilder(host: platform.host, catalog: platform.catalog, managementStore: platform.managementStore)
+        menuBuilder = PluginMenuBuilder(
+          host: platform.host, catalog: platform.catalog, managementStore: platform.managementStore,
+          openPluginSettings: { [weak self] pluginID in
+            guard let self, let platform = self.platform else { return }
+            HostSettingsPageWindow.present(platform: platform, selectedPluginID: pluginID)
+          }
+        )
         Task { _ = await platform.host.bootstrap(); _ = await menuBuilder?.refreshActivatedPluginIDs() }
       }
     }
