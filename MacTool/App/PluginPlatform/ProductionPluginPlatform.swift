@@ -270,7 +270,7 @@ final class ProductionPluginPlatform {
     /// 覆盖。存在且合法 ⇒ 注入真实验签器并强制 release 模式（未签名/
     /// 验签失败一律拒绝）；缺失 ⇒ development 模式（未签名只记诊断），
     /// 与未签名 ad-hoc 分发兼容。绝不在日志中回显公钥内容。
-    static var publisherPublicKeyHex: String? {
+    nonisolated static var publisherPublicKeyHex: String? {
         let plistValue = Bundle.main.object(forInfoDictionaryKey: "MacToolPluginPublicKey") as? String
         let candidate = (plistValue?.isEmpty == false ? plistValue : nil)
             ?? ProcessInfo.processInfo.environment["MACTOOL_PLUGIN_PUBLIC_KEY_HEX"]
@@ -278,6 +278,17 @@ final class ProductionPluginPlatform {
             return nil
         }
         return candidate
+    }
+
+    /// 发布者验签器工厂（单一事实源）：Info.plist 注入公钥时为 Ed25519
+    /// 真实验签器，未注入（或非法）回退未配置实现。平台装配与管理页
+    /// 安装/更新通道共用此工厂——此前管理页写死未配置验签器，正式版
+    /// 安装已签名包会被恒拒绝。
+    nonisolated static func makeSignatureVerifier() -> any PackageSignatureVerifier {
+        publisherPublicKeyHex
+            .flatMap(PackageSigning.decodingHex)
+            .flatMap(PackageSigning.verifier)
+            ?? UnconfiguredPackageSignatureVerifier()
     }
 
     /// 组装生产平台对象图；任一派生/构造失败返回 nil（仅脱敏日志
@@ -313,11 +324,7 @@ final class ProductionPluginPlatform {
                 operationClock: clock,
                 managementStore: store
             )
-            let signatureVerifier: any PackageSignatureVerifier =
-                Self.publisherPublicKeyHex
-                .flatMap(PackageSigning.decodingHex)
-                .flatMap(PackageSigning.verifier)
-                ?? UnconfiguredPackageSignatureVerifier()
+            let signatureVerifier = Self.makeSignatureVerifier()
             let signingEnforced = signatureVerifier is Ed25519PackageSignatureVerifier
             let verifier = ProductionPluginPackageVerifier(
                 hostArchitecture: ProductionHostArchitecture.value,

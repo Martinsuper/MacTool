@@ -69,6 +69,7 @@ jobs:
           xcodebuild -project MacTool.xcodeproj -scheme MacTool \
             -destination 'platform=macOS' -derivedDataPath ./DerivedData \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" \
+            "MACTOOL_PLUGIN_PUBLIC_KEY_HEX=${MACTOOL_PLUGIN_PUBLIC_KEY_HEX}" \
             -parallel-testing-enabled NO -only-testing:MacToolCoreTests -only-testing:NativeFeatureRuntimeTests test
           xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Release \
             -destination 'platform=macOS' -derivedDataPath ./DerivedDataRelease \

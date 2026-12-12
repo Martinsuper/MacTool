@@ -279,7 +279,7 @@ final class ProductionPluginManagementPageHandler:
             catalog: catalog,
             managementStore: managementStore,
             trustPolicy: ManagementPageTrustPolicy(),
-            signatureVerifier: UnconfiguredPackageSignatureVerifier()
+            signatureVerifier: ProductionPluginPlatform.makeSignatureVerifier()
         )
         self.updateTransaction = updateTransaction ?? PluginUpdateTransaction(
             catalog: catalog,
@@ -302,7 +302,8 @@ final class ProductionPluginManagementPageHandler:
             )
         )
         self.packageVerifier = ProductionPluginPackageVerifier(
-            hostArchitecture: ProductionHostArchitecture.value
+            hostArchitecture: ProductionHostArchitecture.value,
+            signatureVerifier: ProductionPluginPlatform.makeSignatureVerifier()
         )
     }
 
