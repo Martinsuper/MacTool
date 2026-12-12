@@ -107,15 +107,16 @@ final class ScreenSnapshotProvider: ScreenSnapshotProviding {
         let requiredDisplayIDs = Set(targets.map(\.displayID))
         let cacheEpoch = cacheEpoch.current
 
+        let job = CaptureJob(
+            targets: targets,
+            excludingWindowIDs: excludingWindowIDs,
+            requiredDisplayIDs: requiredDisplayIDs,
+            cacheEpoch: cacheEpoch,
+            contentCache: contentCache,
+            delivery: delivery
+        )
         let task = Task(priority: .userInitiated) {
-            await Self.runCapture(
-                targets: targets,
-                excludingWindowIDs: excludingWindowIDs,
-                requiredDisplayIDs: requiredDisplayIDs,
-                cacheEpoch: cacheEpoch,
-                contentCache: contentCache,
-                delivery: delivery
-            )
+            await job.run()
         }
 
         return {
@@ -124,61 +125,62 @@ final class ScreenSnapshotProvider: ScreenSnapshotProviding {
         }
     }
 
-    // 主体抽为静态函数显式传参：原 Task 闭包内嵌 withTaskGroup 的写法会被
-    // Xcode 26.6 的区域隔离检查器误判（pattern that the region-based
-    // isolation checker does not understand），抽出后两版编译器均可通过。
-    private static func runCapture(
-        targets: [ScreenSnapshotTarget],
-        excludingWindowIDs: Set<CGWindowID>,
-        requiredDisplayIDs: Set<CGDirectDisplayID>,
-        cacheEpoch: Int,
-        contentCache: ScreenSnapshotContentCache,
-        delivery: ScreenSnapshotEventDelivery
-    ) async {
-        guard !Task.isCancelled else { return }
+    // 捕获任务值对象：全部参数收拢为单捕获，避开 Xcode 26.6 区域隔离检查器
+    // 对 Task 闭包多捕获 + 内嵌 withTaskGroup 的误判（两版编译器均可通过）。
+    private struct CaptureJob: Sendable {
+        let targets: [ScreenSnapshotTarget]
+        let excludingWindowIDs: Set<CGWindowID>
+        let requiredDisplayIDs: Set<CGDirectDisplayID>
+        let cacheEpoch: Int
+        let contentCache: ScreenSnapshotContentCache
+        let delivery: ScreenSnapshotEventDelivery
 
-        do {
-            let content = try await contentCache.captureContent(
-                requiredDisplayIDs: requiredDisplayIDs,
-                requiredWindowIDs: excludingWindowIDs,
-                cacheEpoch: cacheEpoch
-            ).content
+        func run() async {
             guard !Task.isCancelled else { return }
-            let excludedWindows = content.windows.filter { excludingWindowIDs.contains($0.windowID) }
-            guard Set(excludedWindows.map(\.windowID)) == excludingWindowIDs else {
-                throw ScreenSnapshotProviderError.excludedWindowsNotFound
-            }
 
-            let contentBox = ShareableContentBox(content: content)
-            let excludedBox = ExcludedWindowsBox(windows: excludedWindows)
-            await withTaskGroup(of: ScreenSnapshotEvent.self) { group in
+            do {
+                let content = try await contentCache.captureContent(
+                    requiredDisplayIDs: requiredDisplayIDs,
+                    requiredWindowIDs: excludingWindowIDs,
+                    cacheEpoch: cacheEpoch
+                ).content
+                guard !Task.isCancelled else { return }
+                let excludedWindows = content.windows.filter { excludingWindowIDs.contains($0.windowID) }
+                guard Set(excludedWindows.map(\.windowID)) == excludingWindowIDs else {
+                    throw ScreenSnapshotProviderError.excludedWindowsNotFound
+                }
+
+                let contentBox = ShareableContentBox(content: content)
+                let excludedBox = ExcludedWindowsBox(windows: excludedWindows)
+                await withTaskGroup(of: ScreenSnapshotEvent.self) { group in
+                    for target in targets {
+                        group.addTask {
+                            await ScreenSnapshotProvider.capture(
+                                target: target,
+                                content: contentBox.content,
+                                excludedWindows: excludedBox.windows
+                            )
+                        }
+                    }
+
+                    for await event in group {
+                        guard !Task.isCancelled else {
+                            group.cancelAll()
+                            return
+                        }
+                        delivery.send(event)
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
                 for target in targets {
-                    group.addTask {
-                        await Self.capture(
-                            target: target,
-                            content: contentBox.content,
-                            excludedWindows: excludedBox.windows
-                        )
-                    }
-                }
-
-                for await event in group {
-                    guard !Task.isCancelled else {
-                        group.cancelAll()
-                        return
-                    }
-                    delivery.send(event)
+                    delivery.send(.failure(displayID: target.displayID, error: error))
                 }
             }
-        } catch {
+
             guard !Task.isCancelled else { return }
-            for target in targets {
-                delivery.send(.failure(displayID: target.displayID, error: error))
-            }
+            delivery.send(.finished)
         }
-
-        guard !Task.isCancelled else { return }
-        delivery.send(.finished)
     }
 
     private static func capture(
