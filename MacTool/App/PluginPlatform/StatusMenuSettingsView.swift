@@ -135,7 +135,7 @@ struct StatusMenuSettingsView: View {
                 }
             }
             .padding(SettingsDesignMetrics.pagePadding)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: 880, alignment: .topLeading)
         }
         .task { load() }
         // 窗口常驻复用、重开不换内容视图：显形时重建分组（补齐开窗后才登记的插件）。

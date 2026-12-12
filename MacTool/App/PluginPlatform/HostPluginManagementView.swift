@@ -16,137 +16,63 @@ import PluginUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - 管理区视图
+// MARK: - 管理区模型与视图
 
-/// 插件管理区：describe 加载 → 通用渲染；变更操作回传刷新后描述。
-struct HostPluginManagementView: View {
+/// 插件管理区共享状态模型：描述加载/命令执行/列表编辑状态的唯一来源，
+/// 供统计条、操作列与列表区共用同一份 descriptor（操作后计数实时一致）。
+@MainActor
+@Observable
+final class HostPluginManagementModel {
     let platform: ProductionPluginPlatform
     let pluginID: PluginID
-    let commandID: CommandID
+    var commandID: CommandID
     var isAvailable: Bool
-    /// 外层详情滚动代理（分节索引跳转用；nil 时不渲染索引行）。
-    var scrollProxy: ScrollViewProxy?
 
     /// 长列表搜索文本（按列表 key 隔离）。
-    @State private var searchTexts: [String: String] = [:]
+    var searchTexts: [String: String] = [:]
+    var descriptor: PluginManagementDescriptor?
+    var isLoading = false
+    var loadFailedCategory: String?
+    var isBusy = false
+    var infoText: String?
+    var errorText: String?
+    var pendingAction: PluginSDK.PluginManagementAction?
+    var pendingDeleteListID: String?
+    var pendingDeleteItem: PluginManagementItem?
+    var pendingDeleteTitle = ""
+    var editing: ManagementEditorContext?
 
-    @State private var descriptor: PluginManagementDescriptor?
-    @State private var isLoading = false
-    @State private var loadFailedCategory: String?
-    @State private var isBusy = false
-    @State private var infoText: String?
-    @State private var errorText: String?
-    @State private var pendingAction: PluginSDK.PluginManagementAction?
-    @State private var pendingDeleteListID: String?
-    @State private var pendingDeleteItem: PluginManagementItem?
-    @State private var pendingDeleteTitle = ""
-    @State private var editing: ManagementEditorContext?
-
-    private struct ManagementEditorContext: Identifiable {
+    struct ManagementEditorContext: Identifiable {
         let list: PluginManagementList
         let item: PluginManagementItem?
         var id: String { "\(list.key):\(item?.id ?? "new")" }
+    }
+
+    init(
+        platform: ProductionPluginPlatform,
+        pluginID: PluginID,
+        commandID: CommandID,
+        isAvailable: Bool
+    ) {
+        self.platform = platform
+        self.pluginID = pluginID
+        self.commandID = commandID
+        self.isAvailable = isAvailable
     }
 
     private var options30s: CallOptions? {
         try? CallOptions(requestedTotalBudgetMs: 30_000)
     }
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                SettingsDesignSectionLabel("插件管理")
-                Spacer()
-                if descriptor != nil {
-                    Button {
-                        Task { await reload() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(isBusy || isLoading)
-                    .help("刷新")
-                }
-            }
-            if !isAvailable {
-                Text("先在插件管理中启用并启动此插件，即可在此管理其状态、操作与列表。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else if let descriptor {
-                content(descriptor)
-            } else if let loadFailedCategory {
-                HStack(spacing: 8) {
-                    Text("插件管理不可用（类别 \(loadFailedCategory)）")
-                        .font(.caption)
-                        .foregroundStyle(.red)
-                    Button("重试") { Task { await reload() } }
-                }
-            } else {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("正在加载插件管理…").foregroundStyle(.secondary)
-                }
-            }
-            if let errorText {
-                Text(errorText).font(.caption).foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if let infoText {
-                Text(infoText).font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .task { await reloadIfNeeded() }
-        .onChange(of: isAvailable) { _, available in
-            if available { Task { await reload() } }
-        }
-        .onChange(of: commandID) { _, _ in
-            descriptor = nil
-            loadFailedCategory = nil
-            errorText = nil
-            infoText = nil
-            Task { await reload() }
-        }
-        .confirmationDialog(
-            pendingAction?.title ?? "确认操作",
-            isPresented: Binding(
-                get: { pendingAction != nil },
-                set: { if !$0 { pendingAction = nil } }),
-            presenting: pendingAction
-        ) { action in
-            Button(action.destructive ? "确认执行" : "执行", role: action.destructive ? .destructive : nil) {
-                pendingAction = nil
-                Task { await perform(.action(action.key), budgetMs: 600_000) }
-            }
-            Button("取消", role: .cancel) { pendingAction = nil }
-        } message: { action in
-            Text("确定要执行「\(action.title)」吗？")
-        }
-        .confirmationDialog(
-            "删除「\(pendingDeleteTitle)」？",
-            isPresented: Binding(
-                get: { pendingDeleteItem != nil },
-                set: { if !$0 { pendingDeleteItem = nil } })
-        ) {
-            Button("删除", role: .destructive) {
-                guard let listID = pendingDeleteListID, let item = pendingDeleteItem else { return }
-                pendingDeleteItem = nil
-                Task { await perform(.remove(list: listID, itemID: item.id)) }
-            }
-            Button("取消", role: .cancel) { pendingDeleteItem = nil }
-        } message: {
-            Text("删除后不可恢复。")
-        }
-        .sheet(item: $editing) { context in
-            HostManagementItemEditorView(list: context.list, item: context.item) { values in
-                await perform(
-                    .upsert(list: context.list.key, itemID: context.item?.id, values: values)
-                )
-            }
-        }
+    /// 命令变更时重置描述相关状态（容器 onChange 调用）。
+    func resetForCommandChange() {
+        descriptor = nil
+        loadFailedCategory = nil
+        errorText = nil
+        infoText = nil
     }
 
-    /// 分节索引锚点（与下方各区 .id 约定一致）：状态/操作/快捷键/各列表。
-    private func sectionAnchors(_ descriptor: PluginManagementDescriptor) -> [(title: String, anchor: String)] {
+    func sectionAnchors(_ descriptor: PluginManagementDescriptor) -> [(title: String, anchor: String)] {
         var anchors: [(title: String, anchor: String)] = []
         if !descriptor.status.isEmpty { anchors.append(("状态", "mgmt-status")) }
         if !descriptor.actions.isEmpty { anchors.append(("操作", "mgmt-actions")) }
@@ -158,102 +84,8 @@ struct HostPluginManagementView: View {
     }
 
     @ViewBuilder
-    private func content(_ descriptor: PluginManagementDescriptor) -> some View {
-        let anchors = sectionAnchors(descriptor)
-        if let scrollProxy, anchors.count > 1 {
-            // 窄列时横向滚动而非挤压换行（双栏布局下管理列仅约 264pt）。
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                ForEach(anchors, id: \.anchor) { anchor in
-                    Button(anchor.title) {
-                        withAnimation { scrollProxy.scrollTo(anchor.anchor, anchor: .top) }
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(
-                        Color(nsColor: .controlBackgroundColor),
-                        in: Capsule()
-                    )
-                    .overlay {
-                        Capsule().strokeBorder(Color(nsColor: .separatorColor).opacity(0.3), lineWidth: 0.5)
-                    }
-                    .controlSize(.small)
-                    }
-                }
-            }
-        }
-        if !descriptor.status.isEmpty {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 110), spacing: 8)],
-                alignment: .leading,
-                spacing: 8
-            ) {
-                ForEach(descriptor.status) { row in
-                    SettingsDesignStatCard(label: row.label, value: row.value)
-                }
-            }
-            .id("mgmt-status")
-        }
-        if !descriptor.actions.isEmpty {
-            SettingsDesignSectionCard(title: "操作") {
-                ForEach(Array(descriptor.actions.enumerated()), id: \.element.key) { index, action in
-                    HStack(spacing: 8) {
-                        Text(action.title)
-                            .font(.callout)
-                            .foregroundStyle(action.destructive ? Color.red : Color.primary)
-                        Spacer(minLength: 8)
-                        Button("执行", role: action.destructive ? .destructive : nil) {
-                            if action.destructive || action.needsConfirmation {
-                                pendingAction = action
-                            } else {
-                                Task { await perform(.action(action.key), budgetMs: 600_000) }
-                            }
-                        }
-                        .controlSize(.small)
-                        .disabled(isBusy)
-                    }
-                    if index < descriptor.actions.count - 1 { Divider().opacity(0.5) }
-                }
-            }
-            .id("mgmt-actions")
-        }
-        if !descriptor.hotkeys.isEmpty {
-            SettingsDesignSectionCard(title: "快捷键") {
-                ForEach(descriptor.hotkeys) { hotkey in
-                    HStack(spacing: 8) {
-                        Text(hotkey.title)
-                        Spacer(minLength: 8)
-                        HostKeyRecorderView(
-                            kind: hotkey.kind,
-                            label: hotkey.label.isEmpty ? nil : hotkey.label,
-                            isEnabled: !isBusy
-                        ) { value in
-                            Task { await perform(.setHotkey(id: hotkey.key, value: value)) }
-                        }
-                        if valueIsSet(hotkey.value) {
-                            Button {
-                                Task { await perform(.setHotkey(id: hotkey.key, value: nil)) }
-                            } label: {
-                                Image(systemName: "xmark.circle")
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isBusy)
-                            .help("清除快捷键")
-                        }
-                    }
-                }
-            }
-            .id("mgmt-hotkeys")
-        }
-        ForEach(descriptor.lists) { list in
-            listSection(list)
-        }
-    }
 
-    /// 长列表搜索过滤：条目数超阈值才显示搜索框；按标题/副题/字段文本包含匹配。
-    private func filteredItems(_ list: PluginManagementList) -> [PluginManagementItem] {
+    func filteredItems(_ list: PluginManagementList) -> [PluginManagementItem] {
         let query = (searchTexts[list.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return list.items }
         let needle = query.lowercased()
@@ -267,98 +99,21 @@ struct HostPluginManagementView: View {
     }
 
     @ViewBuilder
-    private func listSection(_ list: PluginManagementList) -> some View {
-        let displayed = filteredItems(list)
-        let query = (searchTexts[list.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        // 单条目伪列表（不可增删，仅编辑那一条）标题不带「（1）」计数。
-        let showsCount = list.items.count != 1 || list.canCreate || list.canDelete
-        let sectionTitle = showsCount ? "\(list.title)（\(list.items.count)）" : list.title
-        SettingsDesignSectionCard(title: sectionTitle) {
-            if list.canCreate || list.items.count > 7 {
-                HStack(spacing: 8) {
-                    if list.items.count > 7 {
-                        HStack(spacing: 4) {
-                            Image(systemName: "magnifyingglass")
-                                .foregroundStyle(.secondary)
-                            TextField("搜索", text: bindingForSearch(list.key))
-                                .textFieldStyle(.plain)
-                                .accessibilityLabel("搜索\(list.title)")
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(
-                            Color(nsColor: .textBackgroundColor),
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        )
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.4), lineWidth: 0.5)
-                        }
-                    }
-                    Spacer(minLength: 8)
-                    if list.canCreate {
-                        Button {
-                            editing = ManagementEditorContext(list: list, item: nil)
-                        } label: {
-                            Label(list.createTitle, systemImage: "plus")
-                        }
-                        .controlSize(.small)
-                        .disabled(isBusy)
-                    }
-                }
-            }
-            if list.items.isEmpty {
-                Text(list.emptyText)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else if displayed.isEmpty {
-                Text("没有匹配「\(query)」的条目")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(displayed) { item in
-                        ManagementItemRow(
-                            title: rowTitle(list: list, item: item),
-                            subtitle: rowSubtitle(list: list, item: item),
-                            urlValue: urlText(list: list, item: item),
-                            canUpdate: list.canUpdate,
-                            canMove: list.canMove,
-                            canDelete: list.canDelete,
-                            deleteTitle: list.deleteTitle,
-                            isBusy: isBusy,
-                            onEdit: { editing = ManagementEditorContext(list: list, item: item) },
-                            onDelete: {
-                                pendingDeleteListID = list.key
-                                pendingDeleteItem = item
-                                pendingDeleteTitle = rowTitle(list: list, item: item)
-                            },
-                            onMove: { direction in
-                                Task { await perform(.move(list: list.key, itemID: item.id, direction: direction)) }
-                            }
-                        )
-                    }
-                }
-            }
-        }
-        .id("mgmt-list-\(list.key)")
-    }
 
-    /// 列表声明的链接字段值（非空字符串才渲染复制按钮）。
-    private func urlText(list: PluginManagementList, item: PluginManagementItem) -> String? {
+    func urlText(list: PluginManagementList, item: PluginManagementItem) -> String? {
         guard let key = list.urlKey,
               case .string(let text)? = item.values[key], !text.isEmpty else { return nil }
         return text
     }
 
-    private func bindingForSearch(_ listKey: String) -> Binding<String> {
+    func bindingForSearch(_ listKey: String) -> Binding<String> {
         Binding(
-            get: { searchTexts[listKey] ?? "" },
-            set: { searchTexts[listKey] = $0 }
+            get: { self.searchTexts[listKey] ?? "" },
+            set: { self.searchTexts[listKey] = $0 }
         )
     }
 
-    private func rowTitle(list: PluginManagementList, item: PluginManagementItem) -> String {
+    func rowTitle(list: PluginManagementList, item: PluginManagementItem) -> String {
         let keys = list.summaryKeys.isEmpty ? list.fields.map(\.key) : list.summaryKeys
         for key in keys {
             let text = displayText(list: list, key: key, value: item.values[key])
@@ -367,7 +122,7 @@ struct HostPluginManagementView: View {
         return item.id
     }
 
-    private func rowSubtitle(list: PluginManagementList, item: PluginManagementItem) -> String {
+    func rowSubtitle(list: PluginManagementList, item: PluginManagementItem) -> String {
         let keys = list.summaryKeys.isEmpty ? list.fields.map(\.key) : list.summaryKeys
         let texts = keys.dropFirst().map {
             displayText(list: list, key: $0, value: item.values[$0])
@@ -375,7 +130,7 @@ struct HostPluginManagementView: View {
         return texts.prefix(2).joined(separator: " · ")
     }
 
-    private func displayText(list: PluginManagementList, key: String, value: JSONValue?) -> String {
+    func displayText(list: PluginManagementList, key: String, value: JSONValue?) -> String {
         guard let value else { return "" }
         let kind = list.fields.first { $0.key == key }?.kind
         if kind == .hotkey || kind == .inputChord || kind == .keySpec {
@@ -387,19 +142,17 @@ struct HostPluginManagementView: View {
         return HostManagementValueFormatter.text(value)
     }
 
-    private func valueIsSet(_ value: JSONValue) -> Bool {
+    func valueIsSet(_ value: JSONValue) -> Bool {
         if case .null = value { return false }
         return true
     }
 
-    // MARK: - 命令执行
-
-    private func reloadIfNeeded() async {
+    func reloadIfNeeded() async {
         guard isAvailable, descriptor == nil, !isLoading else { return }
         await reload()
     }
 
-    private func reload() async {
+    func reload() async {
         guard isAvailable, let options = options30s else { return }
         isLoading = true
         defer { isLoading = false }
@@ -423,7 +176,7 @@ struct HostPluginManagementView: View {
 
     /// 执行一次管理操作：成功以返回描述刷新（并呈现 message），业务失败呈现原文。
     @discardableResult
-    private func perform(_ request: PluginManagementRequest, budgetMs: Int64 = 30_000) async -> Bool {
+    func perform(_ request: PluginManagementRequest, budgetMs: Int64 = 30_000) async -> Bool {
         guard let options = try? CallOptions(requestedTotalBudgetMs: budgetMs) else { return false }
         isBusy = true
         defer { isBusy = false }
@@ -448,6 +201,360 @@ struct HostPluginManagementView: View {
             errorText = "操作失败（类别 \(DeclarativeSettingsErrorCategory.token(for: error).rawValue)）"
             return false
         }
+    }
+}
+
+/// 插件管理区：describe 加载 → 通用渲染；变更操作回传刷新后描述。
+/// 布局（卡片网格）：锚点 chips → 状态磁贴条（全宽）→ 表单与操作/快捷键双栏
+/// （窄时单栏）→ 列表区全宽；一切变更经同一命令回插件进程执行并以返回
+/// 描述刷新共享模型。本视图不内置任何插件业务知识，凭据类数据不在协议内。
+struct HostPluginManagementView<Forms: View>: View {
+    let platform: ProductionPluginPlatform
+    let pluginID: PluginID
+    let commandID: CommandID
+    var isAvailable: Bool
+    /// 外层详情滚动代理（分节索引跳转用；nil 时不渲染索引行）。
+    var scrollProxy: ScrollViewProxy?
+    /// 是否有声明式表单列（决定是否启用双栏并排）。
+    let hasForms: Bool
+    @ViewBuilder let forms: () -> Forms
+
+    @State private var model: HostPluginManagementModel
+
+    init(
+        platform: ProductionPluginPlatform,
+        pluginID: PluginID,
+        commandID: CommandID,
+        isAvailable: Bool,
+        hasForms: Bool,
+        scrollProxy: ScrollViewProxy? = nil,
+        @ViewBuilder forms: @escaping () -> Forms
+    ) {
+        self.platform = platform
+        self.pluginID = pluginID
+        self.commandID = commandID
+        self.isAvailable = isAvailable
+        self.scrollProxy = scrollProxy
+        self.hasForms = hasForms
+        self.forms = forms
+        _model = State(initialValue: HostPluginManagementModel(
+            platform: platform, pluginID: pluginID, commandID: commandID, isAvailable: isAvailable
+        ))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
+            HStack(spacing: 8) {
+                SettingsDesignSectionLabel("插件管理")
+                Spacer()
+                if model.descriptor != nil {
+                    Button {
+                        Task { await model.reload() }
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(model.isBusy || model.isLoading)
+                    .help("刷新")
+                }
+            }
+            if !isAvailable {
+                Text("先在插件管理中启用并启动此插件，即可在此管理其状态、操作与列表。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if let descriptor = model.descriptor {
+                anchorsRow(descriptor)
+                statsStrip(descriptor)
+                if hasForms {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: SettingsDesignMetrics.sectionSpacing) {
+                            forms()
+                                .frame(minWidth: 280, idealWidth: 280, maxWidth: .infinity, alignment: .leading)
+                            operationsColumn(descriptor)
+                                .frame(width: 248, alignment: .leading)
+                        }
+                        VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
+                            forms()
+                            operationsColumn(descriptor)
+                        }
+                    }
+                } else {
+                    operationsColumn(descriptor)
+                }
+                listsColumn(descriptor)
+            } else if let loadFailedCategory = model.loadFailedCategory {
+                HStack(spacing: 8) {
+                    Text("插件管理不可用（类别 \(loadFailedCategory)）")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                    Button("重试") { Task { await model.reload() } }
+                }
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在加载插件管理…").foregroundStyle(.secondary)
+                }
+            }
+            if let errorText = model.errorText {
+                Text(errorText).font(.caption).foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if let infoText = model.infoText {
+                Text(infoText).font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .task { await model.reloadIfNeeded() }
+        .onChange(of: isAvailable) { _, available in
+            model.isAvailable = available
+            if available { Task { await model.reload() } }
+        }
+        .onChange(of: commandID) { _, newID in
+            model.commandID = newID
+            model.resetForCommandChange()
+            Task { await model.reload() }
+        }
+        .confirmationDialog(
+            model.pendingAction?.title ?? "确认操作",
+            isPresented: Binding(
+                get: { model.pendingAction != nil },
+                set: { if !$0 { model.pendingAction = nil } }),
+            presenting: model.pendingAction
+        ) { action in
+            Button(action.destructive ? "确认执行" : "执行", role: action.destructive ? .destructive : nil) {
+                model.pendingAction = nil
+                Task { await model.perform(.action(action.key), budgetMs: 600_000) }
+            }
+            Button("取消", role: .cancel) { model.pendingAction = nil }
+        } message: { action in
+            Text("确定要执行「\(action.title)」吗？")
+        }
+        .confirmationDialog(
+            "删除「\(model.pendingDeleteTitle)」？",
+            isPresented: Binding(
+                get: { model.pendingDeleteItem != nil },
+                set: { if !$0 { model.pendingDeleteItem = nil } })
+        ) {
+            Button("删除", role: .destructive) {
+                guard let listID = model.pendingDeleteListID, let item = model.pendingDeleteItem else { return }
+                model.pendingDeleteItem = nil
+                Task { await model.perform(.remove(list: listID, itemID: item.id)) }
+            }
+            Button("取消", role: .cancel) { model.pendingDeleteItem = nil }
+        } message: {
+            Text("删除后不可恢复。")
+        }
+        .sheet(item: Binding(get: { model.editing }, set: { model.editing = $0 })) { context in
+            HostManagementItemEditorView(list: context.list, item: context.item) { values in
+                await model.perform(
+                    .upsert(list: context.list.key, itemID: context.item?.id, values: values)
+                )
+            }
+        }
+    }
+
+    /// 分节索引锚点行（横滚，窄列不挤压）。
+    @ViewBuilder
+    private func anchorsRow(_ descriptor: PluginManagementDescriptor) -> some View {
+        let anchors = model.sectionAnchors(descriptor)
+        if let scrollProxy, anchors.count > 1 {
+            // 窄列时横向滚动而非挤压换行（双栏布局下管理列仅约 264pt）。
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                ForEach(anchors, id: \.anchor) { anchor in
+                    Button(anchor.title) {
+                        withAnimation { scrollProxy.scrollTo(anchor.anchor, anchor: .top) }
+                    }
+                    .buttonStyle(.borderless)
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(
+                        Color(nsColor: .controlBackgroundColor),
+                        in: Capsule()
+                    )
+                    .overlay {
+                        Capsule().strokeBorder(Color(nsColor: .separatorColor).opacity(0.3), lineWidth: 0.5)
+                    }
+                    .controlSize(.small)
+                    }
+                }
+            }
+            // 横滚溢出时边缘渐隐提示可滑（常开 16pt 渐隐）。
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0),
+                        .init(color: .white, location: 0.06),
+                        .init(color: .white, location: 0.94),
+                        .init(color: .clear, location: 1)
+                    ],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+        }
+    }
+
+    /// 状态磁贴条（全宽）。
+    @ViewBuilder
+    private func statsStrip(_ descriptor: PluginManagementDescriptor) -> some View {
+        if !descriptor.status.isEmpty {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 124), spacing: 8)],
+                alignment: .leading,
+                spacing: 8
+            ) {
+                ForEach(descriptor.status) { row in
+                    SettingsDesignStatCard(label: row.label, value: row.value)
+                }
+            }
+            .id("mgmt-status")
+        }
+    }
+
+    /// 操作与快捷键列（双栏右列 / 单栏全宽共用）。
+    @ViewBuilder
+    private func operationsColumn(_ descriptor: PluginManagementDescriptor) -> some View {
+        VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
+        if !descriptor.actions.isEmpty {
+            SettingsDesignSectionCard(title: "操作") {
+                ForEach(Array(descriptor.actions.enumerated()), id: \.element.key) { index, action in
+                    HStack(spacing: 8) {
+                        Text(action.title)
+                            .font(.callout)
+                            .foregroundStyle(action.destructive ? Color.red : Color.primary)
+                        Spacer(minLength: 8)
+                        Button("执行", role: action.destructive ? .destructive : nil) {
+                            if action.destructive || action.needsConfirmation {
+                                model.pendingAction = action
+                            } else {
+                                Task { await model.perform(.action(action.key), budgetMs: 600_000) }
+                            }
+                        }
+                        .controlSize(.small)
+                        .disabled(model.isBusy)
+                    }
+                    if index < descriptor.actions.count - 1 { Divider().opacity(0.5) }
+                }
+            }
+            .id("mgmt-actions")
+        }
+
+        if !descriptor.hotkeys.isEmpty {
+            SettingsDesignSectionCard(title: "快捷键") {
+                ForEach(descriptor.hotkeys) { hotkey in
+                    HStack(spacing: 8) {
+                        Text(hotkey.title)
+                        Spacer(minLength: 8)
+                        HostKeyRecorderView(
+                            kind: hotkey.kind,
+                            label: hotkey.label.isEmpty ? nil : hotkey.label,
+                            isEnabled: !model.isBusy
+                        ) { value in
+                            Task { await model.perform(.setHotkey(id: hotkey.key, value: value)) }
+                        }
+                        if model.valueIsSet(hotkey.value) {
+                            Button {
+                                Task { await model.perform(.setHotkey(id: hotkey.key, value: nil)) }
+                            } label: {
+                                Image(systemName: "xmark.circle")
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.isBusy)
+                            .help("清除快捷键")
+                        }
+                    }
+                }
+            }
+            .id("mgmt-hotkeys")
+        }
+        }
+    }
+
+    /// 列表区（全宽）。
+    @ViewBuilder
+    private func listsColumn(_ descriptor: PluginManagementDescriptor) -> some View {
+        ForEach(descriptor.lists) { list in
+            listSection(list)
+        }
+    }
+
+    @ViewBuilder
+    private func listSection(_ list: PluginManagementList) -> some View {
+        let displayed = model.filteredItems(list)
+        let query = (model.searchTexts[list.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // 单条目伪列表（不可增删，仅编辑那一条）标题不带「（1）」计数。
+        let showsCount = list.items.count != 1 || list.canCreate || list.canDelete
+        let sectionTitle = showsCount ? "\(list.title)（\(list.items.count)）" : list.title
+        SettingsDesignSectionCard(title: sectionTitle) {
+            if list.canCreate || list.items.count > 7 {
+                HStack(spacing: 8) {
+                    if list.items.count > 7 {
+                        HStack(spacing: 4) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(.secondary)
+                            TextField("搜索", text: model.bindingForSearch(list.key))
+                                .textFieldStyle(.plain)
+                                .accessibilityLabel("搜索\(list.title)")
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            Color(nsColor: .textBackgroundColor),
+                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.4), lineWidth: 0.5)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    if list.canCreate {
+                        Button {
+                            model.editing = HostPluginManagementModel.ManagementEditorContext(list: list, item: nil)
+                        } label: {
+                            Label(list.createTitle, systemImage: "plus")
+                        }
+                        .controlSize(.small)
+                        .disabled(model.isBusy)
+                    }
+                }
+            }
+            if list.items.isEmpty {
+                Text(list.emptyText)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else if displayed.isEmpty {
+                Text("没有匹配「\(query)」的条目")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(displayed) { item in
+                        ManagementItemRow(
+                            title: model.rowTitle(list: list, item: item),
+                            subtitle: model.rowSubtitle(list: list, item: item),
+                            urlValue: model.urlText(list: list, item: item),
+                            canUpdate: list.canUpdate,
+                            canMove: list.canMove,
+                            canDelete: list.canDelete,
+                            deleteTitle: list.deleteTitle,
+                            isBusy: model.isBusy,
+                            onEdit: { model.editing = HostPluginManagementModel.ManagementEditorContext(list: list, item: item) },
+                            onDelete: {
+                                model.pendingDeleteListID = list.key
+                                model.pendingDeleteItem = item
+                                model.pendingDeleteTitle = model.rowTitle(list: list, item: item)
+                            },
+                            onMove: { direction in
+                                Task { await model.perform(.move(list: list.key, itemID: item.id, direction: direction)) }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        .id("mgmt-list-\(list.key)")
     }
 }
 

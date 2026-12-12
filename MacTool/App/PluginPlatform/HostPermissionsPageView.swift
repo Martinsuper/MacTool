@@ -68,6 +68,11 @@ struct HostPermissionsPageView: View {
     @State private var actionError: String?
     @State private var showHelp = false
 
+    /// 已授权项数（屏幕录制/辅助功能/Finder 自动化）。
+    private var grantedCount: Int {
+        [screenRecording, accessibility, finderAutomation == .granted].filter { $0 }.count
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
@@ -81,6 +86,14 @@ struct HostPermissionsPageView: View {
                         .disabled(isRefreshing || requestingFinder)
                         .accessibilityIdentifier("host-permissions-refresh")
                 }
+                // 汇总行：三项授权进度一目了然（检测中状态计为未授权）。
+                HStack(spacing: 6) {
+                    SettingsDesignStatusDot(
+                        tone: grantedCount == 3 ? .good : .warn,
+                        label: "已授权 \(grantedCount)/3 项"
+                    )
+                }
+                .accessibilityIdentifier("host-permissions-summary")
                 if !screenRecording {
                     Label("截图需要屏幕录制权限。授权后，请再次使用截图快捷键。", systemImage: "info.circle")
                         .font(.system(size: 13, weight: .medium))
@@ -130,7 +143,7 @@ struct HostPermissionsPageView: View {
                 .accessibilityIdentifier("host-permissions-help")
             }
             .padding(SettingsDesignMetrics.pagePadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: 640, alignment: .leading)
         }
         .onAppear { refresh() }
     }

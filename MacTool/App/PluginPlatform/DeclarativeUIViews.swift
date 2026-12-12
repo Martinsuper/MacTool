@@ -307,10 +307,13 @@ struct DeclarativeSettingsFormView: View {
                     }
                 }
                 if let description = field.description {
+                    // 描述最多两行：窄列下单行/折行参差会使行高不齐；全文在悬停提示中兜底。
                     Text(description)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                        .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
+                        .help(description)
                 }
             }
             .frame(width: SettingsDesignMetrics.labelColumnWidth, alignment: .leading)

@@ -16,6 +16,7 @@ struct LoginItemSettings: View {
                 status = SMAppService.mainApp.status
             }
         ))
+        .toggleStyle(.switch)
         if status == .requiresApproval {
             Button("打开登录项设置…") { SMAppService.openSystemSettingsLoginItems() }
         }

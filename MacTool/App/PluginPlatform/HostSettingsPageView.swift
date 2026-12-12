@@ -242,35 +242,31 @@ struct HostSettingsPageView: View {
                 ScrollView {
                     detailColumns(entry: entry, proxy: proxy)
                         .padding(SettingsDesignMetrics.pagePadding)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        // 拉宽窗口时正文不无限伸展（标签与控件间距随窗宽拉大）：
+                        // 内容封顶 880pt 左对齐，页头仍保持全宽。
+                        .frame(maxWidth: 880, alignment: .leading)
                 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// 详情双栏布局（卡片网格）：宽度足够时表单与插件管理并排，窄时单栏。
-    /// 两列各设最小 260pt 理想宽，使 ViewThatFits 在详情可用宽度不足时回退单栏。
+    /// 详情布局（卡片网格）：插件管理视图内部处理「状态条全宽 → 表单与操作双栏 → 列表全宽」；
+    /// 双栏由其 ViewThatFits 按可用宽度回退单栏。管理视图缺失时回退到表单列。
     @ViewBuilder
     private func detailColumns(entry: HostSettingsEntry, proxy: ScrollViewProxy) -> some View {
         let hasForm = !entry.contributions.isEmpty
         let hasManagement = entry.managementCommandID != nil
         if hasForm, hasManagement {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: SettingsDesignMetrics.sectionSpacing) {
-                    formColumn(entry: entry)
-                    managementColumn(entry: entry, proxy: proxy)
-                        .frame(width: 248, alignment: .leading)
-                }
-                VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
-                    formColumn(entry: entry)
-                    managementColumn(entry: entry, proxy: proxy)
-                }
+            managementColumn(entry: entry, proxy: proxy, hasForms: true) {
+                formColumn(entry: entry)
             }
         } else if hasForm {
             formColumn(entry: entry)
         } else if hasManagement {
-            managementColumn(entry: entry, proxy: proxy)
+            managementColumn(entry: entry, proxy: proxy, hasForms: false) {
+                EmptyView()
+            }
         }
     }
 
@@ -287,18 +283,22 @@ struct HostSettingsPageView: View {
                 }
             }
         }
-        .frame(minWidth: 280, idealWidth: 280, maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 280, idealWidth: 280, maxWidth: 420, alignment: .leading)
     }
 
-    /// 插件管理列（状态/操作/快捷键/列表分区）。
+    /// 插件管理区（状态磁贴全宽、表单与操作双栏、列表全宽）；
+    /// `forms` 仅在存在声明式表单列时启用双栏并排（否则只是分区堆叠）。
     @ViewBuilder
-    private func managementColumn(entry: HostSettingsEntry, proxy: ScrollViewProxy) -> some View {
+    private func managementColumn<Forms: View>(
+        entry: HostSettingsEntry, proxy: ScrollViewProxy, hasForms: Bool,
+        @ViewBuilder forms: @escaping () -> Forms
+    ) -> some View {
         if let managementCommandID = entry.managementCommandID {
             HostPluginManagementView(
                 platform: platform, pluginID: entry.pluginID,
                 commandID: managementCommandID,
                 isAvailable: commandAvailablePluginIDs.contains(entry.pluginID),
-                scrollProxy: proxy
+                hasForms: hasForms, scrollProxy: proxy, forms: forms
             )
             // 按插件身份隔离状态：否则切 tab 时 @State 描述会残留上一个插件的。
             .id(entry.pluginID)

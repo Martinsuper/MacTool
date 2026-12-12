@@ -29,6 +29,11 @@ public enum SettingsDesignMetrics {
     public static let headerIconSize: CGFloat = 28
     /// 表单标签列宽：左对齐固定宽，使各行控件左边缘对齐。
     public static let labelColumnWidth: CGFloat = 140
+
+    /// 卡片描边色：深色模式下提高不透明度，避免卡片边界与背景融为一体。
+    public static func cardBorderColor(_ scheme: ColorScheme) -> Color {
+        Color(nsColor: .separatorColor).opacity(scheme == .dark ? 0.55 : 0.3)
+    }
 }
 
 /// 分节标题：11pt 半粗、次级色、大写追踪（中文不受大写变换影响，仅拉开字距）。
@@ -49,6 +54,7 @@ public struct SettingsDesignSectionLabel: View {
 /// 统一分组卡片：标题在卡外上方、内容在半透明控制背景卡内、脚注在卡外下方，
 /// 与插件侧历史外观（MTSettingsSection）同构，此处为收敛后的单一实现。
 public struct SettingsDesignSectionCard<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     private let title: String?
     private let footer: String?
     @ViewBuilder private let content: Content
@@ -80,7 +86,7 @@ public struct SettingsDesignSectionCard<Content: View>: View {
             )
             .overlay {
                 RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.3), lineWidth: 0.5)
+                    .strokeBorder(SettingsDesignMetrics.cardBorderColor(colorScheme), lineWidth: 0.5)
             }
             if let footer {
                 Text(footer)
@@ -94,6 +100,8 @@ public struct SettingsDesignSectionCard<Content: View>: View {
 
 /// 卡片容器修饰：把已有内容块收进与分节卡同一外观（权限卡等既有卡片迁移用）。
 public struct SettingsDesignCardModifier: ViewModifier {
+    @Environment(\.colorScheme) private var colorScheme
+
     public init() {}
 
     public func body(content: Content) -> some View {
@@ -107,7 +115,7 @@ public struct SettingsDesignCardModifier: ViewModifier {
             )
             .overlay {
                 RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.3), lineWidth: 0.5)
+                    .strokeBorder(SettingsDesignMetrics.cardBorderColor(colorScheme), lineWidth: 0.5)
             }
     }
 }
@@ -121,6 +129,7 @@ extension View {
 
 /// 页面页头：图标瓦片 + 标题/副题 + 右侧操作区。宿主固定页与插件详情共用。
 public struct SettingsDesignPageHeader<Actions: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
     private let symbol: String
     private let title: String
     private let subtitle: String?
@@ -142,7 +151,8 @@ public struct SettingsDesignPageHeader<Actions: View>: View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.primary)
+                // 与侧栏一致用强调色着色（跟随系统强调色设置）；此前为纯灰，与彩色侧栏不一致。
+                .foregroundStyle(.tint)
                 .frame(width: SettingsDesignMetrics.headerIconSize, height: SettingsDesignMetrics.headerIconSize)
                 .background(
                     Color(nsColor: .controlBackgroundColor),
@@ -150,7 +160,7 @@ public struct SettingsDesignPageHeader<Actions: View>: View {
                 )
                 .overlay {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.3), lineWidth: 0.5)
+                        .strokeBorder(SettingsDesignMetrics.cardBorderColor(colorScheme), lineWidth: 0.5)
                 }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
@@ -230,6 +240,7 @@ public struct SettingsDesignStatusDot: View {
 
 /// 横向统计小卡：管理区状态原文的卡片化呈现（标签 + 状态点 + 值）。
 public struct SettingsDesignStatCard: View {
+    @Environment(\.colorScheme) private var colorScheme
     private let label: String
     private let value: String
 
@@ -248,7 +259,10 @@ public struct SettingsDesignStatCard: View {
             }
             Text(value)
                 .font(.system(size: 15, weight: .semibold))
-                .lineLimit(1)
+                // 窄列下长值允许两行回绕并略缩小字号兜底，避免截断（如「本地识别（Apple …）」）。
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
@@ -259,7 +273,7 @@ public struct SettingsDesignStatCard: View {
         )
         .overlay {
             RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
-                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.3), lineWidth: 0.5)
+                .strokeBorder(SettingsDesignMetrics.cardBorderColor(colorScheme), lineWidth: 0.5)
         }
         .help(value)
     }

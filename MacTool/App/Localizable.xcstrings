@@ -3,210 +3,210 @@
   "strings": {
     "概览": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Overview"
+            "value": "概览"
           }
         }
       }
     },
     "权限与系统": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Permissions & System"
+            "value": "权限与系统"
           }
         }
       }
     },
     "使用与快捷键": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Usage & Shortcuts"
+            "value": "使用与快捷键"
           }
         }
       }
     },
     "存储": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Storage"
+            "value": "存储"
           }
         }
       }
     },
     "规则": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Rules"
+            "value": "规则"
           }
         }
       }
     },
     "固定项": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Pinned"
+            "value": "固定项"
           }
         }
       }
     },
     "快捷短语": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quick Phrases"
+            "value": "快捷短语"
           }
         }
       }
     },
     "外观": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Appearance"
+            "value": "外观"
           }
         }
       }
     },
     "滚动": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scrolling"
+            "value": "滚动"
           }
         }
       }
     },
     "鼠标按键": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mouse Buttons"
+            "value": "鼠标按键"
           }
         }
       }
     },
     "应用列表": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "App List"
+            "value": "应用列表"
           }
         }
       }
     },
     "启动与快捷键": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Launch & Shortcuts"
+            "value": "启动与快捷键"
           }
         }
       }
     },
     "截图": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Screenshot"
+            "value": "截图"
           }
         }
       }
     },
     "关于": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "About"
+            "value": "关于"
           }
         }
       }
     },
     "剪贴板": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clipboard"
+            "value": "剪贴板"
           }
         }
       }
     },
     "鼠标与滚动": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mouse & Scrolling"
+            "value": "鼠标与滚动"
           }
         }
       }
     },
     "快速启动": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quick Launch"
+            "value": "快速启动"
           }
         }
       }
     },
     "通用": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "General"
+            "value": "通用"
           }
         }
       }
     },
     "启动器": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Launcher"
+            "value": "启动器"
           }
         }
       }
     },
     "menu_settings": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Settings…"
+            "value": "设置…"
           }
         }
       }
     },
     "menu_quit": {
       "localizations": {
-        "en": {
+        "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Quit MacTool"
+            "value": "退出 MacTool"
           }
         }
       }

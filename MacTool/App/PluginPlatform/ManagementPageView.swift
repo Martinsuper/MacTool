@@ -179,7 +179,8 @@ struct PluginManagementPageView: View {
             .menuStyle(.borderlessButton).fixedSize()
             .accessibilityLabel("“\(entry.displayName)”的更多操作")
         }
-        .padding(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .disabled(presenter.isActionInFlight)
     }
 
