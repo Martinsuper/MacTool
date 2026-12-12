@@ -244,6 +244,7 @@ final class PassVaultViewModel: ObservableObject {
         }
         return nil
     }
+
     var vaultPathText: String { instance?.uiVaultPath ?? "" }
     var windowHotkeyLabelText: String { instance?.uiWindowHotkeyLabel ?? "" }
     var socketPathText: String { instance?.uiSocketPath ?? "" }

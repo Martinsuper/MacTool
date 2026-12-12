@@ -63,7 +63,7 @@ jobs:
           xcodebuild -version
           brew install xcodegen
           xcodegen generate --spec project.yml
-          MACTOOL_PLUGIN_DERIVED_DATA="$RUNNER_TEMP/MacToolNativePlugins" Scripts/build-native-plugins.sh --release
+          MACTOOL_PLUGIN_DERIVED_DATA="$RUNNER_TEMP/MacToolNativePlugins" Scripts/build-native-plugins.sh --release || { echo "--- dist/native-plugins/build.log (tail) ---"; tail -120 dist/native-plugins/build.log; exit 1; }
           TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PRODUCTS="$RUNNER_TEMP/MacToolNativePlugins/Build/Products/Release" \
           TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PACKAGES="$GITHUB_WORKSPACE/dist/native-plugins" \
           xcodebuild -project MacTool.xcodeproj -scheme MacTool \
