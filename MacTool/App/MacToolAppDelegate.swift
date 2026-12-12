@@ -11,7 +11,7 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   private var titleSlotConfigObserver: NSObjectProtocol?
   /// 标题槽刷新循环任务（每 30 秒拉一次占用插件的 manage 状态；配置变更时重启）。
   private var titleSlotTask: Task<Void, Never>?
-  /// 圆环当前展示比例（扫过动画起点）；nil 表示当前为默认拼图图标。
+  /// 圆环当前展示比例（扫过动画起点）；nil 表示当前为默认品牌图标。
   private var displayedRingFraction: Double?
   /// 多圆环当前展示层值（每项一枚圆环的外→内层比例，仅现存层）；动画起点。
   private var displayedRings: [[Double]] = []
@@ -35,8 +35,7 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     // feature.menuBar.enabled / hideStatusItem 不参与解析（写入它们的是
     // 已移除的代码路径，遵循会让图标永久消失）。
     statusItem?.autosaveName = "MacToolStatusItem"
-    statusItem?.button?.image = NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: "MacTool")
-    statusItem?.button?.image?.isTemplate = true
+    statusItem?.button?.image = makeDefaultStatusImage()
     statusItem?.button?.toolTip = "MacTool 插件宿主"
     statusItem?.button?.target = self
     statusItem?.button?.action = #selector(showMenu)
@@ -238,7 +237,7 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
 
   /// 按样式应用标题槽呈现：仅文字（默认图标+文本）/ 仅圆环 / 圆环+文字 /
   /// 多圆环+文字（rings 为并排多枚嵌套层圆环，取描述带 fractions 的前三行）；
-  /// 行无数值时图形样式回退默认拼图图标（行为同仅文字）。
+  /// 行无数值时图形样式回退默认品牌图标（行为同仅文字）。
   private func applyTitleSlot(text: String, fraction: Double?, rings: [[Double]], labels: [String?] = []) {
     switch StatusMenuCustomizationStore().load().titleSlotStyleValue {
     case .textOnly:
@@ -267,14 +266,26 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
+  /// 菜单栏默认图标：全彩品牌图（与应用图标同一渲染源），非模板以保留蓝色；
+  /// 原图 256px 缩放到菜单栏尺寸。品牌图缺失时回落为品牌内的堆叠符号。
+  private func makeDefaultStatusImage() -> NSImage? {
+    if let named = NSImage(named: "MacToolBrand") {
+      let image = NSImage(size: NSSize(width: 18, height: 18))
+      image.addRepresentations(named.representations)
+      image.isTemplate = false
+      return image
+    }
+    let fallback = NSImage(systemSymbolName: "square.stack.3d.up", accessibilityDescription: "MacTool")
+    fallback?.isTemplate = true
+    return fallback
+  }
+
   private func restoreDefaultStatusImage() {
     ringAnimationTask?.cancel()
     ringAnimationTask = nil
     displayedRingFraction = nil
     displayedRings = []
-    let image = NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: "MacTool")
-    image?.isTemplate = true
-    statusItem?.button?.image = image
+    statusItem?.button?.image = makeDefaultStatusImage()
   }
 
   /// 单圆环设值：比例无变化直接定帧；变化时 0.6 秒扫过动画（20 步 × 30ms，缓出）。
