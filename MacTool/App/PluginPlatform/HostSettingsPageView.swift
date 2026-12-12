@@ -141,7 +141,7 @@ struct HostSettingsPageView: View {
         } detail: {
             detail
         }
-        .frame(minWidth: 860, minHeight: 440)
+        .frame(minWidth: 880, minHeight: 440)
         .task { await load() }
         // 窗口常驻复用、重开不换内容视图：显形时重载条目（补齐开窗后才登记的插件）。
         .onAppear { Task { await load() } }
@@ -260,7 +260,7 @@ struct HostSettingsPageView: View {
                 HStack(alignment: .top, spacing: SettingsDesignMetrics.sectionSpacing) {
                     formColumn(entry: entry)
                     managementColumn(entry: entry, proxy: proxy)
-                        .frame(width: 264, alignment: .leading)
+                        .frame(width: 248, alignment: .leading)
                 }
                 VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
                     formColumn(entry: entry)
@@ -287,7 +287,7 @@ struct HostSettingsPageView: View {
                 }
             }
         }
-        .frame(minWidth: 240, idealWidth: 240, maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: 280, idealWidth: 280, maxWidth: .infinity, alignment: .leading)
     }
 
     /// 插件管理列（状态/操作/快捷键/列表分区）。
@@ -459,7 +459,7 @@ enum HostSettingsPageWindow {
             rootView: HostSettingsPageView(platform: platform, selectionModel: selectionModel)
         )
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 900, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 940, height: 560),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false

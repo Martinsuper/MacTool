@@ -457,7 +457,8 @@ private struct DeclarativeSettingsFieldEditorView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 240)
+            // 按选项数收窄：双栏详情下表单列有限宽，避免选择器溢出到相邻列。
+            .frame(width: min(240, max(116, CGFloat((field.enumValues ?? []).count) * 64)))
         } else if field.widget == .slider && (field.kind == .integer || field.kind == .number) {
             sliderEditor
         } else if field.widget == .textarea, field.kind == .string {
