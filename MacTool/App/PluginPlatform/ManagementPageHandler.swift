@@ -363,7 +363,14 @@ final class ProductionPluginManagementPageHandler:
                     isBundled: Self.isBundled(manifest),
                     summary: manifest?.contributions.commands.filter { !$0.id.rawValue.hasSuffix(".settings") }.prefix(2).map(\.title).joined(separator: " · ") ?? "",
                     declaredCapabilities: manifest?.capabilities.map(\.id) ?? [],
-                    hasSettings: manifest?.contributions.commands.contains { $0.id.rawValue == pluginID.rawValue + ".settings" } ?? false
+                    hasSettings: manifest?.contributions.commands.contains { $0.id.rawValue == pluginID.rawValue + ".settings" } ?? false,
+                    hasHostSettings: manifest.map { manifest in
+                        !manifest.contributions.settings.isEmpty
+                            || manifest.contributions.commands.contains {
+                                $0.id.rawValue == pluginID.rawValue + ".settings"
+                                    || $0.id.rawValue == pluginID.rawValue + ".manage"
+                            }
+                    } ?? false
                 )
             }
     }

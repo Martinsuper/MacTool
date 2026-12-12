@@ -27,6 +27,15 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "pwb launcher: cannot resolve executable path\n");
         return 127;
     }
+    /* Resolve symlinks first: MCP configs point at the stable
+     * packages/<pluginID>/current/.../Resources/pwb path (the host
+     * maintains the `current` symlink across version upgrades), and
+     * _NSGetExecutablePath returns the path as invoked — without
+     * realpath the sibling lookup below would miss the bundle. */
+    char resolved[PATH_MAX];
+    if (realpath(exe, resolved) != NULL) {
+        snprintf(exe, sizeof(exe), "%s", resolved);
+    }
     /* exe: <bundle>/Contents/Resources/pwb
      *   -> two levels up: <bundle>/Contents
      *   -> sibling binary: <bundle>/Contents/MacOS/MacToolPassVaultPlugin */

@@ -88,13 +88,21 @@ public final class FilePluginPackageDeleting: PluginPackageDeleting, @unchecked 
     }
 
     public func deletePackageFiles(pluginID: PluginID, version: SemanticVersion) throws {
+        let fm = FileManager.default
         let url = packagesDirectory
             .appendingPathComponent(pluginID.rawValue, isDirectory: true)
             .appendingPathComponent(version.description)
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            return
+        if fm.fileExists(atPath: url.path) {
+            try fm.removeItem(at: url)
         }
-        try FileManager.default.removeItem(at: url)
+        // 稳定软链 `current` 归卸载一并移除（卸载语义是删除整个插件，
+        // 管理记录同步消失，不存在“切到其他版本继续对外”的情形）。
+        let current = packagesDirectory
+            .appendingPathComponent(pluginID.rawValue, isDirectory: true)
+            .appendingPathComponent(PluginPlatformPackageLayout.currentVersionAlias)
+        if (try? fm.destinationOfSymbolicLink(atPath: current.path)) != nil {
+            try? fm.removeItem(at: current)
+        }
     }
 }
 

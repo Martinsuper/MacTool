@@ -313,7 +313,8 @@ final class PluginMenuBuilderTests: XCTestCase {
         let descriptor = PluginManagementDescriptor(status: [
             .init(key: "quota", label: "AI 额度", value: "GPT 42%", fraction: 0.42),
             .init(key: "quotaGPT", label: "GPT 额度", value: "剩余 42%", fraction: 0.42,
-                  fractions: [0.8, 0.42, -1], fractionLabels: ["5 小时", "7 天", "30 天"]),
+                  fractions: [0.8, 0.42, -1], fractionLabels: ["5 小时", "7 天", "30 天"],
+                  fractionResetTexts: ["2h15m 后重置", ""]),
             .init(key: "quotaGo", label: "OpenCode Go 额度", value: "剩余 62%",
                   fractions: [0.62, 0.88])
         ])
@@ -326,12 +327,12 @@ final class PluginMenuBuilderTests: XCTestCase {
         XCTAssertEqual(view?.displayName, "语音输入")
         XCTAssertEqual(view?.sections, [
             StatusDetailMenuView.Section(title: "GPT 额度", layers: [
-                .init(label: "5 小时", fraction: 0.8),
-                .init(label: "7 天", fraction: 0.42)
+                .init(label: "5 小时", fraction: 0.8, resetText: "2h15m 后重置"),
+                .init(label: "7 天", fraction: 0.42, resetText: "")
             ]),
             StatusDetailMenuView.Section(title: "OpenCode Go 额度", layers: [
-                .init(label: "第1层", fraction: 0.62),
-                .init(label: "第2层", fraction: 0.88)
+                .init(label: "第1层", fraction: 0.62, resetText: ""),
+                .init(label: "第2层", fraction: 0.88, resetText: "")
             ])
         ])
         // 无描述/无分层行时不渲染明细段。

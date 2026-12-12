@@ -62,6 +62,8 @@ extension PassVaultRootView {
                 .listStyle(.inset)
             }
         }
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity, alignment: .center)
         .onAppear {
             Task { await viewModel.loadAudit() }
         }
@@ -72,81 +74,6 @@ extension PassVaultRootView {
         formatter.dateStyle = .short
         formatter.timeStyle = .short
         return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(ts)))
-    }
-
-    // MARK: - 待确认页签
-
-    var pendingTab: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: "shield.lefthalf.filled")
-                    .foregroundStyle(.secondary)
-                Text("通过 SSH 会话发起的口令请求，需要在此输入确认口令批准（口令仅在本机与守护进程之间传递）。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
-            }
-            .padding(12)
-            .background(Color(nsColor: .controlBackgroundColor),
-                        in: RoundedRectangle(cornerRadius: 8))
-
-            HStack(spacing: 8) {
-                SecureField("确认口令", text: $pendingPassphrase)
-                    .frame(maxWidth: 320)
-                Button("刷新") {
-                    Task { await viewModel.loadPending() }
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(viewModel.busy)
-                Spacer()
-            }
-
-            if viewModel.pendingList.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "tray")
-                        .font(.system(size: 30))
-                        .foregroundStyle(.secondary)
-                    Text("没有待确认的请求")
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                List {
-                    ForEach(viewModel.pendingList) { request in
-                        HStack(alignment: .top, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(request.caller).fontWeight(.semibold)
-                                Text(request.reason)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                                Text("剩余 \(request.expiresSecs) 秒 · 已尝试 \(request.attempts) 次")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Button("批准") {
-                                Task {
-                                    await viewModel.approvePending(id: request.id, passphrase: pendingPassphrase)
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.small)
-                            .disabled(viewModel.busy || pendingPassphrase.isEmpty)
-                        }
-                        .padding(.vertical, 3)
-                    }
-                }
-                .listStyle(.inset)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(16)
-        .frame(maxWidth: 720, alignment: .leading)
-        .onAppear {
-            Task { await viewModel.loadPending() }
-        }
     }
 
     // MARK: - 同步页签
@@ -165,6 +92,31 @@ extension PassVaultRootView {
                     .controlSize(.small)
                     .disabled(viewModel.busy)
                 }
+                if let syncError = viewModel.syncErrorText {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.red)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(viewModel.syncEnabled ? "最近同步错误" : "同步已配置但没有运行起来")
+                                .font(.callout).bold()
+                            Text(syncError)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                            if !viewModel.syncEnabled {
+                                Text("守护进程启动时初始化同步失败（常见于旧版构建缺少对象存储支持或钥匙串不可用）。先确保插件为最新版并重启守护进程，再点「立即同步」重试。")
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .padding(12)
+                    .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(Color.red.opacity(0.30), lineWidth: 0.5))
+                }
                 if viewModel.syncEnabled {
                     syncEnabledView
                 } else {
@@ -173,7 +125,7 @@ extension PassVaultRootView {
             }
             .padding(16)
             .frame(maxWidth: 680, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
         .onAppear {
             Task { await viewModel.loadSync() }
@@ -201,6 +153,13 @@ extension PassVaultRootView {
                         TextField("本机名称", text: $syncDeviceName)
                     }
                     relayFields
+                    PassVaultFormRow("轮询间隔（秒）") {
+                        TextField("300", text: $syncPollSecs)
+                            .frame(maxWidth: 120)
+                        Text("最小 5 秒；写入/解锁会立即唤醒同步，不必等轮询。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .padding(16)
             }
@@ -208,7 +167,10 @@ extension PassVaultRootView {
             HStack(spacing: 8) {
                 Button("启用同步") {
                     Task {
-                        await viewModel.enableSync(deviceName: syncDeviceName, relay: makeRelayJSON())
+                        await viewModel.enableSync(
+                            deviceName: syncDeviceName,
+                            relay: makeRelayJSON(),
+                            pollSecs: Int64(syncPollSecs.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 300)
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -317,7 +279,7 @@ extension PassVaultRootView {
                 VStack(alignment: .leading, spacing: 12) {
                     Label("更换中继", systemImage: "arrow.triangle.2.circlepath")
                         .font(.headline)
-                    Text("轮换中继凭据后，旧配对码作废；其他设备需按新中继重新配对。")
+                    Text("本机凭据与全部同步对象（meta、快照、oplog）会复制到新中继，配对不变；其他设备仍需各自更新一次中继配置后才会切到新中继，在此之前新旧中继上的更新互不可见。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     relayFields
@@ -361,6 +323,14 @@ extension PassVaultRootView {
                                     .font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(.secondary)
                                     .textSelection(.enabled)
+                                if !peer.isSelf {
+                                    Button("撤销", role: .destructive) {
+                                        revokeTarget = peer
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(viewModel.busy)
+                                }
                             }
                         }
                     }
@@ -428,11 +398,25 @@ extension PassVaultRootView {
             && FileManager.default.fileExists(atPath: legacy.path)
     }
 
+    /// MCP command 路径：优先宿主维护的稳定包目录
+    /// `packages/<ID>/current/.../Resources/pwb`（`current` 软链由宿主在
+    /// 启动扫描/激活前对齐到活动版本，升级插件不需改配置）；
+    /// 环境变量缺失（旧宿主）时回退包内直连路径。
+    private var mcpPwbCommandPath: String {
+        if let pkg = PassVaultPaths.stablePackageDirectoryFromEnvironment {
+            let candidate = pkg + "/MacToolPassVaultPlugin.app/Contents/Resources/pwb"
+            if FileManager.default.fileExists(atPath: candidate) {
+                return candidate
+            }
+        }
+        return Bundle.main.path(forResource: "pwb", ofType: "") ?? "pwb"
+    }
+
     private var mcpConfigText: String {
         let config: JSONValue = .object([
             "mcpServers": .object([
                 "passvault": .object([
-                    "command": .string(Bundle.main.path(forResource: "pwb", ofType: "") ?? "pwb"),
+                    "command": .string(mcpPwbCommandPath),
                     "args": .array([
                         .string("--vault"),
                         .string(viewModel.vaultPathText),
@@ -449,6 +433,21 @@ extension PassVaultRootView {
     var settingsTab: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
+                PassVaultCard {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("唤出快捷键", systemImage: "keyboard")
+                            .font(.headline)
+                        Text(viewModel.windowHotkeyLabelText.isEmpty
+                            ? "未设置"
+                            : viewModel.windowHotkeyLabelText)
+                            .font(.system(size: 13, weight: .semibold))
+                        Text("在任意界面按下可唤出/隐藏密码库窗口（默认 ⌥⌘P）；在 MacTool 插件管理页录制修改或清除。")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(14)
+                }
+
                 PassVaultCard {
                     VStack(alignment: .leading, spacing: 10) {
                         Label("路径", systemImage: "folder")
@@ -491,7 +490,7 @@ extension PassVaultRootView {
                             .padding(12)
                             .background(Color(nsColor: .controlBackgroundColor),
                                         in: RoundedRectangle(cornerRadius: 8))
-                        Text("将以上 JSON 粘贴到 MCP 客户端配置：command 指向插件包内 pwb 助手，args 固定为 --vault/--socket 与子命令 mcp。")
+                        Text("将以上 JSON 粘贴到 MCP 客户端配置：command 指向宿主维护的稳定路径 packages/<插件ID>/current/.../Resources/pwb（current 软链始终指向当前活动版本，升级插件后无需改配置），args 固定为 --vault/--socket 与子命令 mcp；resolve 的批准方式可用参数 approval=popup（默认，应用内弹窗）或 headless（终端 pwb approve）。")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -500,7 +499,7 @@ extension PassVaultRootView {
             }
             .padding(16)
             .frame(maxWidth: 680, alignment: .leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
     }
 

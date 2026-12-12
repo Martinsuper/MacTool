@@ -193,6 +193,65 @@ public enum PluginPlatformPackageLayout {
             .appendingPathComponent(pluginID.rawValue, isDirectory: true)
             .appendingPathComponent(version.description)
     }
+
+    /// 稳定别名目录名：`packages/<插件ID>/current` 是指向当前活动版本
+    /// 目录的相对软链。版本目录本身保留（原子更新、回滚、完整性核验
+    /// 都以版本为键），但对外路径（MCP 配置、外部工具引用包内助手等）
+    /// 应走 `current`，插件升级后路径不变、无需改配置。
+    public static let currentVersionAlias = "current"
+
+    /// 插件的稳定包目录（`current` 软链路径；指向 `packageDirectory`）。
+    public static func stablePackageDirectory(
+        platformDirectory: URL,
+        pluginID: PluginID
+    ) -> URL {
+        packagesDirectory(platformDirectory: platformDirectory)
+            .appendingPathComponent(pluginID.rawValue, isDirectory: true)
+            .appendingPathComponent(currentVersionAlias, isDirectory: true)
+    }
+
+    /// 把 `current` 软链重指到给定活动版本（相对目标，临时软链 + rename
+    /// 原子替换）。版本目录不存在、创建失败时返回 `false` 且保持原状，
+    /// 绝不留悬空软链冒充成功。幂等：已指向目标版本的直接返回 `true`。
+    @discardableResult
+    public static func updateCurrentSymlink(
+        platformDirectory: URL,
+        pluginID: PluginID,
+        version: SemanticVersion
+    ) -> Bool {
+        let fm = FileManager.default
+        let pluginDirectory = packagesDirectory(platformDirectory: platformDirectory)
+            .appendingPathComponent(pluginID.rawValue, isDirectory: true)
+        let versionDirectory = pluginDirectory
+            .appendingPathComponent(version.description, isDirectory: true)
+        guard fm.fileExists(atPath: versionDirectory.path) else { return false }
+        let current = stablePackageDirectory(
+            platformDirectory: platformDirectory, pluginID: pluginID)
+        if (try? fm.destinationOfSymbolicLink(atPath: current.path)) == version.description {
+            return true
+        }
+        do {
+            try fm.createDirectory(at: pluginDirectory, withIntermediateDirectories: true)
+            let temporary = pluginDirectory
+                .appendingPathComponent(".current.tmp-\(UUID().uuidString)")
+            try fm.createSymbolicLink(atPath: temporary.path, withDestinationPath: version.description)
+            defer { try? fm.removeItem(at: temporary) }
+            // rename(2) 原子替换 destination 处的软链本身。
+            return rename(temporary.path, current.path) == 0
+        } catch {
+            return false
+        }
+    }
+
+    /// 移除 `current` 稳定软链（卸载时调用）。目标不是软链时不做任何事
+    /// （绝不误删同名真实目录）。
+    public static func removeCurrentSymlink(platformDirectory: URL, pluginID: PluginID) {
+        let current = stablePackageDirectory(
+            platformDirectory: platformDirectory, pluginID: pluginID)
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: current.path)) != nil
+        else { return }
+        try? FileManager.default.removeItem(at: current)
+    }
 }
 
 // MARK: - 跳过类别与报告

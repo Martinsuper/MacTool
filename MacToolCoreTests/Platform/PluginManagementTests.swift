@@ -141,6 +141,7 @@ final class PluginManagementTests: XCTestCase {
         let layered = PluginManagementStatusItem(
             key: "quotaGPT", label: "GPT 额度", value: "剩余 42%",
             fraction: 0.42, fractions: [0.8, 0.42, -1], fractionLabels: ["5 小时", "7 天", "30 天"],
+            fractionResetTexts: ["2h15m 后重置", "", "12/28 22:42（16 天后重置）"],
             iconLabel: "GPT"
         )
         XCTAssertEqual(PluginManagementStatusItem(json: layered.jsonValue), layered)
@@ -155,6 +156,28 @@ final class PluginManagementTests: XCTestCase {
         ]))
         XCTAssertEqual(legacy?.fractions, nil)
         XCTAssertEqual(legacy?.fraction, 0.42)
+    }
+
+    func testOptionalAvailabilityAndSettingsHintsRoundTrip() {
+        // 动作可用性/禁用原因/确认文案往返保持；旧形态 JSON 解析为 nil（兼容）。
+        let action = PluginManagementAction(
+            key: "lock", title: "锁定保险库", needsConfirmation: true,
+            isEnabled: false, disabledReason: "保险库未打开",
+            confirmationMessage: "锁定后需重新解锁，确定吗？"
+        )
+        XCTAssertEqual(PluginManagementAction(json: action.jsonValue), action)
+        let legacyAction = PluginManagementAction(json: .object([
+            "id": .string("lock"), "title": .string("锁定保险库")
+        ]))
+        XCTAssertNil(legacyAction?.isEnabled)
+        XCTAssertNil(legacyAction?.disabledReason)
+        XCTAssertNil(legacyAction?.confirmationMessage)
+        // 状态行去配置标记往返保持；缺省不写出（旧形态字节不变）。
+        let hinted = PluginManagementStatusItem(key: "ocr", label: "识别服务", value: "本地", opensSettings: true)
+        XCTAssertEqual(PluginManagementStatusItem(json: hinted.jsonValue), hinted)
+        let plain = PluginManagementStatusItem(key: "k", label: "l", value: "v")
+        XCTAssertNil(plain.jsonValue["opensSettings"])
+        XCTAssertEqual(PluginManagementStatusItem(json: plain.jsonValue), plain)
     }
 
     func testFailureMessageDiscrimination() {

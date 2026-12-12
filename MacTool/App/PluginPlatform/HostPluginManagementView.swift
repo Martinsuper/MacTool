@@ -72,15 +72,16 @@ final class HostPluginManagementModel {
         infoText = nil
     }
 
-    func sectionAnchors(_ descriptor: PluginManagementDescriptor) -> [(title: String, anchor: String)] {
-        var anchors: [(title: String, anchor: String)] = []
-        if !descriptor.status.isEmpty { anchors.append(("状态", "mgmt-status")) }
-        if !descriptor.actions.isEmpty { anchors.append(("操作", "mgmt-actions")) }
-        if !descriptor.hotkeys.isEmpty { anchors.append(("快捷键", "mgmt-hotkeys")) }
-        for list in descriptor.lists {
-            anchors.append((list.title, "mgmt-list-\(list.key)"))
+    /// 经宿主命令打开插件自有设置窗口（状态项 opensSettings 的「去配置」入口）。
+    func openPluginSettings(commandID: CommandID) async {
+        isBusy = true
+        defer { isBusy = false }
+        errorText = nil
+        do {
+            _ = try await platform.host.invokeCommand(commandID: commandID)
+        } catch {
+            errorText = "打开插件设置失败（类别 \(DeclarativeSettingsErrorCategory.token(for: error).rawValue)）"
         }
-        return anchors
     }
 
     @ViewBuilder
@@ -205,18 +206,18 @@ final class HostPluginManagementModel {
 }
 
 /// 插件管理区：describe 加载 → 通用渲染；变更操作回传刷新后描述。
-/// 布局（卡片网格）：锚点 chips → 状态磁贴条（全宽）→ 表单与操作/快捷键双栏
-/// （窄时单栏）→ 列表区全宽；一切变更经同一命令回插件进程执行并以返回
-/// 描述刷新共享模型。本视图不内置任何插件业务知识，凭据类数据不在协议内。
+/// 单列模板（全部插件共用，不按插件身份分支）：状态（带比例者为额度进度卡，
+/// 其余为状态行）→ 声明式表单（外层传入）→ 快捷键 → 操作 → 危险操作区
+/// （destructive 动作自动沉底红卡）→ 数据列表（单条可更新列表内联编辑，
+/// 其余走条目编辑器）。一切变更经同一命令回插件进程执行并以返回描述刷新
+/// 共享模型。本视图不内置任何插件业务知识，凭据类数据不在协议内。
 struct HostPluginManagementView<Forms: View>: View {
     let platform: ProductionPluginPlatform
     let pluginID: PluginID
     let commandID: CommandID
     var isAvailable: Bool
-    /// 外层详情滚动代理（分节索引跳转用；nil 时不渲染索引行）。
-    var scrollProxy: ScrollViewProxy?
-    /// 是否有声明式表单列（决定是否启用双栏并排）。
-    let hasForms: Bool
+    /// 插件自有设置命令（状态项 opensSettings 的「去配置」入口；nil 时不渲染）。
+    var opensSettingsCommandID: CommandID?
     @ViewBuilder let forms: () -> Forms
 
     @State private var model: HostPluginManagementModel
@@ -226,16 +227,14 @@ struct HostPluginManagementView<Forms: View>: View {
         pluginID: PluginID,
         commandID: CommandID,
         isAvailable: Bool,
-        hasForms: Bool,
-        scrollProxy: ScrollViewProxy? = nil,
+        opensSettingsCommandID: CommandID? = nil,
         @ViewBuilder forms: @escaping () -> Forms
     ) {
         self.platform = platform
         self.pluginID = pluginID
         self.commandID = commandID
         self.isAvailable = isAvailable
-        self.scrollProxy = scrollProxy
-        self.hasForms = hasForms
+        self.opensSettingsCommandID = opensSettingsCommandID
         self.forms = forms
         _model = State(initialValue: HostPluginManagementModel(
             platform: platform, pluginID: pluginID, commandID: commandID, isAvailable: isAvailable
@@ -263,24 +262,9 @@ struct HostPluginManagementView<Forms: View>: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else if let descriptor = model.descriptor {
-                anchorsRow(descriptor)
-                statsStrip(descriptor)
-                if hasForms {
-                    ViewThatFits(in: .horizontal) {
-                        HStack(alignment: .top, spacing: SettingsDesignMetrics.sectionSpacing) {
-                            forms()
-                                .frame(minWidth: 280, idealWidth: 280, maxWidth: .infinity, alignment: .leading)
-                            operationsColumn(descriptor)
-                                .frame(width: 248, alignment: .leading)
-                        }
-                        VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
-                            forms()
-                            operationsColumn(descriptor)
-                        }
-                    }
-                } else {
-                    operationsColumn(descriptor)
-                }
+                statusSection(descriptor)
+                forms()
+                operationsColumn(descriptor)
                 listsColumn(descriptor)
             } else if let loadFailedCategory = model.loadFailedCategory {
                 HStack(spacing: 8) {
@@ -326,7 +310,7 @@ struct HostPluginManagementView<Forms: View>: View {
             }
             Button("取消", role: .cancel) { model.pendingAction = nil }
         } message: { action in
-            Text("确定要执行「\(action.title)」吗？")
+            Text(Self.confirmationMessage(for: action))
         }
         .confirmationDialog(
             "删除「\(model.pendingDeleteTitle)」？",
@@ -352,131 +336,182 @@ struct HostPluginManagementView<Forms: View>: View {
         }
     }
 
-    /// 分节索引锚点行（横滚，窄列不挤压）。
+    /// 确认文案：插件可选 confirmationMessage 优先；破坏性动作默认补后果一句。
+    private static func confirmationMessage(for action: PluginSDK.PluginManagementAction) -> String {
+        if let message = action.confirmationMessage, !message.isEmpty {
+            return message
+        }
+        return action.destructive
+            ? "确定要执行「\(action.title)」吗？此操作不可恢复。"
+            : "确定要执行「\(action.title)」吗？"
+    }
+
+    /// 状态分区：带比例（fraction/fractions）的状态项渲染为额度进度卡；
+    /// 其余渲染为「标签：值」行，opensSettings 项行尾附「去配置…」入口
+    /// （仅当插件声明了 settings 命令时）。判定只看协议字段，不按插件区分。
     @ViewBuilder
-    private func anchorsRow(_ descriptor: PluginManagementDescriptor) -> some View {
-        let anchors = model.sectionAnchors(descriptor)
-        if let scrollProxy, anchors.count > 1 {
-            // 窄列时横向滚动而非挤压换行（双栏布局下管理列仅约 264pt）。
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                ForEach(anchors, id: \.anchor) { anchor in
-                    Button(anchor.title) {
-                        withAnimation { scrollProxy.scrollTo(anchor.anchor, anchor: .top) }
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.caption.weight(.medium))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(
-                        Color(nsColor: .controlBackgroundColor),
-                        in: Capsule()
-                    )
-                    .overlay {
-                        Capsule().strokeBorder(Color(nsColor: .separatorColor).opacity(0.3), lineWidth: 0.5)
-                    }
-                    .controlSize(.small)
+    private func statusSection(_ descriptor: PluginManagementDescriptor) -> some View {
+        let quotaItems = descriptor.status.filter(Self.isQuotaItem)
+        let plainItems = descriptor.status.filter { !Self.isQuotaItem($0) }
+        VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
+            if !quotaItems.isEmpty {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 230), spacing: 8)],
+                    alignment: .leading,
+                    spacing: 8
+                ) {
+                    ForEach(quotaItems) { item in
+                        SettingsDesignQuotaCard(
+                            iconLabel: item.iconLabel,
+                            title: item.label,
+                            value: item.value,
+                            fraction: item.fraction,
+                            fractions: item.fractions,
+                            fractionLabels: item.fractionLabels,
+                            fractionResetTexts: item.fractionResetTexts
+                        )
                     }
                 }
             }
-            // 横滚溢出时边缘渐隐提示可滑（常开 16pt 渐隐）。
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .white, location: 0.06),
-                        .init(color: .white, location: 0.94),
-                        .init(color: .clear, location: 1)
-                    ],
-                    startPoint: .leading,
-                    endPoint: .trailing
-                )
-            )
-        }
-    }
-
-    /// 状态磁贴条（全宽）。
-    @ViewBuilder
-    private func statsStrip(_ descriptor: PluginManagementDescriptor) -> some View {
-        if !descriptor.status.isEmpty {
-            LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 124), spacing: 8)],
-                alignment: .leading,
-                spacing: 8
-            ) {
-                ForEach(descriptor.status) { row in
-                    SettingsDesignStatCard(label: row.label, value: row.value)
+            if !plainItems.isEmpty {
+                SettingsDesignSectionCard(title: "状态") {
+                    ForEach(Array(plainItems.enumerated()), id: \.element.key) { index, item in
+                        HStack(spacing: 8) {
+                            SettingsDesignStatusDot(text: item.value)
+                            Text(item.label)
+                                .foregroundStyle(.secondary)
+                            Text(item.value)
+                                .font(.callout.weight(.medium))
+                                .lineLimit(2)
+                            Spacer(minLength: 8)
+                            if item.opensSettings, let opensSettingsCommandID {
+                                Button("去配置…") {
+                                    Task { await model.openPluginSettings(commandID: opensSettingsCommandID) }
+                                }
+                                .controlSize(.small)
+                                .disabled(model.isBusy)
+                                .help("在插件窗口中配置（凭据不经过宿主页）")
+                            }
+                        }
+                        if index < plainItems.count - 1 { Divider().opacity(0.5) }
+                    }
                 }
             }
-            .id("mgmt-status")
         }
+        .id("mgmt-status")
     }
 
-    /// 操作与快捷键列（双栏右列 / 单栏全宽共用）。
+    private static func isQuotaItem(_ item: PluginManagementStatusItem) -> Bool {
+        if item.fraction != nil { return true }
+        return item.fractions?.contains { $0 >= 0 } == true
+    }
+
+    /// 操作与快捷键：普通动作与 destructive 动作分区（危险区沉底红卡）；
+    /// 不可用动作（isEnabled == false）禁用并呈现原因。快捷键卡置于操作之前。
     @ViewBuilder
     private func operationsColumn(_ descriptor: PluginManagementDescriptor) -> some View {
         VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
-        if !descriptor.actions.isEmpty {
-            SettingsDesignSectionCard(title: "操作") {
-                ForEach(Array(descriptor.actions.enumerated()), id: \.element.key) { index, action in
-                    HStack(spacing: 8) {
-                        Text(action.title)
-                            .font(.callout)
-                            .foregroundStyle(action.destructive ? Color.red : Color.primary)
-                        Spacer(minLength: 8)
-                        Button("执行", role: action.destructive ? .destructive : nil) {
-                            if action.destructive || action.needsConfirmation {
-                                model.pendingAction = action
-                            } else {
-                                Task { await model.perform(.action(action.key), budgetMs: 600_000) }
+            if !descriptor.hotkeys.isEmpty {
+                SettingsDesignSectionCard(title: "快捷键") {
+                    ForEach(descriptor.hotkeys) { hotkey in
+                        HStack(spacing: 8) {
+                            Text(hotkey.title)
+                            Spacer(minLength: 8)
+                            HostKeyRecorderView(
+                                kind: hotkey.kind,
+                                label: hotkey.label.isEmpty ? nil : hotkey.label,
+                                isEnabled: !model.isBusy
+                            ) { value in
+                                Task { await model.perform(.setHotkey(id: hotkey.key, value: value)) }
+                            }
+                            if model.valueIsSet(hotkey.value) {
+                                Button {
+                                    Task { await model.perform(.setHotkey(id: hotkey.key, value: nil)) }
+                                } label: {
+                                    Image(systemName: "xmark.circle")
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(model.isBusy)
+                                .help("清除快捷键")
                             }
                         }
-                        .controlSize(.small)
-                        .disabled(model.isBusy)
                     }
-                    if index < descriptor.actions.count - 1 { Divider().opacity(0.5) }
                 }
+                .id("mgmt-hotkeys")
             }
-            .id("mgmt-actions")
-        }
 
-        if !descriptor.hotkeys.isEmpty {
-            SettingsDesignSectionCard(title: "快捷键") {
-                ForEach(descriptor.hotkeys) { hotkey in
-                    HStack(spacing: 8) {
-                        Text(hotkey.title)
-                        Spacer(minLength: 8)
-                        HostKeyRecorderView(
-                            kind: hotkey.kind,
-                            label: hotkey.label.isEmpty ? nil : hotkey.label,
-                            isEnabled: !model.isBusy
-                        ) { value in
-                            Task { await model.perform(.setHotkey(id: hotkey.key, value: value)) }
-                        }
-                        if model.valueIsSet(hotkey.value) {
-                            Button {
-                                Task { await model.perform(.setHotkey(id: hotkey.key, value: nil)) }
-                            } label: {
-                                Image(systemName: "xmark.circle")
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(model.isBusy)
-                            .help("清除快捷键")
-                        }
-                    }
+            let normalActions = descriptor.actions.filter { !$0.destructive }
+            if !normalActions.isEmpty {
+                SettingsDesignSectionCard(title: "操作") {
+                    actionRows(normalActions)
+                }
+                .id("mgmt-actions")
+            }
+
+            let destructiveActions = descriptor.actions.filter(\.destructive)
+            if !destructiveActions.isEmpty {
+                SettingsDesignSectionCard(title: "清除与危险操作", isDanger: true) {
+                    actionRows(destructiveActions)
                 }
             }
-            .id("mgmt-hotkeys")
-        }
         }
     }
 
-    /// 列表区（全宽）。
+    @ViewBuilder
+    private func actionRows(_ actions: [PluginSDK.PluginManagementAction]) -> some View {
+        ForEach(Array(actions.enumerated()), id: \.element.key) { index, action in
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text(action.title)
+                        .font(.callout)
+                        .foregroundStyle(action.destructive ? Color.red : Color.primary)
+                    Spacer(minLength: 8)
+                    Button("执行", role: action.destructive ? .destructive : nil) {
+                        if action.destructive || action.needsConfirmation {
+                            model.pendingAction = action
+                        } else {
+                            Task { await model.perform(.action(action.key), budgetMs: 600_000) }
+                        }
+                    }
+                    .controlSize(.small)
+                    .disabled(model.isBusy || action.isEnabled == false)
+                }
+                if action.isEnabled == false, let reason = action.disabledReason, !reason.isEmpty {
+                    Text(reason)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            if index < actions.count - 1 { Divider().opacity(0.5) }
+        }
+    }
+
+    /// 列表区（全宽）。单条目且仅可更新的列表是「单值设置」建模
+    /// （排除规则、保留类型等）：渲染为内联编辑卡直接修改，省去打开
+    /// 编辑器的一步；其余列表走常规列表区 + 条目编辑器 sheet。
     @ViewBuilder
     private func listsColumn(_ descriptor: PluginManagementDescriptor) -> some View {
         ForEach(descriptor.lists) { list in
-            listSection(list)
+            if Self.isInlineList(list), let item = list.items.first {
+                inlineListSection(list, item: item)
+            } else {
+                listSection(list)
+            }
         }
+    }
+
+    private static func isInlineList(_ list: PluginManagementList) -> Bool {
+        list.items.count == 1 && !list.canCreate && !list.canDelete && list.canUpdate
+    }
+
+    @ViewBuilder
+    private func inlineListSection(_ list: PluginManagementList, item: PluginManagementItem) -> some View {
+        SettingsDesignSectionCard(title: list.title) {
+            InlineManagementListEditor(list: list, item: item) { values in
+                await model.perform(.upsert(list: list.key, itemID: item.id, values: values))
+            }
+        }
+        .id("mgmt-list-\(list.key)")
     }
 
     @ViewBuilder
@@ -652,298 +687,5 @@ enum HostManagementValueFormatter {
         case .object, .null:
             return ""
         }
-    }
-}
-
-// MARK: - 条目编辑器
-
-/// 通用条目编辑表单：字段种类决定控件，保存回传字段值给宿主操作层。
-private struct HostManagementItemEditorView: View {
-    let list: PluginManagementList
-    let item: PluginManagementItem?
-    let onSave: @Sendable ([String: JSONValue]) async -> Bool
-
-    @Environment(\.dismiss) private var dismiss
-    @State private var values: [String: JSONValue] = [:]
-    @State private var pickingApplication = false
-    @State private var fieldForPathPicker: String?
-    @State private var saving = false
-
-    init(list: PluginManagementList, item: PluginManagementItem?, onSave: @escaping @Sendable ([String: JSONValue]) async -> Bool) {
-        self.list = list
-        self.item = item
-        self.onSave = onSave
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(item == nil ? list.createTitle : "编辑条目")
-                .font(.headline)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(visibleFields) { field in
-                        fieldRow(field)
-                    }
-                }
-            }
-            HStack {
-                Button("取消") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("保存") {
-                    saving = true
-                    Task {
-                        let success = await onSave(collectedValues())
-                        saving = false
-                        if success { dismiss() }
-                    }
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(saving || !isValid)
-            }
-        }
-        .padding(16)
-        .frame(width: 500, height: 440)
-        .fileImporter(
-            isPresented: $pickingApplication,
-            allowedContentTypes: [.applicationBundle],
-            allowsMultipleSelection: false
-        ) { result in
-            if case let .success(urls) = result, let url = urls.first, let fieldForPathPicker {
-                values[fieldForPathPicker] = .string(url.path)
-            }
-            fieldForPathPicker = nil
-        }
-        .onAppear {
-            var initial: [String: JSONValue] = [:]
-            for field in list.fields {
-                initial[field.key] = item?.values[field.key] ?? defaultValue(for: field)
-            }
-            values = initial
-        }
-    }
-
-    private func defaultValue(for field: PluginManagementField) -> JSONValue {
-        switch field.kind {
-        case .bool: return .bool(false)
-        case .integer, .number: return .number(.int(0))
-        case .enumeration: return field.enumValues.first ?? .null
-        case .stringArray: return .array([])
-        case .hotkey, .inputChord: return .null
-        case .keySpec, .string, .applicationPath: return .string("")
-        }
-    }
-
-    /// 当前可见字段（visibleWhen 对编辑草稿求值；无条件恒可见）。
-    /// 隐藏字段不参与必填校验，但其值仍随 collectedValues 原样提交。
-    private var visibleFields: [PluginManagementField] {
-        list.fields.filter { field in
-            guard let condition = field.visibleWhen else { return true }
-            return condition.isSatisfied(by: values)
-        }
-    }
-
-    private var isValid: Bool {
-        for field in visibleFields where field.required && !field.readonly {
-            switch field.kind {
-            case .string, .keySpec, .applicationPath:
-                if case .string(let s)? = values[field.key], !s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    continue
-                }
-                return false
-            case .stringArray:
-                if case .array(let items)? = values[field.key], !items.isEmpty { continue }
-                return false
-            case .hotkey, .inputChord:
-                if case .object? = values[field.key] { continue }
-                return false
-            default:
-                continue
-            }
-        }
-        return true
-    }
-
-    private func collectedValues() -> [String: JSONValue] {
-        var result: [String: JSONValue] = [:]
-        for field in list.fields where !field.readonly {
-            if let value = values[field.key] { result[field.key] = value }
-        }
-        return result
-    }
-
-    @ViewBuilder
-    private func fieldRow(_ field: PluginManagementField) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Text(field.title)
-                .frame(width: 110, alignment: .leading)
-            if field.readonly {
-                Text(HostManagementValueFormatter.text(values[field.key] ?? .null))
-                    .textSelection(.enabled)
-            } else {
-                editor(for: field)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func editor(for field: PluginManagementField) -> some View {
-        switch field.kind {
-        case .string:
-            TextField("", text: stringBinding(field.key))
-                .textFieldStyle(.roundedBorder)
-        case .applicationPath:
-            HStack(spacing: 6) {
-                TextField("", text: stringBinding(field.key))
-                    .textFieldStyle(.roundedBorder)
-                Button("选择应用…") {
-                    fieldForPathPicker = field.key
-                    pickingApplication = true
-                }
-            }
-        case .bool:
-            Toggle("", isOn: boolBinding(field.key))
-                .toggleStyle(.switch)
-                .labelsHidden()
-        case .integer, .number:
-            HStack(spacing: 6) {
-                TextField("", text: numberBinding(field.key, integer: field.kind == .integer))
-                    .textFieldStyle(.roundedBorder)
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 120)
-                Stepper("", onIncrement: { bump(field, by: 1) }, onDecrement: { bump(field, by: -1) })
-                    .labelsHidden()
-            }
-        case .enumeration:
-            // 选项数 ≤4 用分段控件（短词枚举一目了然），其余保留菜单选择器；
-            // 分段与菜单共用同一绑定，回写口径一致。
-            if field.enumValues.count <= 4 {
-                Picker("", selection: enumBinding(field)) {
-                    ForEach(Array(field.enumValues.enumerated()), id: \.offset) { _, value in
-                        Text(enumTitle(field: field, value: value)).tag(value)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(maxWidth: 300, alignment: .leading)
-            } else {
-                Picker("", selection: enumBinding(field)) {
-                    ForEach(Array(field.enumValues.enumerated()), id: \.offset) { _, value in
-                        Text(enumTitle(field: field, value: value)).tag(value)
-                    }
-                }
-                .labelsHidden()
-                .frame(width: 220)
-            }
-        case .stringArray:
-            TextField("每行一项", text: stringArrayBinding(field.key), axis: .vertical)
-                .textFieldStyle(.roundedBorder)
-                .lineLimit(3...8)
-        case .hotkey, .inputChord, .keySpec:
-            HStack(spacing: 6) {
-                HostKeyRecorderView(kind: field.kind.rawValue, label: recorderLabel(field)) { value in
-                    values[field.key] = value
-                }
-                let current = values[field.key]
-                if let current, case .null = current {} else if current != nil, case .object? = current {
-                    Button {
-                        values[field.key] = .null
-                    } label: { Image(systemName: "xmark.circle") }
-                    .buttonStyle(.plain)
-                    .help("清除快捷键")
-                }
-                if field.kind == .keySpec, case .string(let spec)? = values[field.key], !spec.isEmpty {
-                    Button {
-                        values[field.key] = .string("")
-                    } label: { Image(systemName: "xmark.circle") }
-                    .buttonStyle(.plain)
-                    .help("清除快捷键")
-                }
-            }
-        }
-    }
-
-    private func recorderLabel(_ field: PluginManagementField) -> String? {
-        guard let value = values[field.key] else { return nil }
-        let text = HostKeyRecorderView.label(for: field.kind.rawValue, value: value)
-        return text.isEmpty ? nil : text
-    }
-
-    private func enumTitle(field: PluginManagementField, value: JSONValue) -> String {
-        let key: String?
-        switch value {
-        case .string(let raw): key = raw
-        case .number(let number): key = number.intValue.map { String(Int($0)) } ?? String(number.doubleValue)
-        case .bool(let bool): key = bool ? "true" : "false"
-        default: key = nil
-        }
-        if let key, let title = field.enumTitles[key] { return title }
-        return HostManagementValueFormatter.text(value)
-    }
-
-    // MARK: 绑定桥
-
-    private func stringBinding(_ key: String) -> Binding<String> {
-        Binding(
-            get: { if case .string(let s)? = values[key] { return s }; return "" },
-            set: { values[key] = .string($0) }
-        )
-    }
-
-    private func boolBinding(_ key: String) -> Binding<Bool> {
-        Binding(
-            get: { if case .bool(let b)? = values[key] { return b }; return false },
-            set: { values[key] = .bool($0) }
-        )
-    }
-
-    private func numberBinding(_ key: String, integer: Bool) -> Binding<String> {
-        Binding(
-            get: {
-                guard case .number(let n)? = values[key] else { return "" }
-                if integer, let i = n.intValue { return String(Int(i)) }
-                return String(n.doubleValue)
-            },
-            set: { text in
-                if integer, let i = Int64(text) {
-                    values[key] = .number(.int(i))
-                } else if let d = Double(text), let number = try? JSONNumber(d) {
-                    values[key] = .number(number)
-                }
-            }
-        )
-    }
-
-    private func bump(_ field: PluginManagementField, by direction: Int) {
-        let current: Double
-        if case .number(let n)? = values[field.key] { current = n.doubleValue } else { current = 0 }
-        let stepped = current + Double(direction) * (field.kind == .integer ? 1 : 0.1)
-        let rounded = field.kind == .integer ? stepped.rounded() : (stepped * 100).rounded() / 100
-        if field.kind == .integer {
-            values[field.key] = .number(.int(Int64(rounded)))
-        } else if let number = try? JSONNumber(rounded) {
-            values[field.key] = .number(number)
-        }
-    }
-
-    private func enumBinding(_ field: PluginManagementField) -> Binding<JSONValue> {
-        Binding(
-            get: { values[field.key] ?? field.enumValues.first ?? .null },
-            set: { values[field.key] = $0 }
-        )
-    }
-
-    private func stringArrayBinding(_ key: String) -> Binding<String> {
-        Binding(
-            get: {
-                guard case .array(let items)? = values[key] else { return "" }
-                return items.map { HostManagementValueFormatter.text($0) }.joined(separator: "\n")
-            },
-            set: { text in
-                let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-                values[key] = .array(lines.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { .string($0) })
-            }
-        )
     }
 }

@@ -155,14 +155,21 @@ public struct PluginManagementStatusItem: Sendable, Equatable, Identifiable {
     /// 分层标签（与 fractions 同序平行数组，如 ["5 小时", "7 天", "30 天"]）：
     /// 供宿主下拉明细逐层标注；缺省时宿主以「第 N 层」兜底。
     public let fractionLabels: [String]?
+    /// 分层到期文案（与 fractions 同序平行数组，空串表示该层无到期时间）：
+    /// 插件已格式化好的展示字符串，供宿主下拉明细逐层显示；缺省时宿主不显示。
+    public let fractionResetTexts: [String]?
     /// 图标短标签（如供应商名）：宿主在菜单栏多圆环合成图中画在该行圆环前方；
     /// 缺省不绘制任何文字（仅圆环）。与 fractions 并行出现时按行对齐。
     public let iconLabel: String?
+    /// 可选：该状态项的配置在插件自有窗口中（宿主仅当插件声明了
+    /// settings 命令时在行尾呈现「去配置」入口；缺省 false 时旧宿主/旧插件互不影响）。
+    public let opensSettings: Bool
 
     public init(
         key: String, label: String, value: String,
         fraction: Double? = nil, fractions: [Double]? = nil, fractionLabels: [String]? = nil,
-        iconLabel: String? = nil
+        fractionResetTexts: [String]? = nil, iconLabel: String? = nil,
+        opensSettings: Bool = false
     ) {
         self.key = key
         self.label = label
@@ -172,7 +179,9 @@ public struct PluginManagementStatusItem: Sendable, Equatable, Identifiable {
             layer.isFinite ? (layer < 0 ? -1.0 : min(layer, 1.0)) : -1.0
         }
         self.fractionLabels = fractionLabels
+        self.fractionResetTexts = fractionResetTexts
         self.iconLabel = iconLabel
+        self.opensSettings = opensSettings
     }
 
     public init?(json: JSONValue) {
@@ -198,10 +207,20 @@ public struct PluginManagementStatusItem: Sendable, Equatable, Identifiable {
                 return ""
             }
         }
+        var fractionResetTexts: [String]?
+        if case .array(let strings)? = json["fractionResetTexts"] {
+            // 保序对齐：非字符串元素占位空串（宿主按下标视为该层无到期时间）。
+            fractionResetTexts = strings.map { item in
+                if case .string(let string) = item { return string }
+                return ""
+            }
+        }
         self.init(
             key: key, label: label, value: value,
             fraction: fraction, fractions: fractions, fractionLabels: fractionLabels,
-            iconLabel: json["iconLabel"]?.managementString
+            fractionResetTexts: fractionResetTexts,
+            iconLabel: json["iconLabel"]?.managementString,
+            opensSettings: json["opensSettings"]?.managementBool ?? false
         )
     }
 
@@ -209,6 +228,7 @@ public struct PluginManagementStatusItem: Sendable, Equatable, Identifiable {
         var object: [String: JSONValue] = [
             "key": .string(key), "label": .string(label), "value": .string(value)
         ]
+        if opensSettings { object["opensSettings"] = .bool(true) }
         if let fraction, let number = try? JSONNumber(fraction) {
             object["fraction"] = .number(number)
         }
@@ -219,6 +239,9 @@ public struct PluginManagementStatusItem: Sendable, Equatable, Identifiable {
         }
         if let fractionLabels {
             object["fractionLabels"] = .array(fractionLabels.map(JSONValue.string))
+        }
+        if let fractionResetTexts {
+            object["fractionResetTexts"] = .array(fractionResetTexts.map(JSONValue.string))
         }
         if let iconLabel {
             object["iconLabel"] = .string(iconLabel)
@@ -237,12 +260,25 @@ public struct PluginManagementAction: Sendable, Equatable, Identifiable {
     public let destructive: Bool
     /// 执行前需用户确认（宿主弹确认框，插件侧可再确认敏感操作）。
     public let needsConfirmation: Bool
+    /// 可选可用性（nil = 可用）：插件按自身状态（如保险库开闭）给出；
+    /// false 时宿主禁用按钮并呈现 disabledReason。缺省不写出，旧端互不影响。
+    public let isEnabled: Bool?
+    /// 不可用原因（仅 isEnabled == false 时呈现）。
+    public let disabledReason: String?
+    /// 可选确认文案（设置时替代宿主默认确认语，说明具体后果）。
+    public let confirmationMessage: String?
 
-    public init(key: String, title: String, destructive: Bool = false, needsConfirmation: Bool = false) {
+    public init(
+        key: String, title: String, destructive: Bool = false, needsConfirmation: Bool = false,
+        isEnabled: Bool? = nil, disabledReason: String? = nil, confirmationMessage: String? = nil
+    ) {
         self.key = key
         self.title = title
         self.destructive = destructive
         self.needsConfirmation = needsConfirmation
+        self.isEnabled = isEnabled
+        self.disabledReason = disabledReason
+        self.confirmationMessage = confirmationMessage
     }
 
     public init?(json: JSONValue) {
@@ -251,15 +287,22 @@ public struct PluginManagementAction: Sendable, Equatable, Identifiable {
         self.init(
             key: key, title: title,
             destructive: json["destructive"]?.managementBool ?? false,
-            needsConfirmation: json["needsConfirmation"]?.managementBool ?? false
+            needsConfirmation: json["needsConfirmation"]?.managementBool ?? false,
+            isEnabled: json["isEnabled"]?.managementBool,
+            disabledReason: json["disabledReason"]?.managementString,
+            confirmationMessage: json["confirmationMessage"]?.managementString
         )
     }
 
     public var jsonValue: JSONValue {
-        .object([
+        var object: [String: JSONValue] = [
             "id": .string(key), "title": .string(title),
             "destructive": .bool(destructive), "needsConfirmation": .bool(needsConfirmation)
-        ])
+        ]
+        if let isEnabled { object["isEnabled"] = .bool(isEnabled) }
+        if let disabledReason { object["disabledReason"] = .string(disabledReason) }
+        if let confirmationMessage { object["confirmationMessage"] = .string(confirmationMessage) }
+        return .object(object)
     }
 }
 

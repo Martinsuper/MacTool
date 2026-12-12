@@ -59,6 +59,9 @@ actor HostFinderAutomationAuthorization {
 /// 宿主设置页「权限与系统」详情：三项授权卡片 + 重新检测 + 遇到问题时的指引。
 /// 检测永不弹窗；请求只发生在用户显式点击授权按钮时（与插件侧同口径）。
 struct HostPermissionsPageView: View {
+    /// 平台对象图（目录/管理存储：推导哪些已启用插件需要各系统权限）。
+    let platform: ProductionPluginPlatform
+
     @State private var accessibility = AXIsProcessTrusted()
     @State private var screenRecording = CGPreflightScreenCaptureAccess()
     @State private var finderAutomation: HostFinderAutomationStatus = .checking
@@ -66,11 +69,53 @@ struct HostPermissionsPageView: View {
     @State private var requestingFinder = false
     @State private var feedback: String?
     @State private var actionError: String?
-    @State private var showHelp = false
+    /// 各系统权限的需要方插件名（启用集 ∩ 声明能力，refresh 时刷新）。
+    @State private var screenRecordingPlugins: [String] = []
+    @State private var accessibilityPlugins: [String] = []
 
     /// 已授权项数（屏幕录制/辅助功能/Finder 自动化）。
     private var grantedCount: Int {
         [screenRecording, accessibility, finderAutomation == .granted].filter { $0 }.count
+    }
+
+    /// 通用推导：已启用插件中声明了任一指定能力的插件名（目录序确定）。
+    /// 能力→系统权限映射是宿主对 TCC 语义的通用知识，不按插件身份区分；
+    /// Finder 自动化在清单能力中无对应声明，故不推导徽标（说明文案兜底）。
+    private func pluginNamesRequiring(capabilities: Set<String>) -> [String] {
+        let enabled = (try? platform.managementStore.allRecords())
+            .map { Set($0.filter(\.enabledIntent).map(\.pluginID)) } ?? []
+        return platform.catalog.allManifests
+            .filter { enabled.contains($0.id) }
+            .filter { manifest in
+                !Set(manifest.capabilities.map(\.id.rawValue)).isDisjoint(with: capabilities)
+            }
+            .map(\.name)
+    }
+
+    /// 需要方徽标行（无需要方为空）。
+    @ViewBuilder
+    private func needChips(_ names: [String]) -> some View {
+        if !names.isEmpty {
+            HStack(spacing: 5) {
+                ForEach(Array(names.prefix(4).enumerated()), id: \.offset) { _, name in
+                    SettingsDesignStatusBadge(name, tone: .neutral)
+                }
+                if names.count > 4 {
+                    Text("等 \(names.count) 个")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    /// 三项授权的段位明细（汇总条与缺项文案共用）。
+    private var permissionSegments: [(name: String, granted: Bool)] {
+        [
+            ("屏幕录制", screenRecording),
+            ("辅助功能", accessibility),
+            ("Finder 自动化", finderAutomation == .granted)
+        ]
     }
 
     var body: some View {
@@ -86,14 +131,7 @@ struct HostPermissionsPageView: View {
                         .disabled(isRefreshing || requestingFinder)
                         .accessibilityIdentifier("host-permissions-refresh")
                 }
-                // 汇总行：三项授权进度一目了然（检测中状态计为未授权）。
-                HStack(spacing: 6) {
-                    SettingsDesignStatusDot(
-                        tone: grantedCount == 3 ? .good : .warn,
-                        label: "已授权 \(grantedCount)/3 项"
-                    )
-                }
-                .accessibilityIdentifier("host-permissions-summary")
+                summaryCard
                 if !screenRecording {
                     Label("截图需要屏幕录制权限。授权后，请再次使用截图快捷键。", systemImage: "info.circle")
                         .font(.system(size: 13, weight: .medium))
@@ -112,132 +150,198 @@ struct HostPermissionsPageView: View {
                     Text(feedback).font(.system(size: 12)).foregroundStyle(.secondary)
                         .accessibilityIdentifier("host-permissions-feedback")
                 }
-                permissionCard(
-                    title: "屏幕录制",
-                    granted: screenRecording,
-                    status: screenRecording ? "已授权" : "未授权",
-                    explanation: "用于截取屏幕画面。未授权时仍可编辑已有图片。",
-                    action: { requestScreenRecording() },
-                    manage: { openSettingsPane("Privacy_ScreenCapture") }
-                )
-                permissionCard(
-                    title: "辅助功能",
-                    granted: accessibility,
-                    status: accessibility ? "已授权" : "未授权",
-                    explanation: "用于自动粘贴、平滑滚动与按键绑定。未授权时仍可记录剪贴板历史、启动应用。",
-                    action: { requestAccessibility() },
-                    manage: { openSettingsPane("Privacy_Accessibility") }
-                )
-                finderCard
-                DisclosureGroup("授权遇到问题", isExpanded: $showHelp) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("请确认系统授权列表中的 MacTool 是当前版本。若存在旧副本，可移除旧条目，再添加当前应用。授权后如系统提示重新打开应用，请按提示操作。")
-                            .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-                        Button("在访达中显示当前应用") {
-                            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
-                        }
-                    }
-                    .padding(.top, 8)
+                SettingsDesignSectionCard {
+                    permissionRow(
+                        symbol: "camera.viewfinder",
+                        title: "屏幕录制",
+                        granted: screenRecording,
+                        status: screenRecording ? "已授权" : "未授权",
+                        explanation: "用于截取屏幕画面。未授权时仍可编辑已有图片。",
+                        needNames: screenRecordingPlugins,
+                        action: { requestScreenRecording() },
+                        manage: { openSettingsPane("Privacy_ScreenCapture") }
+                    )
+                    Divider().opacity(0.6)
+                    permissionRow(
+                        symbol: "accessibility",
+                        title: "辅助功能",
+                        granted: accessibility,
+                        status: accessibility ? "已授权" : "未授权",
+                        explanation: "用于自动粘贴、平滑滚动与按键绑定。未授权时仍可记录剪贴板历史、启动应用。",
+                        needNames: accessibilityPlugins,
+                        action: { requestAccessibility() },
+                        manage: { openSettingsPane("Privacy_Accessibility") }
+                    )
+                    Divider().opacity(0.6)
+                    finderRow
                 }
-                .font(.system(size: 12))
-                .accessibilityIdentifier("host-permissions-help")
+                helpCard
             }
             .padding(SettingsDesignMetrics.pagePadding)
-            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: 760, alignment: .leading)
         }
         .onAppear { refresh() }
     }
 
-    // MARK: - 卡片
-
-    private func permissionCard(
-        title: String, granted: Bool, status: String, explanation: String,
-        action: @escaping () -> Void, manage: @escaping () -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Text(title).font(.system(size: 13, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 4)
-                Label {
-                    Text(status).foregroundStyle(.primary)
-                } icon: {
-                    Image(systemName: granted ? "checkmark.circle.fill" : "info.circle")
-                        .foregroundStyle(granted ? Color(nsColor: .systemGreen) : .secondary)
+    /// 汇总卡：已授权计数 + 三段进度 + 缺项清单（检测中计为未授权）。
+    @ViewBuilder
+    private var summaryCard: some View {
+        let missing = permissionSegments.filter { !$0.granted }.map(\.name)
+        SettingsDesignSectionCard {
+            HStack(spacing: 8) {
+                Text("已授权 \(grantedCount)/3 项")
+                    .font(.callout.weight(.semibold))
+                if missing.isEmpty {
+                    Text("全部权限就绪")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("还差：\(missing.joined(separator: "、"))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                .font(.system(size: 12, weight: .medium))
-                .fixedSize()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(title)：\(status)")
-                if granted {
-                    Button("管理…", action: manage)
-                        .controlSize(.small)
-                        .accessibilityLabel("管理\(title)权限")
+                Spacer(minLength: 4)
+                if grantedCount == 3 {
+                    SettingsDesignStatusBadge("全部就绪", tone: .good)
+                } else if !screenRecording {
+                    SettingsDesignStatusBadge("截图暂不可用", tone: .warn)
                 }
             }
-            if !granted {
-                Text(explanation).font(.system(size: 12)).foregroundStyle(.secondary)
+            HStack(spacing: 5) {
+                ForEach(Array(permissionSegments.enumerated()), id: \.offset) { _, segment in
+                    Capsule()
+                        .fill(segment.granted ? Color(nsColor: .systemGreen) : Color(nsColor: .separatorColor).opacity(0.35))
+                        .frame(height: 8)
+                }
+            }
+            .padding(.top, 2)
+            HStack(spacing: 5) {
+                ForEach(Array(permissionSegments.enumerated()), id: \.offset) { _, segment in
+                    Text(segment.name)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+        }
+        .accessibilityIdentifier("host-permissions-summary")
+    }
+
+    /// 排查卡（常驻）：旧副本条目问题无需展开即可见，保留旧标识符兼容测试。
+    @ViewBuilder
+    private var helpCard: some View {
+        SettingsDesignSectionCard(title: "授权遇到问题") {
+            Text("请确认系统授权列表中的 MacTool 是当前版本。若存在旧副本，可移除旧条目，再添加当前应用。授权后如系统提示重新打开应用，请按提示操作。")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button("在访达中显示当前应用") {
+                NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+            }
+            .controlSize(.small)
+        }
+        .accessibilityIdentifier("host-permissions-help")
+    }
+
+    // MARK: - 卡片
+
+    /// 单项权限行：图标瓦片 + 标题/状态徽标 + 说明 + 需要方徽标 + 右侧动作。
+    /// 按钮规则统一：未授权为主按钮「前往授权…」，已授权为次按钮「管理…」。
+    @ViewBuilder
+    private func permissionRow(
+        symbol: String, title: String, granted: Bool, status: String, explanation: String,
+        needNames: [String],
+        action: @escaping () -> Void, manage: @escaping () -> Void
+    ) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 15))
+                .foregroundStyle(granted ? Color(nsColor: .systemGreen) : Color.secondary)
+                .frame(width: 32, height: 32)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(title).font(.system(size: 13, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    SettingsDesignStatusBadge(status, tone: granted ? .good : .warn)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("\(title)：\(status)")
+                Text(explanation)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                needChips(needNames)
+            }
+            Spacer(minLength: 8)
+            if granted {
+                Button("管理…", action: manage)
+                    .controlSize(.small)
+                    .accessibilityLabel("管理\(title)权限")
+            } else {
                 Button("前往授权…", action: action)
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
+                    .accessibilityLabel("前往授权（\(title)）")
             }
         }
-        .settingsDesignCard()
+        .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
     }
 
-    private var finderCard: some View {
+    @ViewBuilder
+    private var finderRow: some View {
         let granted = finderAutomation == .granted
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Text("Finder 自动化").font(.system(size: 13, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 4)
-                Label {
-                    Text(finderAutomation.title).foregroundStyle(.primary)
-                } icon: {
-                    Image(systemName: granted ? "checkmark.circle.fill" : "info.circle")
-                        .foregroundStyle(granted ? Color(nsColor: .systemGreen) : .secondary)
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "folder")
+                .font(.system(size: 15))
+                .foregroundStyle(granted ? Color(nsColor: .systemGreen) : Color.secondary)
+                .frame(width: 32, height: 32)
+                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text("Finder 自动化").font(.system(size: 13, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    SettingsDesignStatusBadge(finderAutomation.title, tone: granted ? .good : .warn)
                 }
-                .font(.system(size: 12, weight: .medium))
-                .fixedSize()
-                .accessibilityElement(children: .ignore)
+                .accessibilityElement(children: .contain)
                 .accessibilityLabel("Finder 自动化：\(finderAutomation.title)")
-                if granted {
-                    Button("管理…") { openSettingsPane("Privacy_Automation") }
-                        .controlSize(.small)
-                        .accessibilityLabel("管理Finder 自动化权限")
-                }
-            }
-            if !granted {
                 Text("用于钉住 Finder 所选图片、上传所选文件。首次使用可点击“授权 Finder…”。")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 10) {
-                    if finderAutomation != .denied {
-                        Button(requestingFinder ? "等待系统授权…" : "授权 Finder…") { requestFinderAutomation() }
-                            .controlSize(.small)
-                            .disabled(requestingFinder || isRefreshing)
-                    } else {
-                        Button("前往授权…") { openSettingsPane("Privacy_Automation") }
-                            .controlSize(.small)
-                    }
-                    if finderAutomation != .denied {
-                        Button("打开自动化设置…") { openSettingsPane("Privacy_Automation") }
-                            .controlSize(.small)
-                    }
+                if finderAutomation == .denied {
+                    Text("在系统设置 → 隐私与安全性 → 自动化中，开启 MacTool 下的 Finder。")
+                        .font(.system(size: 12))
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if case .unavailable(let code) = finderAutomation {
+                    Text("检测失败（\(code)）。请确认 Finder 已打开后重试。")
+                        .font(.system(size: 12))
                 }
             }
-            if finderAutomation == .denied {
-                Text("在系统设置 → 隐私与安全性 → 自动化中，开启 MacTool 下的 Finder。")
-                    .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
-            } else if case .unavailable(let code) = finderAutomation {
-                Text("检测失败（\(code)）。请确认 Finder 已打开后重试。")
-                    .font(.system(size: 12))
+            Spacer(minLength: 8)
+            if granted {
+                Button("管理…") { openSettingsPane("Privacy_Automation") }
+                    .controlSize(.small)
+                    .accessibilityLabel("管理Finder 自动化权限")
+            } else if finderAutomation == .denied {
+                Button("前往授权…") { openSettingsPane("Privacy_Automation") }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            } else {
+                HStack(spacing: 8) {
+                    Button("打开自动化设置…") { openSettingsPane("Privacy_Automation") }
+                        .controlSize(.small)
+                    Button(requestingFinder ? "等待系统授权…" : "授权 Finder…") { requestFinderAutomation() }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(requestingFinder || isRefreshing)
+                }
             }
         }
-        .settingsDesignCard()
+        .padding(.vertical, 4)
         .accessibilityElement(children: .contain)
     }
 
@@ -247,6 +351,8 @@ struct HostPermissionsPageView: View {
         if showFeedback { actionError = nil }
         accessibility = AXIsProcessTrusted()
         screenRecording = CGPreflightScreenCaptureAccess()
+        screenRecordingPlugins = pluginNamesRequiring(capabilities: ["screen.capture"])
+        accessibilityPlugins = pluginNamesRequiring(capabilities: ["input.listen", "input.post"])
         guard !isRefreshing else { return }
         isRefreshing = true
         if showFeedback { feedback = nil }

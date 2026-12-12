@@ -36,7 +36,7 @@ final class QuickPhraseFlowTests: XCTestCase {
         element("quick-phrase-save", app).click()
         XCTAssertTrue(element("quick-phrase-delete-updated", app).waitForExistence(timeout: 3))
         element("quick-phrase-delete-updated", app).click()
-        XCTAssertFalse(element("quick-phrase-edit-updated", app).exists)
+        XCTAssertFalse(element("quick-phrase-edit-updated", app).waitForExistence(timeout: 3))
     }
 
     func testExactMatchingAndKeyboardCopyInRealPanel() {

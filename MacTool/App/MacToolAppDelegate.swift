@@ -27,13 +27,14 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     }
     Self.shared = self
     NSApp.setActivationPolicy(.accessory)
+    ensureStatusItemVisibleInMenuBar()
     statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     // 显式 autosave 名与旧版单体应用的自动名（Item-0，其 Visible 持久值
     // 可能为 0）脱钩：新名下无历史记录，默认可见；此后显隐由宿主设置
     // （StatusMenuCustomization.showStatusItem）决定并持久化。旧遗留键
     // feature.menuBar.enabled / hideStatusItem 不参与解析（写入它们的是
     // 已移除的代码路径，遵循会让图标永久消失）。
-    statusItem?.autosaveName = "MacTool.statusItem"
+    statusItem?.autosaveName = "MacToolStatusItem"
     statusItem?.button?.image = NSImage(systemSymbolName: "puzzlepiece.extension", accessibilityDescription: "MacTool")
     statusItem?.button?.image?.isTemplate = true
     statusItem?.button?.toolTip = "MacTool 插件宿主"
@@ -103,8 +104,13 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
         }
       }
     }
+    // UI 测试缝：以隔离临时平台直接呈现宿主统一设置页（见 HostSettingsPageWindow）。
+    // 与 --show-settings 同口径延至下一 runloop（启动阶段同步开窗不生效）。
+    if CommandLine.arguments.contains("--ui-test-open-host-settings") {
+      DispatchQueue.main.async { HostSettingsPageWindow.presentUITestFixture() }
+    }
     // 两参数同传时管理页优先，与二次启动转发口径（activationAction）一致，只开一个窗口。
-    if CommandLine.arguments.contains("--show-plugin-management") {
+    else if CommandLine.arguments.contains("--show-plugin-management") {
       DispatchQueue.main.async { self.openManagement() }
     } else if CommandLine.arguments.contains("--show-settings") {
       DispatchQueue.main.async { self.openSettings() }
@@ -364,10 +370,31 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     statusItem?.button?.title = trimmed
   }
 
+  /// Tahoe（macOS 26+）下新建 status item 若无可见性记录，默认收入控制中心
+  /// 溢出区而非主菜单栏（表现为图标找不到）。可见性双键存放在
+  /// com.apple.controlcenter 域：`NSStatusItem Visible <autosaveName>` 与
+  /// `NSStatusItem VisibleCC <autosaveName>`。autosave 名取无点号形式
+  /// （带点名在 Tahoe 下未登记成功）。仅当键缺失且宿主设置允许显示时写入
+  /// true——用户此后的拖放/隐藏由系统维护这些键，启动不再覆盖；设置页
+  /// 开关走 isVisible 并同步写入同域双键。
+  private func ensureStatusItemVisibleInMenuBar() {
+    guard StatusMenuCustomizationStore().load().showsStatusItem else { return }
+    let visibleKey = "NSStatusItem Visible MacToolStatusItem"
+    let controlCenterDefaults = UserDefaults(suiteName: "com.apple.controlcenter")
+    guard controlCenterDefaults?.object(forKey: visibleKey) == nil else { return }
+    controlCenterDefaults?.set(true, forKey: visibleKey)
+    controlCenterDefaults?.set(true, forKey: "NSStatusItem VisibleCC MacToolStatusItem")
+    controlCenterDefaults?.synchronize()
+  }
+
   /// 设置页「在菜单栏显示图标」开关的实时应用（持久化由设置页经
-  /// StatusMenuCustomizationStore 完成，本方法只切换当前状态项）。
+  /// StatusMenuCustomizationStore 完成，本方法额外同步系统可见性双键）。
   func setStatusItemVisible(_ visible: Bool) {
     statusItem?.isVisible = visible
+    let controlCenterDefaults = UserDefaults(suiteName: "com.apple.controlcenter")
+    controlCenterDefaults?.set(visible, forKey: "NSStatusItem Visible MacToolStatusItem")
+    controlCenterDefaults?.set(visible, forKey: "NSStatusItem VisibleCC MacToolStatusItem")
+    controlCenterDefaults?.synchronize()
   }
 
   @objc private func openManagement() {

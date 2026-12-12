@@ -284,10 +284,12 @@ final class ProductionPluginPlatform {
     /// 一行），调用方据此跳过平台启动，宿主其余功能不受影响。
     /// 验证模式：注入发布者公钥时为发布模式 + Ed25519 真实验签；
     /// 未注入时为开发口径（未签名报告放行并记录诊断，报告明确标记）。
+    /// baseDirectory 缺省真实 Application Support（生产口径）；
+    /// UI 测试缝传入临时目录，全部持久化后果隔离在该目录内。
     @MainActor
-    static func makeIfAvailable() -> ProductionPluginPlatform? {
+    static func makeIfAvailable(baseDirectory: URL? = nil) -> ProductionPluginPlatform? {
         do {
-            let baseDirectory = try FileManager.default.url(
+            let baseDirectory = try baseDirectory ?? FileManager.default.url(
                 for: .applicationSupportDirectory,
                 in: .userDomainMask,
                 appropriateFor: nil,

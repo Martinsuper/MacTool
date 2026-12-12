@@ -28,7 +28,7 @@ public enum SettingsDesignMetrics {
     /// 页头图标瓦片尺寸。
     public static let headerIconSize: CGFloat = 28
     /// 表单标签列宽：左对齐固定宽，使各行控件左边缘对齐。
-    public static let labelColumnWidth: CGFloat = 140
+    public static let labelColumnWidth: CGFloat = 168
 
     /// 卡片描边色：深色模式下提高不透明度，避免卡片边界与背景融为一体。
     public static func cardBorderColor(_ scheme: ColorScheme) -> Color {
@@ -53,19 +53,24 @@ public struct SettingsDesignSectionLabel: View {
 
 /// 统一分组卡片：标题在卡外上方、内容在半透明控制背景卡内、脚注在卡外下方，
 /// 与插件侧历史外观（MTSettingsSection）同构，此处为收敛后的单一实现。
+/// 危险变体（isDanger）：破坏性操作分区专用——浅红底 + 红色描边，与普通操作卡
+/// 拉开距离防误点；是否进入危险区由动作的 destructive 标志通用决定，不按插件区分。
 public struct SettingsDesignSectionCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     private let title: String?
     private let footer: String?
+    private let isDanger: Bool
     @ViewBuilder private let content: Content
 
     public init(
         title: String? = nil,
         footer: String? = nil,
+        isDanger: Bool = false,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
         self.footer = footer
+        self.isDanger = isDanger
         self.content = content()
     }
 
@@ -73,6 +78,7 @@ public struct SettingsDesignSectionCard<Content: View>: View {
         VStack(alignment: .leading, spacing: 4) {
             if let title {
                 SettingsDesignSectionLabel(title)
+                    .foregroundStyle(isDanger ? Color(nsColor: .systemRed) : Color.secondary)
             }
             VStack(alignment: .leading, spacing: SettingsDesignMetrics.rowSpacing) {
                 content
@@ -81,12 +87,19 @@ public struct SettingsDesignSectionCard<Content: View>: View {
             .padding(.vertical, SettingsDesignMetrics.cardPaddingVertical)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                Color(nsColor: .controlBackgroundColor).opacity(0.85),
+                isDanger
+                    ? Color(nsColor: .systemRed).opacity(0.05)
+                    : Color(nsColor: .controlBackgroundColor).opacity(0.85),
                 in: RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
-                    .strokeBorder(SettingsDesignMetrics.cardBorderColor(colorScheme), lineWidth: 0.5)
+                    .strokeBorder(
+                        isDanger
+                            ? Color(nsColor: .systemRed).opacity(0.35)
+                            : SettingsDesignMetrics.cardBorderColor(colorScheme),
+                        lineWidth: 0.5
+                    )
             }
             if let footer {
                 Text(footer)
@@ -180,7 +193,7 @@ public struct SettingsDesignPageHeader<Actions: View>: View {
 
 /// 状态语义色：由状态文本启发式判定（仅呈现层，不参与任何逻辑判定）。
 public enum SettingsDesignStatusTone: Sendable {
-    case good, warn, bad, neutral
+    case good, warn, bad, neutral, info
 
     public var color: Color {
         switch self {
@@ -188,6 +201,7 @@ public enum SettingsDesignStatusTone: Sendable {
         case .warn: Color(nsColor: .systemOrange)
         case .bad: Color(nsColor: .systemRed)
         case .neutral: Color.secondary
+        case .info: Color(nsColor: .systemBlue)
         }
     }
 
@@ -326,5 +340,149 @@ extension SettingsDesignEmptyState where Action == EmptyView {
         self.title = title
         self.message = message
         action = EmptyView()
+    }
+}
+
+/// 状态胶囊徽标：由语义色调（SettingsDesignStatusTone）决定底色/文字色，
+/// 供页头状态片、管理列表状态、权限状态共用同一形态。
+public struct SettingsDesignStatusBadge: View {
+    private let text: String
+    private let tone: SettingsDesignStatusTone
+
+    public init(_ text: String) {
+        self.text = text
+        self.tone = SettingsDesignStatusTone(text: text)
+    }
+
+    public init(_ text: String, tone: SettingsDesignStatusTone) {
+        self.text = text
+        self.tone = tone
+    }
+
+    public var body: some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(tone.color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(tone.color.opacity(0.13), in: Capsule())
+            .lineLimit(1)
+            .fixedSize()
+    }
+}
+
+/// 额度类状态卡：供带 fraction/fractions 的状态项使用（剩余比例 + 分层窗口）。
+/// 数据全部来自状态项既有可选字段；无分层比例时只显主比例条。比例低于阈值以
+/// 橙色提示余量不足，阈值仅呈现层启发式（与 SettingsDesignStatusTone 同口径）。
+public struct SettingsDesignQuotaCard: View {
+    @Environment(\.colorScheme) private var colorScheme
+    private let iconLabel: String?
+    private let title: String
+    private let value: String
+    private let fraction: Double?
+    private let fractions: [Double]?
+    private let fractionLabels: [String]?
+    private let fractionResetTexts: [String]?
+
+    public init(
+        iconLabel: String?,
+        title: String,
+        value: String,
+        fraction: Double?,
+        fractions: [Double]?,
+        fractionLabels: [String]?,
+        fractionResetTexts: [String]?
+    ) {
+        self.iconLabel = iconLabel
+        self.title = title
+        self.value = value
+        self.fraction = fraction
+        self.fractions = fractions
+        self.fractionLabels = fractionLabels
+        self.fractionResetTexts = fractionResetTexts
+    }
+
+    /// 低余量阈值（剩余低于 25% 转橙提示）。
+    private static let lowRemainderThreshold = 0.25
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if let iconLabel, !iconLabel.isEmpty {
+                    Text(iconLabel)
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(Color(nsColor: .labelColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                Text(title)
+                    .font(.callout.weight(.semibold))
+                Spacer(minLength: 4)
+                Text(value)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(1)
+            }
+            if let fraction {
+                progressBar(fraction)
+            }
+            if let fractions {
+                ForEach(Array(fractions.enumerated()), id: \.offset) { index, layer in
+                    if layer >= 0 {
+                        HStack(spacing: 8) {
+                            Text(layerLabel(index))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 56, alignment: .leading)
+                            progressBar(layer)
+                            if let reset = resetText(index), !reset.isEmpty {
+                                Text(reset)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            Color(nsColor: .controlBackgroundColor).opacity(0.85),
+            in: RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
+                .strokeBorder(SettingsDesignMetrics.cardBorderColor(colorScheme), lineWidth: 0.5)
+        }
+        .help(value)
+    }
+
+    private func layerLabel(_ index: Int) -> String {
+        if let fractionLabels, index < fractionLabels.count, !fractionLabels[index].isEmpty {
+            return fractionLabels[index]
+        }
+        return "第 \(index + 1) 层"
+    }
+
+    private func resetText(_ index: Int) -> String? {
+        guard let fractionResetTexts, index < fractionResetTexts.count else { return nil }
+        return fractionResetTexts[index]
+    }
+
+    private func progressBar(_ ratio: Double) -> some View {
+        let clamped = min(max(ratio, 0), 1)
+        let color: Color = clamped < Self.lowRemainderThreshold
+            ? Color(nsColor: .systemOrange)
+            : Color(nsColor: .systemGreen)
+        return GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color(nsColor: .separatorColor).opacity(0.25))
+                Capsule().fill(color)
+                    .frame(width: proxy.size.width * clamped)
+            }
+        }
+        .frame(height: 7)
     }
 }

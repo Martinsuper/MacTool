@@ -86,6 +86,14 @@ struct QuotaWindow: Codable, Equatable, Sendable {
         f.dateFormat = "MM/dd"
         return f.string(from: resetAt)
     }
+
+    /// 与设置页 7 天行同款拼法：「MM/dd HH:mm（相对时间）」；无 resetAt 时为空。
+    func resetDisplayText(now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let dateStr = resetDateCompactText(timeZone: timeZone)
+        let relStr = resetShortText(now: now)
+        if !dateStr.isEmpty && !relStr.isEmpty { return "\(dateStr)（\(relStr)）" }
+        return dateStr.isEmpty ? relStr : "\(dateStr) 重置"
+    }
 }
 
 struct QuotaPool: Codable, Equatable, Identifiable, Sendable {
@@ -276,6 +284,10 @@ struct QuotaFirmwareProviderSummary: Equatable, Sendable {
     let reset5Min: Int
     let reset7Date: String
     let reset30Date: String
+    /// 下拉框整行展示用到期文案：5 小时仅相对时间，7/30 天为绝对+相对，仅内部使用，不进蓝牙载荷。
+    let reset5Text: String
+    let reset7Text: String
+    let reset30Text: String
     let selectedPoolID: String?
     let selectedPoolName: String?
 
@@ -286,6 +298,9 @@ struct QuotaFirmwareProviderSummary: Equatable, Sendable {
          reset5Min: Int,
          reset7Date: String,
          reset30Date: String = "",
+         reset5Text: String = "",
+         reset7Text: String = "",
+         reset30Text: String = "",
          selectedPoolID: String?,
          selectedPoolName: String?) {
         self.status = status
@@ -295,6 +310,9 @@ struct QuotaFirmwareProviderSummary: Equatable, Sendable {
         self.reset5Min = reset5Min
         self.reset7Date = reset7Date
         self.reset30Date = reset30Date
+        self.reset5Text = reset5Text
+        self.reset7Text = reset7Text
+        self.reset30Text = reset30Text
         self.selectedPoolID = selectedPoolID
         self.selectedPoolName = selectedPoolName
     }
@@ -331,6 +349,9 @@ enum QuotaAggregator {
             reset5Min: pool.fiveHour == nil ? -1 : reset5,
             reset7Date: reset7,
             reset30Date: reset30,
+            reset5Text: pool.fiveHour?.resetShortText(now: now) ?? "",
+            reset7Text: pool.sevenDay?.resetDisplayText(now: now, timeZone: timeZone) ?? "",
+            reset30Text: pool.thirtyDay?.resetDisplayText(now: now, timeZone: timeZone) ?? "",
             selectedPoolID: pool.id,
             selectedPoolName: pool.displayName)
     }
@@ -366,6 +387,8 @@ enum QuotaAggregator {
                 rem7: rem7,
                 reset5Min: matched.fiveHour == nil ? -1 : reset5,
                 reset7Date: reset7,
+                reset5Text: matched.fiveHour?.resetShortText(now: now) ?? "",
+                reset7Text: matched.sevenDay?.resetDisplayText(now: now, timeZone: timeZone) ?? "",
                 selectedPoolID: matched.id,
                 selectedPoolName: matched.displayName)
         }
@@ -399,6 +422,8 @@ enum QuotaAggregator {
             rem7: rem7,
             reset5Min: tightest5h?.fiveHour == nil ? -1 : reset5,
             reset7Date: reset7,
+            reset5Text: tightest5h?.fiveHour?.resetShortText(now: now) ?? "",
+            reset7Text: tightest7d?.sevenDay?.resetDisplayText(now: now, timeZone: timeZone) ?? "",
             selectedPoolID: chosen.id,
             selectedPoolName: chosen.displayName)
     }

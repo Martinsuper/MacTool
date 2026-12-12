@@ -22,6 +22,12 @@ public enum PassVaultBridgeError: Error, Sendable, CustomStringConvertible {
     }
 }
 
+/// 应用内弹窗审批请求（agent 经 MCP `resolve` 披露口令时由 Rust 侧登记）。
+public struct PopupApprovalInfo: Identifiable {
+    public let id: String
+    public let reason: String
+}
+
 /// pv_ffi 的 Swift 封装。C ABI 签名以 Bridge/pv_ffi.h 为准。
 /// pv_dispatch 可能长时间阻塞（Touch ID），调用方应从后台线程调用；
 /// 内部锁保证 dispatch 与 close 不竞态：close 会等待在途分发返回。
@@ -101,8 +107,9 @@ public final class PassVaultBridge: @unchecked Sendable {
     }
 
     /// 以配对码加入同步网格，返回进度行；调用方应从后台线程调用。
+    /// 默认超时与引擎旧授权路径的等待上限一致（600 秒；直连路径含全量首拉）。
     public static func joinMesh(vaultPath: String, code: String, deviceName: String,
-                                timeoutSecs: UInt64 = 120) throws -> [String] {
+                                timeoutSecs: UInt64 = 600) throws -> [String] {
         let raw = vaultPath.withCString { vault in
             code.withCString { codePtr in
                 deviceName.withCString { namePtr in
@@ -119,6 +126,28 @@ public final class PassVaultBridge: @unchecked Sendable {
             if case .string(let line) = $0 { return line }
             return nil
         }
+    }
+
+    /// 拉取待审批的弹窗请求列表（静态 C API，不走 dispatch 锁 —
+    /// resolve 的 pv_dispatch 正阻塞在等待上时 UI 仍可查询与应答）。
+    public static func listApprovals() -> [PopupApprovalInfo] {
+        let raw = pv_approval_list()
+        guard let text = try? takeOwnedString(raw),
+              let parsed = try? StrictJSON.parse(text),
+              case .array(let items) = parsed else { return [] }
+        return items.compactMap { item in
+            guard case .object(let dict) = item,
+                  case .string(let id) = dict["id"] ?? .null,
+                  case .string(let reason) = dict["reason"] ?? .null else { return nil }
+            return PopupApprovalInfo(id: id, reason: reason)
+        }
+    }
+
+    /// 应答一条弹窗审批：批准后守护进程继续投放，拒绝则终止该次披露。
+    /// 返回该 id 当时是否仍在等待应答。
+    @discardableResult
+    public static func completeApproval(id: String, approved: Bool) -> Bool {
+        id.withCString { pv_approval_complete($0, approved ? 1 : 0) == 1 }
     }
 
     // MARK: - C 字符串/JSON 辅助

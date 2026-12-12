@@ -75,7 +75,11 @@ public struct PluginManagementEntry: Sendable, Hashable, Identifiable {
     public let displayName: String
     public let summary: String
     public let declaredCapabilities: [CapabilityID]
+    /// 声明了插件自有设置命令（settings 命令存在；行内「设置」走插件窗口时用）。
     public let hasSettings: Bool
+    /// 在宿主统一设置页有详情入口（声明了设置贡献/settings 命令/manage 命令
+    /// 任一；行内「设置」优先直达宿主设置页 tab）。缺省 false，旧构造免改。
+    public let hasHostSettings: Bool
     /// 是否存在管理记录（T31）。无记录条目不可启停、更新或卸载，
     /// 仅保留数据条目只对恢复动作开放。
     public let hasManagementRecord: Bool
@@ -116,13 +120,15 @@ public struct PluginManagementEntry: Sendable, Hashable, Identifiable {
         isBundled: Bool = false,
         summary: String = "",
         declaredCapabilities: [CapabilityID] = [],
-        hasSettings: Bool = false
+        hasSettings: Bool = false,
+        hasHostSettings: Bool = false
     ) {
         self.pluginID = pluginID
         self.displayName = displayName
         self.summary = summary
         self.declaredCapabilities = declaredCapabilities
         self.hasSettings = hasSettings
+        self.hasHostSettings = hasHostSettings
         self.hasManagementRecord = hasManagementRecord
         self.isBundled = isBundled
         self.activeVersion = activeVersion

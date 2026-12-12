@@ -164,6 +164,8 @@ struct DeclarativeSettingsFormView: View {
     @State private var form: DeclarativeSettingsFormModel
     /// 异步完成后强制重读模型状态的刷新标记。
     @State private var refreshTick = 0
+    /// 还原后递增：使各字段编辑器以表单值重建本地状态（编辑器 @State 初值在构造时取）。
+    @State private var resetToken = 0
     /// 内嵌模式（宿主统一设置页分区内）：不自带标题/滚动/最小尺寸与容器内边距，
     /// 由外层页面与共享分节卡片承载；独立窗口模式保持既有整窗形态。
     private let embedded: Bool
@@ -177,20 +179,22 @@ struct DeclarativeSettingsFormView: View {
     var body: some View {
         Group {
             if embedded {
-                // 内嵌紧凑形态：行间只留间距不画分隔线；状态/保存行仅在
-                // 保存中、有未保存更改或失败时出现（稳态已保存不占行高，
-                // 自动保存去抖完成后即收起，手动保存仍作失败兜底）。
+                // 内嵌形态：行间只留间距不画分隔线；保存状态行常显（已保存/保存中/
+                // 未保存更改/失败四态互斥），避免稳态无反馈、自动保存过程不可见。
+                // 无未保存更改时按钮禁用（失败时草稿仍为脏态，保存即重试）。
                 VStack(alignment: .leading, spacing: 8) {
                     fieldsContent
-                    if form.isSubmitting || form.lastErrorCategory != nil || form.isDirty {
-                        HStack(spacing: 8) {
-                            statusText
-                            Spacer()
-                            Button("保存") { submit() }
-                                .controlSize(.small)
-                                .disabled(form.isSubmitting || !form.isDirty)
-                        }
+                    HStack(spacing: 8) {
+                        statusText
+                        Spacer()
+                        Button("还原") { restore() }
+                            .controlSize(.small)
+                            .disabled(form.isSubmitting || !form.isDirty)
+                        Button("保存") { submit() }
+                            .controlSize(.small)
+                            .disabled(form.isSubmitting || !form.isDirty)
                     }
+                    .accessibilityIdentifier("declarative-form-savebar")
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
@@ -201,6 +205,8 @@ struct DeclarativeSettingsFormView: View {
                     HStack(spacing: 8) {
                         statusText
                         Spacer()
+                        Button("还原") { restore() }
+                            .disabled(form.isSubmitting || !form.isDirty)
                         Button("保存") { submit() }
                             .disabled(form.isSubmitting || !form.isDirty)
                     }
@@ -281,7 +287,8 @@ struct DeclarativeSettingsFormView: View {
         }
     }
 
-    /// 单字段行：左标题（必填星/说明/逐字段错误）+ 右控件（系统设置页式排布）。
+    /// 单字段行：左标题（必填星/说明）+ 右控件（系统设置页式排布）；
+    /// 逐字段错误贴在控件下方呈现（改对即随错误映射清除），不再挤占标题行。
     @ViewBuilder
     private func fieldRow(_ field: DeclarativeSettingsField) -> some View {
         // 视图构建器需读取状态以订阅刷新（保留显式绑定形态）。
@@ -300,31 +307,44 @@ struct DeclarativeSettingsFormView: View {
                     if field.isRequired {
                         Text("*").foregroundStyle(.red)
                     }
-                    if let token = form.fieldErrors[field.name] {
-                        Text(token.rawValue)
-                            .foregroundStyle(.red)
-                            .font(.caption)
-                    }
                 }
                 if let description = field.description {
-                    // 描述最多两行：窄列下单行/折行参差会使行高不齐；全文在悬停提示中兜底。
+                    // 描述常显至多三行（单列详情下全文可读）；更长内容悬停提示兜底。
                     Text(description)
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(3)
                         .fixedSize(horizontal: false, vertical: true)
                         .help(description)
                 }
             }
             .frame(width: SettingsDesignMetrics.labelColumnWidth, alignment: .leading)
-            DeclarativeSettingsFieldEditorView(
-                field: field,
-                form: form,
-                initialText: Self.text(for: field, in: form),
-                initialBool: Self.boolValue(for: field, in: form),
-                initialEnum: Self.enumValue(for: field, in: form),
-                refreshTick: $refreshTick
-            )
+            VStack(alignment: .leading, spacing: 3) {
+                DeclarativeSettingsFieldEditorView(
+                    field: field,
+                    form: form,
+                    initialText: Self.text(for: field, in: form),
+                    initialBool: Self.boolValue(for: field, in: form),
+                    initialEnum: Self.enumValue(for: field, in: form),
+                    refreshTick: $refreshTick
+                )
+                .id("\(field.name)-\(resetToken)")
+                if let token = form.fieldErrors[field.name] {
+                    Text(token.rawValue)
+                        .foregroundStyle(.red)
+                        .font(.caption)
+                }
+            }
+            .accessibilityIdentifier("declarative-field-\(field.name)")
+        }
+    }
+
+    /// 还原：经模型 reload 以已保存快照覆盖草稿，并使编辑器以基线值重建。
+    private func restore() {
+        Task { @MainActor in
+            _ = await form.reload()
+            resetToken += 1
+            refreshTick += 1
         }
     }
 
@@ -460,15 +480,15 @@ private struct DeclarativeSettingsFieldEditorView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            // 按选项数收窄：双栏详情下表单列有限宽，避免选择器溢出到相邻列。
-            .frame(width: min(240, max(116, CGFloat((field.enumValues ?? []).count) * 64)))
+            // 按选项数取宽（上限 360）：单列详情下可随选项数展开，避免长标题截断。
+            .frame(width: min(360, max(116, CGFloat((field.enumValues ?? []).count) * 76)))
         } else if field.widget == .slider && (field.kind == .integer || field.kind == .number) {
             sliderEditor
         } else if field.widget == .textarea, field.kind == .string {
             TextField("", text: $textValue, axis: .vertical)
                 .textFieldStyle(.roundedBorder)
                 .lineLimit(3...6)
-                .frame(width: 240)
+                .frame(maxWidth: 420, alignment: .leading)
         } else {
             kindEditor
         }
@@ -491,7 +511,7 @@ private struct DeclarativeSettingsFieldEditorView: View {
                     in: minimum...maximum,
                     step: field.kind == .integer ? 1 : numericStep
                 )
-                .frame(maxWidth: 180)
+                .frame(maxWidth: 300)
             }
             .accessibilityElement(children: .contain)
         } else {
@@ -517,7 +537,7 @@ private struct DeclarativeSettingsFieldEditorView: View {
                 }
             }
             .labelsHidden()
-            .frame(width: 160)
+            .frame(minWidth: 160, maxWidth: 280, alignment: .leading)
         case .integer, .number:
             if let minimum = field.minimum, let maximum = field.maximum {
                 HStack(spacing: 6) {
@@ -538,11 +558,11 @@ private struct DeclarativeSettingsFieldEditorView: View {
         case .string:
             TextField("", text: $textValue)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 200)
+                .frame(maxWidth: 360, alignment: .leading)
         case .array, .object, .unconstrained:
             TextField("", text: $textValue)
                 .textFieldStyle(.roundedBorder)
-                .frame(width: 240)
+                .frame(maxWidth: 420, alignment: .leading)
         }
     }
 

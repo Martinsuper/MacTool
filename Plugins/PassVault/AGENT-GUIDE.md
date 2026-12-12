@@ -63,7 +63,7 @@ Scripts/build-passvault-plugin.sh --output "$PWD/dist/passvault-plugin-<version>
 
 - MacTool 运行中、密码库插件已激活且**已解锁**（锁定状态下 MCP 调用会被守护进程拒绝）。
 - 配置里的三个路径全部用插件「设置」页的现成值（可点「复制配置」一次性拷走 JSON），不要手拼：
-  - `command`：包内 pwb 助手路径（随插件版本变化：`.../packages/com.mactool.feature.passvault/<version>/MacToolPassVaultPlugin.app/Contents/Resources/pwb`；升级插件后此路径要同步更新，或给它建稳定软链：`ln -sf <当前包内pwb> ~/.local/bin/pwb`，以后升级只重做这行软链，配置里固定写 `~/.local/bin/pwb` 的绝对展开路径）。
+  - `command`：用**稳定路径**（设置页「复制配置」现成的即是）：`.../packages/com.mactool.feature.passvault/current/MacToolPassVaultPlugin.app/Contents/Resources/pwb`——宿主在启动扫描与每次激活前把 `current` 软链对齐到当前活动版本（相对目标、原子替换），插件升级后路径不变。不要把带版本号的包内路径（`.../<version>/...`）写进配置——那是旧做法，升级后路径即失效。
   - `--vault`：插件数据目录的 `vault.db` 绝对路径。
   - `--socket`：设置页显示的实际 socket 路径（本机即回退短路径，见 §1）。
 
@@ -116,9 +116,19 @@ claude mcp get passvault   # 核对 Command/Args；随后重启 Claude Code 会�
 | 工具 | 参数 | 语义与红线 |
 |---|---|---|
 | `search_items` | `query`、`limit`（默认 20，上限 100） | 只返回条目标题/URL/用户名/标签及引用 `pv://<标题>#<字段>`，**永不返回口令明文**。查不到先扩大 query 或放宽 limit，不要猜引用。 |
-| `resolve` | `ref`、`destination`（`clipboard` 默认 / `file`）、`ttl`（默认 15 秒） | 唯一取口令路径：把口令送进系统剪贴板（自动清除）或 0600 临时文件，agent 只收到回执、看不到明文。需用户在屏幕上 Touch ID 批准。`file` 模式下 agent **绝不读取该文件、不复述内容**——用户自己在终端 `cat`。SSH 无 GUI 时返回 pending id，让用户 `pwb approve <id>` 或在插件「待确认」页批准后再调一次。 |
+| `resolve` | `ref`、`destination`（`clipboard` 默认 / `file`）、`ttl`（默认 15 秒）、`approval`（省略跟随策略 / `popup` / `headless`） | 唯一取口令路径：把口令送进系统剪贴板（自动清除）或 0600 临时文件，agent 只收到回执、看不到明文。批准路由跟随 `policy.json`：本机 mcp 调用方为 approve + 300 秒缓存（先弹应用内横幅一键批准、缓存窗口内同作用域免弹），显式 `approval="popup"` 可强制弹窗、`"headless"` 强制终端口令确认；解锁/密钥分发才走 Touch ID 强认证。`file` 模式下 agent **绝不读取该文件、不复述内容**——用户自己在终端 `cat`。headless 时返回 pending id，让用户 `pwb approve <id>` 或在插件横幅输确认口令批准后再调一次。 |
 | `add_item` | `title`（必填）、`url`、`username`、`notes`、`tags`、`password`、`fields[]` | 存新条目。标题唯一且大小写不敏感、不可覆盖，**写入前先 `search_items` 防重复**；口令值只能用用户在本轮对话中亲口给的，**禁止编造**；结果只有 `{id, title}`，写入记审计。 |
 | `update_item` | `ref`（必填）、`notes`、`url`、`username`、`tags` | 维护**已有**条目的非秘密元数据。用 search 返回的 `ref` 定位（`#` 后字段段忽略）。Patch 语义：省略不改、空串清空、tags 传则整表替换（`[]` 清空）；至少传一个。**改不了标题和任何口令字段**——要换口令仍走 UI 设值，不要把秘密写进 notes。结果只有 `{id, title}`，审计记调用方与变更字段名（不记值）。改备注前若需保留原文，先向用户确认（search 不返回现有 notes）。 |
+
+### 6.4.1 备注（notes）格式约定：Markdown
+
+备注是 **Markdown 文本**，密码库 UI 的「备注」页签会渲染成结构版式（点页签右端「编辑备注」就地编辑 Markdown 源码，长备注可「展开编辑」用源码/预览分栏大编辑器；「编辑元数据」弹窗只维护标题/URL/用户名/标签）。agent 经 MCP 写入 `notes` 时必须遵循：
+
+- **支持子集**（与 UI 渲染器一致）：`##` 标题（条目标题已是页题，正文分节用 `##`）、段落、**粗体** / *斜体* / ~~删除线~~、`行内代码`、`[链接](url)` 与裸 http(s) 链接、`-` / `1.` / `- [ ]` 列表（缩进嵌套）、`>` 引用、三反引号围栏代码块、`---` 分割线、简单表格。图片只显示替代文本（不加载网络图片）、原始 HTML 按字面显示，不要依赖它们。
+- **写法惯例**：IP / 主机名 / 路径 / 命令 / 端口 / 配置键用行内代码；映射关系用表格；多行配置与命令示例用围栏代码块；引用其他条目用代码形式的 `pv://<id>`（如 `` `pv://17` ``）；来源出处可写在首行。
+- **事实保真**：整理或润色只改结构与措辞，IP、路径、命令、日期、端口、公钥等事实必须逐字保留，不得杜撰或删减。
+- **读取限制**：`search_items` 不返回现有备注，`update_item` 写备注是**整段覆盖**——重写前必须先经用户同意从 UI 或本地 `pwb show` 取得原文，整理成对照稿经用户确认后再写，写后回读核对。
+- **红线**：notes 永不写任何秘密值（口令、token、私钥、订阅密钥）；只记录架构、位置与维护信息。
 
 ### 6.5 连通性自检（agent 可独立执行，全程不碰明文）
 

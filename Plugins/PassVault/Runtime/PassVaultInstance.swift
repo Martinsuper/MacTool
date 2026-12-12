@@ -10,6 +10,9 @@ final class PassVaultInstance: PluginModule, NativePlugin {
     private let manifest: PluginManifest
     private var bridge: PassVaultBridge?
     private var windowController: PassVaultWindowController?
+    private let windowHotkey = PassVaultWindowHotkey()
+    /// 弹窗审批常驻轮询：agent 披露请求到达时唤出窗口（窗口关着也要能点）。
+    private var popupPollTask: Task<Void, Never>?
     private var active = false
     /// vault.db 不存在（尚未建库/加入网格）时为 true，其余命令不可用。
     private var needsSetup = false
@@ -51,16 +54,43 @@ final class PassVaultInstance: PluginModule, NativePlugin {
             }
         }
         active = true
+        if !testMode {
+            windowHotkey.start { [weak self] in
+                self?.toggleWindowFromHotkey()
+            }
+            startPopupPolling()
+        }
     }
 
     func deactivate(reason: DeactivationReason) async {
         guard active else { return }
         active = false
+        popupPollTask?.cancel()
+        popupPollTask = nil
+        windowHotkey.stop()
         windowController?.close()
         windowController = nil
         bridge?.close()
         bridge = nil
         needsSetup = false
+    }
+
+    /// 常驻轮询弹窗审批注册表：有待办且窗口不可见时唤出窗口并刷新横幅。
+    /// 查询走静态 C API（不占 dispatch 锁），与阻塞中的 resolve 并发安全。
+    private func startPopupPolling() {
+        popupPollTask?.cancel()
+        popupPollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled, let self else { break }
+                let pending = PassVaultBridge.listApprovals()
+                guard !pending.isEmpty else { continue }
+                if self.windowController?.isWindowVisible != true {
+                    self.openWindow(selectSettingsTab: false)
+                }
+                self.windowController?.refreshPopupApprovals()
+            }
+        }
     }
 
     private func handle(commandID: String, params: JSONValue) async throws -> JSONValue {
@@ -96,7 +126,7 @@ final class PassVaultInstance: PluginModule, NativePlugin {
         case .upsert, .remove, .move:
             return PluginManagementDescriptor.failure("保险库条目请在密码库窗口中管理")
         case .setHotkey:
-            return PluginManagementDescriptor.failure("未知快捷键")
+            return setWindowHotkey(request)
         }
     }
 
@@ -109,12 +139,68 @@ final class PassVaultInstance: PluginModule, NativePlugin {
                 .init(key: "vault", label: "保险库",
                       value: needsSetup ? "尚未创建" : (bridge != nil ? "已打开" : "未打开"))
             ],
+            // 动作可用性按保险库状态经协议可选字段表达（宿主通用渲染禁用态）：
+            // 未创建时解锁不可用（先在密码库窗口创建）；
+            // 未打开时锁定/同步不可用；已打开时解锁不可用。
             actions: [
-                .init(key: "unlock", title: "解锁保险库"),
-                .init(key: "lock", title: "锁定保险库", needsConfirmation: true),
-                .init(key: "syncNow", title: "立即同步")
-            ]
+                .init(key: "unlock", title: "解锁保险库",
+                      isEnabled: !needsSetup && bridge == nil,
+                      disabledReason: needsSetup ? "尚未创建保险库，请先打开密码库完成创建" : "保险库已打开"),
+                .init(key: "lock", title: "锁定保险库", needsConfirmation: true,
+                      isEnabled: bridge != nil,
+                      disabledReason: "保险库未打开",
+                      confirmationMessage: "锁定后需重新解锁保险库才能访问条目，确定要锁定吗？"),
+                .init(key: "syncNow", title: "立即同步",
+                      isEnabled: bridge != nil,
+                      disabledReason: "保险库未打开")
+            ],
+            hotkeys: [windowHotkeyItem()]
         )
+    }
+
+    private func windowHotkeyItem() -> PluginManagementHotkey {
+        let shortcut = windowHotkey.shortcut
+        let value: JSONValue = shortcut.map {
+            .object(["key": .number(.int(Int64($0.key))), "modifiers": .number(.int(Int64($0.modifiers)))])
+        } ?? .null
+        return PluginManagementHotkey(
+            key: "openWindow", title: "唤出快捷键", kind: "hotkey",
+            label: shortcut?.label ?? "", value: value)
+    }
+
+    private func hotkeyInt(_ value: JSONValue?) -> Int64? {
+        guard let value, case .number(let number) = value else { return nil }
+        return number.intValue
+    }
+
+    private func setWindowHotkey(_ request: PluginManagementRequest) -> JSONValue {
+        guard request.itemID == "openWindow" else {
+            return PluginManagementDescriptor.failure("未知快捷键")
+        }
+        // value 缺省与 .null 均为清除；对象则按 {key, modifiers} 碳键码解析。
+        let parsed: PassVaultHotkey??
+        switch request.hotkeyValue {
+        case nil, .null:
+            parsed = .some(nil)
+        case .object:
+            let key = hotkeyInt(request.hotkeyValue?["key"])
+            let modifiers = hotkeyInt(request.hotkeyValue?["modifiers"])
+            parsed = key.flatMap { k in
+                modifiers.flatMap { m in
+                    (0...127).contains(k) && (0...0xFFFF).contains(m)
+                        ? PassVaultHotkey(key: UInt32(k), modifiers: UInt32(m)) : nil
+                }
+            }
+        default:
+            parsed = nil
+        }
+        guard let parsed else {
+            return PluginManagementDescriptor.failure("快捷键格式不正确")
+        }
+        guard windowHotkey.setShortcut(parsed) else {
+            return PluginManagementDescriptor.failure("该快捷键已被占用或不适用")
+        }
+        return managementDescriptor().jsonValue
     }
 
     private func performManagementAction(_ id: String?) async throws -> JSONValue {
@@ -203,6 +289,18 @@ final class PassVaultInstance: PluginModule, NativePlugin {
         let controller = windowController ?? PassVaultWindowController(instance: self)
         windowController = controller
         controller.show(selectSettingsTab: selectSettingsTab)
+    }
+
+    private func toggleWindowFromHotkey() {
+        guard active else { return }
+        let controller = windowController ?? PassVaultWindowController(instance: self)
+        windowController = controller
+        controller.toggleShow()
+    }
+
+    /// 当前唤出快捷键展示标签（设置页只读展示，录制在宿主插件管理页）。
+    var uiWindowHotkeyLabel: String {
+        windowHotkey.shortcut?.label ?? ""
     }
 }
 

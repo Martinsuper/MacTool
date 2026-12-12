@@ -368,6 +368,45 @@ final class ProductionPluginPlatformTests: XCTestCase {
         ])
         try Data(StrictJSON.encode(integrity)).write(to: directory.appendingPathComponent("integrity.json"))
     }
+
+    /// `current` 稳定软链随活动版本切换：指向相对版本目录、原子替换、
+    /// 版本目录不存在时拒绝并保持原状、卸载清理移除软链。
+    func testCurrentSymlinkTracksActiveVersion() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactool-current-link-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let id = try PluginID("com.example.current-link")
+        for version in ["1.2.3", "1.2.4"] {
+            let dir = PluginPlatformPackageLayout.packageDirectory(
+                platformDirectory: root, pluginID: id, version: try SemanticVersion(parsing: version))
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(version.utf8).write(to: dir.appendingPathComponent("marker.txt"))
+        }
+        let stable = PluginPlatformPackageLayout.stablePackageDirectory(
+            platformDirectory: root, pluginID: id)
+
+        XCTAssertTrue(PluginPlatformPackageLayout.updateCurrentSymlink(
+            platformDirectory: root, pluginID: id, version: try SemanticVersion(parsing: "1.2.3")))
+        XCTAssertEqual(
+            try FileManager.default.destinationOfSymbolicLink(atPath: stable.path), "1.2.3")
+        XCTAssertEqual(
+            try String(contentsOf: stable.appendingPathComponent("marker.txt"), encoding: .utf8),
+            "1.2.3")
+
+        XCTAssertTrue(PluginPlatformPackageLayout.updateCurrentSymlink(
+            platformDirectory: root, pluginID: id, version: try SemanticVersion(parsing: "1.2.4")))
+        XCTAssertEqual(
+            try FileManager.default.destinationOfSymbolicLink(atPath: stable.path), "1.2.4")
+
+        // 不存在的版本：拒绝，且不破坏现有软链。
+        XCTAssertFalse(PluginPlatformPackageLayout.updateCurrentSymlink(
+            platformDirectory: root, pluginID: id, version: try SemanticVersion(parsing: "9.9.9")))
+        XCTAssertEqual(
+            try FileManager.default.destinationOfSymbolicLink(atPath: stable.path), "1.2.4")
+
+        PluginPlatformPackageLayout.removeCurrentSymlink(platformDirectory: root, pluginID: id)
+        XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: stable.path))
+    }
 }
 
 private struct TestDiagnostics: PluginPlatformDiagnosticsSink {

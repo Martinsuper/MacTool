@@ -26,12 +26,16 @@ extension ScreenshotController {
         // 状态只留两个服务配置项（宿主页唯一可见处）：上传条数与列表标题计数重复，
         // 屏幕录制权限在宿主权限页集中呈现且此处不可操作，均不重复成卡。
         PluginManagementDescriptor(
+            // 两项服务配置只在插件窗口（凭据在钥匙串）：opensSettings 标记由宿主
+            // 在行尾呈现「去配置…」直达自有设置窗口（经清单 settings 命令）。
             status: [
                 .init(key: "ocr", label: "识别服务",
                       value: ScreenshotOCR(rawValue: UserDefaults.standard.string(forKey: "ocr.provider") ?? "")
-                        .map(\.label) ?? "Apple Vision"),
+                        .map(\.label) ?? "Apple Vision",
+                      opensSettings: true),
                 .init(key: "uploader", label: "默认上传服务",
-                      value: SCDefaults.defaultUploadProviderKind?.displayName ?? "未配置")
+                      value: SCDefaults.defaultUploadProviderKind?.displayName ?? "未配置",
+                      opensSettings: true)
             ],
             actions: [
                 .init(key: "clearUploadHistory", title: "清除上传历史", destructive: true, needsConfirmation: true)

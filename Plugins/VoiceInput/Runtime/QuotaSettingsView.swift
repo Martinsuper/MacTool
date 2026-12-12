@@ -32,7 +32,7 @@ struct QuotaProgressBar: View {
     }
 }
 
-// MARK: - 菜单栏弹窗「AI 额度」磁贴（320pt 宽，每家两行防截断）
+// MARK: - 菜单栏弹窗「AI 额度」磁贴（320pt 宽，整行平铺与设置页 windowRow 同结构）
 
 struct MenuBarQuotaCard: View {
     @ObservedObject var monitor: QuotaMonitor
@@ -126,16 +126,10 @@ struct MenuBarQuotaCard: View {
         case .cached: VoiceTheme.secondary
         case .unavailable, .disabled: .orange
         }
+        // 到期时间已按窗口逐行展示，标题行右侧只留状态，避免误读为整家重置时间。
         let statusHint: String = {
             switch snapshot.status {
             case .ok:
-                if summary.reset5Min >= 0 {
-                    let h = summary.reset5Min / 60
-                    let m = summary.reset5Min % 60
-                    if summary.reset5Min == 0 { return "<1m 后重置" }
-                    if h == 0 { return "\(m)m 后重置" }
-                    return m == 0 ? "\(h)h 后重置" : "\(h)h\(String(format: "%02d", m))m 后重置"
-                }
                 return "实时"
             case .cached:
                 return "已缓存"
@@ -171,35 +165,25 @@ struct MenuBarQuotaCard: View {
                     .lineLimit(1)
             }
 
-            if snapshot.provider == .opencodeGo || r30 != nil {
-                HStack(spacing: 8) {
-                    miniMetric(
-                        label: "5h",
-                        percent: r5,
-                        color: QuotaSeverity.forRemaining(r5).color
-                    )
-                    miniMetric(
-                        label: "7d",
-                        percent: r7,
-                        color: QuotaSeverity.forRemaining(r7).color
-                    )
-                    miniMetric(
-                        label: "30d",
+            VStack(alignment: .leading, spacing: 7) {
+                windowRow(
+                    title: "5 小时可用额度",
+                    percent: r5,
+                    resetText: summary.reset5Text,
+                    color: QuotaSeverity.forRemaining(r5).color
+                )
+                windowRow(
+                    title: "7 天可用额度",
+                    percent: r7,
+                    resetText: summary.reset7Text,
+                    color: QuotaSeverity.forRemaining(r7).color
+                )
+                if snapshot.provider == .opencodeGo || r30 != nil {
+                    windowRow(
+                        title: "30 天可用额度",
                         percent: r30,
+                        resetText: summary.reset30Text,
                         color: QuotaSeverity.forRemaining(r30).color
-                    )
-                }
-            } else {
-                HStack(spacing: 10) {
-                    miniMetric(
-                        label: "5h 可用",
-                        percent: r5,
-                        color: QuotaSeverity.forRemaining(r5).color
-                    )
-                    miniMetric(
-                        label: summary.reset7Date.isEmpty ? "7d 可用" : "7d(\(summary.reset7Date.prefix(5)))",
-                        percent: r7,
-                        color: QuotaSeverity.forRemaining(r7).color
                     )
                 }
             }
@@ -208,16 +192,25 @@ struct MenuBarQuotaCard: View {
         .padding(.vertical, 8)
     }
 
-    private func miniMetric(label: String, percent: Int?, color: Color) -> some View {
+    // 与设置页 windowRow 同结构：标题 + 到期文案 + 百分比一行，进度条在下；字号按下拉框密度缩小。
+    private func windowRow(title: String, percent: Int?, resetText: String, color: Color) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 4) {
-                Text(label)
+            HStack(spacing: 6) {
+                Text(title)
                     .font(.system(size: 10.5))
                     .foregroundStyle(VoiceTheme.secondary)
-                Spacer(minLength: 2)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                if !resetText.isEmpty {
+                    Text(resetText)
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(VoiceTheme.secondary)
+                        .lineLimit(1)
+                }
                 Text(percent.map { "\($0)%" } ?? "--")
                     .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(percent == nil ? VoiceTheme.secondary : VoiceTheme.text)
+                    .frame(minWidth: 34, alignment: .trailing)
             }
             QuotaProgressBar(percent: percent, color: color, height: 4.5)
         }

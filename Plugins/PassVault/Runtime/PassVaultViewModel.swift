@@ -1,11 +1,10 @@
 import Foundation
 import PluginSDK
 
-/// 窗口分段页签；selectedTab 在 ViewModel 上公开，供窗口控制器从外部选中“设置”。
+/// 窗口顶部标签；待确认不再是页签，改横幅就地批准。selectedTab 公开供窗口控制器选中“设置”。
 enum PassVaultTab: String, CaseIterable, Identifiable {
     case vault
     case audit
-    case pending
     case sync
     case settings
 
@@ -15,9 +14,17 @@ enum PassVaultTab: String, CaseIterable, Identifiable {
         switch self {
         case .vault: return "保险库"
         case .audit: return "审计"
-        case .pending: return "待确认"
         case .sync: return "同步"
         case .settings: return "设置"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .vault: return "lock.fill"
+        case .audit: return "list.bullet.clipboard"
+        case .sync: return "cloud"
+        case .settings: return "gearshape"
         }
     }
 }
@@ -211,6 +218,8 @@ final class PassVaultViewModel: ObservableObject {
     @Published private(set) var detail: ItemDetailDTO?
     @Published private(set) var auditRows: [AuditRowDTO] = []
     @Published private(set) var pendingList: [PendingDTO] = []
+    /// 应用内弹窗审批（agent `resolve` 披露时登记，点横幅按钮应答）。
+    @Published private(set) var popupApprovals: [PopupApprovalInfo] = []
     /// sync_status 整包口袋字典（enabled/vault_id/… 按 key 取值）。
     @Published private(set) var syncStatus: [String: JSONValue] = [:]
     @Published private(set) var syncPeers: [PeerDTO] = []
@@ -226,7 +235,17 @@ final class PassVaultViewModel: ObservableObject {
     }
 
     var syncEnabled: Bool { syncStatus["enabled"] == .bool(true) }
+    /// 同步已配置（sync.json 存在）但运行时没起来时为 true（与 enabled 区分）。
+    var syncConfigured: Bool { syncStatus["configured"] == .bool(true) }
+    /// 最近一次同步错误（引擎启动失败/周期失败），无则 nil。
+    var syncErrorText: String? {
+        if case .string(let text) = syncStatus["error"] ?? .null, !text.isEmpty {
+            return text
+        }
+        return nil
+    }
     var vaultPathText: String { instance?.uiVaultPath ?? "" }
+    var windowHotkeyLabelText: String { instance?.uiWindowHotkeyLabel ?? "" }
     var socketPathText: String { instance?.uiSocketPath ?? "" }
 
     // MARK: - 内部工具
@@ -356,12 +375,69 @@ final class PassVaultViewModel: ObservableObject {
 
     // MARK: - 公开命令
 
-    /// 刷新：待设置时直接返回；否则同步锁定态、列表与选中详情。
+    /// 刷新：同步锁定态、列表与选中详情；解锁时顺带刷新待确认（横幅）与同步状态（顶部徽标）。
     func refresh() async {
         guard !needsSetup else { return }
         busy = true
         defer { busy = false }
         await refreshLocked()
+        guard !needsSetup, !locked else { return }
+        await loadPendingLocked()
+        await loadSyncLocked()
+    }
+
+    /// 横幅轮询专用：不 toggle busy，未建库/已锁定时跳过，避免错误消息条打扰。
+    func refreshPendingSilent() async {
+        refreshPopupApprovals()
+        guard !needsSetup, !locked else { return }
+        await loadPendingLocked()
+    }
+
+    /// 静默刷新条目列表（远端同步应用后界面跟随）：保留当前选中，不 toggle busy。
+    func refreshItemsSilent() async {
+        guard !needsSetup else { return }
+        await refreshLockedPreservingSelection()
+    }
+
+    private func refreshLockedPreservingSelection() async {
+        switch await call("status", params: .object([:])) {
+        case .success(let result):
+            if result["locked"] == .bool(true) {
+                locked = true
+                items = []
+                detail = nil
+                selectedID = nil
+                return
+            }
+            locked = false
+        case .failure(let text):
+            if !locked { setError(text) }
+            return
+        }
+        await fetchListLocked()
+        guard !locked else { return }
+        if let selectedID, items.contains(where: { $0.id == selectedID }) {
+            await fetchDetailLocked(id: selectedID)
+        } else {
+            selectedID = nil
+            detail = nil
+        }
+    }
+
+    /// 拉取应用内弹窗审批列表（静态 C API，便宜的本地锁查询）。
+    func refreshPopupApprovals() {
+        popupApprovals = PassVaultBridge.listApprovals()
+    }
+
+    /// 应答一条弹窗审批（批准后守护进程继续投放对应口令）。
+    func completePopupApproval(_ approval: PopupApprovalInfo, approved: Bool) {
+        let handled = PassVaultBridge.completeApproval(id: approval.id, approved: approved)
+        popupApprovals.removeAll { $0.id == approval.id }
+        if !handled {
+            setError("该批准请求已过期")
+        } else if !approved {
+            setSuccess("已拒绝本次披露")
+        }
     }
 
     func search(query: String) async {
@@ -461,11 +537,12 @@ final class PassVaultViewModel: ObservableObject {
         }
     }
 
-    /// 编辑元数据（Option 字段空值传 null）。
-    func updateItem(title: String, url: String?, username: String?, notes: String?, tagsText: String) async {
+    /// 编辑元数据（Option 字段空值传 null）；返回是否保存成功。
+    @discardableResult
+    func updateItem(title: String, url: String?, username: String?, notes: String?, tagsText: String) async -> Bool {
         guard let id = detail?.id ?? selectedID else {
             setError("尚未选中条目")
-            return
+            return false
         }
         busy = true
         defer { busy = false }
@@ -481,8 +558,10 @@ final class PassVaultViewModel: ObservableObject {
         case .success:
             setSuccess("已保存修改")
             await refreshLocked(selectID: id)
+            return true
         case .failure(let text):
             setError(text)
+            return false
         }
     }
 
@@ -645,8 +724,9 @@ final class PassVaultViewModel: ObservableObject {
         }
     }
 
-    /// 以确认口令批准一条 SSH 会话的待确认请求。
-    func approvePending(id: String, passphrase: String) async {
+    /// 以确认口令批准一条 SSH 会话的待确认请求；返回是否成功（横幅据此收起展开态）。
+    @discardableResult
+    func approvePending(id: String, passphrase: String) async -> Bool {
         busy = true
         defer { busy = false }
         let params: JSONValue = .object([
@@ -657,8 +737,10 @@ final class PassVaultViewModel: ObservableObject {
         case .success:
             setSuccess("已批准请求")
             await loadPendingLocked()
+            return true
         case .failure(let text):
             setError(text)
+            return false
         }
     }
 
@@ -717,13 +799,13 @@ final class PassVaultViewModel: ObservableObject {
     }
 
     /// 启用同步（relay 由视图按 kind 组装：fs 路径或 S3 五字段）。
-    func enableSync(deviceName: String, relay: JSONValue) async {
+    func enableSync(deviceName: String, relay: JSONValue, pollSecs: Int64 = 300) async {
         busy = true
         defer { busy = false }
         let params: JSONValue = .object([
             "device_name": .string(deviceName),
             "relay": relay,
-            "poll_secs": .number(.int(300))
+            "poll_secs": .number(.int(max(5, pollSecs)))
         ])
         switch await call("sync_enable", params: params) {
         case .success:
@@ -752,8 +834,37 @@ final class PassVaultViewModel: ObservableObject {
         defer { busy = false }
         switch await call("sync_now", params: .object([:])) {
         case .success(let result):
-            setSuccess("同步完成：拉取 \(intField("pulled_ops", in: result))，"
-                + "推送 \(intField("pushed_ops", in: result))，应用 \(intField("applied", in: result))")
+            var text = "同步完成：拉取 \(intField("pulled_ops", in: result))，"
+                + "推送 \(intField("pushed_ops", in: result))，应用 \(intField("applied", in: result))"
+            let skipped = intField("skipped", in: result)
+            if skipped > 0 { text += "，跳过 \(skipped)" }
+            let renamed = intField("renamed_conflicts", in: result)
+            if renamed > 0 { text += "，标题冲突改名 \(renamed)" }
+            let gaps = intField("gaps", in: result)
+            if gaps > 0 { text += "，警告：oplog 缺口 \(gaps)（见审计 sync.gap）" }
+            let fetchErrors = intField("fetch_errors", in: result)
+            if fetchErrors > 0 { text += "，警告：\(fetchErrors) 个中继对象加载失败（见审计 sync.fetch_error）" }
+            if result["seq_reuse_detected"] == .bool(true) {
+                text += "，警告：检测到 seq 复用（见审计 sync.seq_reuse）"
+            }
+            if result["rollback_detected"] == .bool(true) {
+                text += "，警告：中继 meta 回滚已拦截（见审计 sync.rollback）"
+            }
+            setSuccess(text)
+            await loadSyncLocked()
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    /// 撤销一台网格设备（Touch ID 由守护进程侧审批；对方本地副本保留）。
+    func removeDevice(deviceID: String) async {
+        busy = true
+        defer { busy = false }
+        let params: JSONValue = .object(["device_id": .string(deviceID)])
+        switch await call("sync_device_remove", params: params) {
+        case .success:
+            setSuccess("已撤销设备")
             await loadSyncLocked()
         case .failure(let text):
             setError(text)
@@ -770,5 +881,20 @@ final class PassVaultViewModel: ObservableObject {
         case .failure(let text):
             setError(text)
         }
+    }
+}
+
+extension PassVaultViewModel {
+    /// 只更新备注：其余元数据取当前详情经 updateItem 原样带回（标签走逗号文本往返，
+    /// 与编辑元数据弹框同一口径）；供就地编辑/大编辑器保存后决定是否退出编辑态。
+    @discardableResult
+    func updateNotes(_ notes: String?) async -> Bool {
+        guard let current = detail else {
+            setError("尚未选中条目")
+            return false
+        }
+        return await updateItem(
+            title: current.title, url: current.url, username: current.username,
+            notes: notes, tagsText: current.tags.joined(separator: ", "))
     }
 }

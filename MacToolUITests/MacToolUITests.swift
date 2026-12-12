@@ -78,7 +78,8 @@ final class MacToolUITests: XCTestCase {
     UITestTextInput.paste("duanluyao", into: trigger)
     UITestTextInput.paste("duanluyao1", into: candidate)
     element("quick-phrase-save", in: app).click()
-    XCTAssertFalse(trigger.exists, "保存后编辑页应关闭")
+    // 编辑页关闭是动画收尾过程：等待消失而非立即断言（慢机器上立即断言必竞态）。
+    XCTAssertFalse(trigger.waitForExistence(timeout: 3), "保存后编辑页应关闭")
 
     let count = element("quick-phrase-count", in: app)
     XCTAssertTrue(count.waitForExistence(timeout: 2))

@@ -434,17 +434,21 @@ final class AppState: ObservableObject {
                 .init(key: "device", label: "设备", value: deviceInfo),
                 .init(key: "quotaGPT", label: "GPT 额度", value: quotaValueText(for: quotaMonitor.gpt),
                       fraction: quotaFraction(for: quotaMonitor.gpt), fractions: quotaFractions(for: quotaMonitor.gpt),
-                      fractionLabels: quotaFractionLabels(for: quotaMonitor.gpt), iconLabel: "GPT"),
+                      fractionLabels: quotaFractionLabels(for: quotaMonitor.gpt),
+                      fractionResetTexts: quotaFractionResetTexts(for: quotaMonitor.gpt), iconLabel: "GPT"),
                 .init(key: "quotaAntigravity", label: "Gemini 额度", value: quotaValueText(for: quotaMonitor.antigravity),
                       fraction: quotaFraction(for: quotaMonitor.antigravity), fractions: quotaFractions(for: quotaMonitor.antigravity),
-                      fractionLabels: quotaFractionLabels(for: quotaMonitor.antigravity), iconLabel: "Gemini"),
+                      fractionLabels: quotaFractionLabels(for: quotaMonitor.antigravity),
+                      fractionResetTexts: quotaFractionResetTexts(for: quotaMonitor.antigravity), iconLabel: "Gemini"),
                 .init(key: "quotaOpenCodeGo", label: "OpenCode Go 额度", value: quotaValueText(for: quotaMonitor.opencodeGo),
                       fraction: quotaFraction(for: quotaMonitor.opencodeGo), fractions: quotaFractions(for: quotaMonitor.opencodeGo),
-                      fractionLabels: quotaFractionLabels(for: quotaMonitor.opencodeGo), iconLabel: "OpenCode")
+                      fractionLabels: quotaFractionLabels(for: quotaMonitor.opencodeGo),
+                      fractionResetTexts: quotaFractionResetTexts(for: quotaMonitor.opencodeGo), iconLabel: "OpenCode")
             ],
+            // 「打开插件设置…」不再列为动作：宿主详情页头已由清单 settings 命令
+            // 通用呈现该入口（performManagementAction 里 openSettings 分支保留兼容）。
             actions: [
-                .init(key: "reconnect", title: "重新连接设备"),
-                .init(key: "openSettings", title: "打开插件设置…")
+                .init(key: "reconnect", title: "重新连接设备")
             ],
             lists: [
                 PluginManagementList(
@@ -519,6 +523,27 @@ final class AppState: ObservableObject {
     /// 多层圆环层标签（与 quotaFractions 同序；无层数据时为 nil 与层数组同条件）。
     private func quotaFractionLabels(for snapshot: ProviderQuotaSnapshot) -> [String]? {
         quotaFractions(for: snapshot) == nil ? nil : ["5 小时", "7 天", "30 天"]
+    }
+
+    /// 多层到期文案（与 quotaFractions 同序；与层值同源取剩余最低窗口，
+    /// 平局取最早重置）。5 小时仅相对时间，7/30 天为绝对+相对。
+    /// 无层数据时为 nil；某层无窗口时为空串占位。
+    private func quotaFractionResetTexts(for snapshot: ProviderQuotaSnapshot) -> [String]? {
+        guard quotaFractions(for: snapshot) != nil else { return nil }
+        func text(for windows: [QuotaWindow], includeDate: Bool) -> String {
+            guard let chosen = windows.min(by: { a, b in
+                if a.remainingPercent != b.remainingPercent {
+                    return a.remainingPercent < b.remainingPercent
+                }
+                return (a.resetAt ?? .distantFuture) < (b.resetAt ?? .distantFuture)
+            }) else { return "" }
+            return includeDate ? chosen.resetDisplayText() : chosen.resetShortText()
+        }
+        return [
+            text(for: snapshot.pools.compactMap(\.fiveHour), includeDate: false),
+            text(for: snapshot.pools.compactMap(\.sevenDay), includeDate: true),
+            text(for: snapshot.pools.compactMap(\.thirtyDay), includeDate: true)
+        ]
     }
 
     private func lowestRemainingPercent(of snapshot: ProviderQuotaSnapshot) -> Int? {

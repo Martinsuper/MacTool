@@ -35,6 +35,10 @@ final class PassVaultWindowController {
             // 再次打开时复用已释放对象在 objc_retain 处崩溃（实测信号 11，
             // 宿主菜单表现为第一次点击无反应、插件进程重启后第二次才打开）。
             createdWindow.isReleasedWhenClosed = false
+            // 与剪贴板面板同款：floating 层级 + 加入所有 Space，使其他应用全屏时
+            // 本窗口仍可浮在上方显示（快捷键唤出不切走全屏 Space）。
+            createdWindow.level = .floating
+            createdWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             createdWindow.contentMinSize = NSSize(width: 820, height: 540)
             // 必须以子控制器方式嵌入：直接把 hosting.view 设为 contentView
             // 会使 SwiftUI 在释放顺序上过度释放（停用关窗时崩溃，实测信号 11）。
@@ -50,6 +54,23 @@ final class PassVaultWindowController {
         activeWindow.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         Task { await activeViewModel.refresh() }
+    }
+
+    /// 窗口当前是否可见（弹窗审批轮询决定是否需要唤出）。
+    var isWindowVisible: Bool { window?.isVisible == true }
+
+    /// 刷新弹窗审批（实例级轮询唤出窗口后立即调用，无需等根视图 5 秒轮询）。
+    func refreshPopupApprovals() {
+        viewModel?.refreshPopupApprovals()
+    }
+
+    /// 快捷键唤出切换：已在前台则隐藏（保留窗口与状态），否则显示并刷新。
+    func toggleShow() {
+        if let window, window.isVisible, window.isKeyWindow {
+            window.orderOut(nil)
+        } else {
+            show()
+        }
     }
 
     /// 关窗并释放窗口/托管控制器；重开时重建 ViewModel 并刷新（简单起见不保留）。

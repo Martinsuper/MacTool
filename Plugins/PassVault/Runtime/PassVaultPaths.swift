@@ -25,6 +25,12 @@ enum PassVaultPaths {
         return legacyDirectory.appendingPathComponent("pwbd.sock")
     }
 
+    /// 宿主注入的稳定包目录（`packages/<插件ID>/current`，指向当前活动版本）：
+    /// 激活器每次拉起进程时设置，插件升级后该路径不变。
+    static var stablePackageDirectoryFromEnvironment: String? {
+        ProcessInfo.processInfo.environment["MACTOOL_PLUGIN_PACKAGE_DIR"]
+    }
+
     /// 旧版独立应用的数据目录：~/Library/Application Support/passvault
     static var legacyDirectory: URL {
         applicationSupport.appendingPathComponent("passvault", isDirectory: true)

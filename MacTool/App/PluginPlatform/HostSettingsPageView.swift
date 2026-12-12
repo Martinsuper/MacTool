@@ -14,9 +14,9 @@
 //   展示与顺序（StatusMenuSettingsView），窗口默认停在该页。
 // - 「插件管理」页内嵌原独立管理窗口的列表（PluginManagementPageView）：
 //   安装/启停/更新/卸载；启用状态变化后切走即按最新启用集重载插件区段。
-// 已停用（启用意图为假）的插件不在侧栏出现：目录仍登记其静态描述
-// （供管理页展示），但设置页只呈现当前启用的插件，重新启用后
-// 再次打开设置页即恢复可见。
+// 已停用（启用意图为假）的插件在侧栏沉入「已停用」分组：点开后
+// 详情区只呈现启用引导（页头开关亦可直接启用），不进入表单/管理渲染；
+// 重新启用后回到「插件」分组。分组与形态只按启用意图通用决定。
 // 本文件属 App 接线层，允许导入 SwiftUI/AppKit 与平台模块。
 //
 
@@ -26,7 +26,9 @@ import PluginSDK
 import PluginUI
 import SwiftUI
 
-/// 统一设置页条目：已启用且清单中声明了设置贡献或设置命令的插件（纯值快照）。
+/// 统一设置页条目：清单中声明了设置贡献或设置命令的插件（纯值快照）。
+/// 停用插件同样成条（侧栏沉入「已停用」分组、详情页头可直接启用），
+/// 不再从设置页隐身——条目的排布与详情形态由宿主按启用意图通用决定。
 private struct HostSettingsEntry: Identifiable {
     /// 插件 ID（选择标识）。
     let pluginID: PluginID
@@ -38,8 +40,10 @@ private struct HostSettingsEntry: Identifiable {
     let settingsCommandID: CommandID?
     /// 宿主管理命令 ID（清单声明了「<插件ID>.manage」时非 nil）。
     let managementCommandID: CommandID?
-    /// 清单版本文案（页头副题呈现；调试用插件 ID 仅作次级信息）。
+    /// 清单版本文案（页头副题呈现；插件 ID 同排常显）。
     let versionDescription: String
+    /// 启用意图（管理记录 enabledIntent；无记录为 false）。
+    let isEnabledIntent: Bool
 
     var id: PluginID { pluginID }
 
@@ -56,14 +60,14 @@ private struct HostSettingsEntry: Identifiable {
         }
     }
 
-    /// 由目录清单集合派生条目：仅保留启用意图为真的插件（已停用插件
-    /// 不在设置页出现），按展示名再插件 ID 确定性排序。
+    /// 由目录清单集合派生条目：声明了设置贡献/设置命令/管理命令的插件
+    /// 全部成条并标记启用意图（侧栏按意图分组呈现），按展示名再插件 ID
+    /// 确定性排序；无管理记录者按停用处理，与管理页条目映射同口径。
     static func entries(
         from manifests: [PluginManifest],
         enabledPluginIDs: Set<PluginID>
     ) -> [HostSettingsEntry] {
         manifests
-            .filter { enabledPluginIDs.contains($0.id) }
             .compactMap { manifest in
                 let commandID = manifest.contributions.commands
                     .first { $0.id.rawValue == manifest.id.rawValue + ".settings" }?.id
@@ -77,7 +81,8 @@ private struct HostSettingsEntry: Identifiable {
                     contributions: manifest.contributions.settings,
                     settingsCommandID: commandID,
                     managementCommandID: managementCommandID,
-                    versionDescription: manifest.version.description
+                    versionDescription: manifest.version.description,
+                    isEnabledIntent: enabledPluginIDs.contains(manifest.id)
                 )
             }
             .sorted {
@@ -116,6 +121,12 @@ struct HostSettingsPageView: View {
 
     @State private var entries: [HostSettingsEntry] = []
     @State private var isLoaded = false
+    /// 侧栏搜索文本（按展示名/插件 ID 过滤两侧插件分组）。
+    @State private var sidebarSearchText = ""
+    /// 已激活插件集（侧栏「运行中」与页头状态片口径）。
+    @State private var activatedPluginIDs: Set<PluginID> = []
+    /// 页头启用开关切换中插件（防重复提交）。
+    @State private var togglingPluginID: PluginID?
 
     private var selection: HostSettingsSelection? { selectionModel.selection }
     /// 可调起设置命令的插件集合（已激活 ∪ 启用意图，与管理页同口径）。
@@ -141,7 +152,7 @@ struct HostSettingsPageView: View {
         } detail: {
             detail
         }
-        .frame(minWidth: 880, minHeight: 440)
+        .frame(minWidth: 920, minHeight: 520)
         .task { await load() }
         // 窗口常驻复用、重开不换内容视图：显形时重载条目（补齐开窗后才登记的插件）。
         .onAppear { Task { await load() } }
@@ -153,40 +164,129 @@ struct HostSettingsPageView: View {
         .onChange(of: managementPluginSignature) { _, _ in Task { await load() } }
     }
 
-    /// 侧栏：宿主固定页「状态栏菜单」+ 插件列表（选中项决定详情区内容）。
-    /// 插件区段在条目加载完成前不出现；无插件时仅宿主页一行。
-    @ViewBuilder private var sidebar: some View {
-        List(selection: Binding(
-            get: { selectionModel.selection },
-            set: { selectionModel.selection = $0 }
-        )) {
-            Section("宿主") {
-                Label("状态栏菜单", systemImage: "menubar.rectangle")
-                    .tag(HostSettingsSelection.statusMenu)
-                Label("插件管理", systemImage: "puzzlepiece.extension")
-                    .tag(HostSettingsSelection.pluginManagement)
-                Label("权限与系统", systemImage: "lock.shield")
-                    .tag(HostSettingsSelection.permissions)
+    /// 侧栏搜索过滤：展示名或插件 ID 命中（大小写不敏感）。
+    private func sidebarMatches(_ entry: HostSettingsEntry) -> Bool {
+        let query = sidebarSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return true }
+        return entry.displayName.localizedCaseInsensitiveContains(query)
+            || entry.pluginID.rawValue.localizedCaseInsensitiveContains(query)
+    }
+
+    private var enabledSidebarEntries: [HostSettingsEntry] {
+        entries.filter(\.isEnabledIntent).filter(sidebarMatches)
+    }
+
+    private var disabledSidebarEntries: [HostSettingsEntry] {
+        entries.filter { !$0.isEnabledIntent }.filter(sidebarMatches)
+    }
+
+    /// 管理页条目中的更新可用性（侧栏角标；无管理条目为 false）。
+    private func sidebarUpdateAvailable(_ entry: HostSettingsEntry) -> Bool {
+        managementPresenter?.entries.first { $0.id == entry.pluginID }?.updateAvailable ?? false
+    }
+
+    /// 侧栏插件行：图标 + 名称 + 运行状态文字/角标（绿点仅作辅助）。
+    @ViewBuilder
+    private func sidebarPluginRow(_ entry: HostSettingsEntry) -> some View {
+        HStack(spacing: 6) {
+            Label(entry.displayName, systemImage: HostSettingsEntry.symbolName(for: entry.pluginID))
+            Spacer(minLength: 4)
+            if sidebarUpdateAvailable(entry) {
+                SettingsDesignStatusBadge("有更新", tone: .info)
             }
-            if !entries.isEmpty {
-                Section("插件") {
-                    ForEach(entries) { entry in
-                        HStack(spacing: 6) {
-                            Label(entry.displayName, systemImage: HostSettingsEntry.symbolName(for: entry.pluginID))
-                            Spacer(minLength: 4)
-                            if commandAvailablePluginIDs.contains(entry.pluginID) {
-                                Circle()
-                                    .fill(Color(nsColor: .systemGreen))
-                                    .frame(width: 6, height: 6)
-                                    .help("已启用")
-                            }
+            if activatedPluginIDs.contains(entry.pluginID) {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(Color(nsColor: .systemGreen))
+                        .frame(width: 6, height: 6)
+                    Text("运行中")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            } else if entry.isEnabledIntent {
+                Text("已启用")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("已停用")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityIdentifier("host-settings-row-\(entry.pluginID.rawValue)")
+        .tag(HostSettingsSelection.plugin(entry.pluginID))
+    }
+
+    /// 侧栏：顶部搜索 + 宿主固定页 + 插件（已启用）+ 已停用分组
+    /// （选中项决定详情区内容）。插件区段在条目加载完成前不出现。
+    @ViewBuilder private var sidebar: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField("搜索插件", text: $sidebarSearchText)
+                    .textFieldStyle(.plain)
+                    .accessibilityLabel("搜索插件设置")
+                    .accessibilityIdentifier("host-settings-search")
+                if !sidebarSearchText.isEmpty {
+                    Button {
+                        sidebarSearchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("清除搜索")
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.4), lineWidth: 0.5)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
+            List(selection: Binding(
+                get: { selectionModel.selection },
+                set: { selectionModel.selection = $0 }
+            )) {
+                Section("宿主") {
+                    Label("状态栏菜单", systemImage: "menubar.rectangle")
+                        .tag(HostSettingsSelection.statusMenu)
+                    Label("插件管理", systemImage: "puzzlepiece.extension")
+                        .tag(HostSettingsSelection.pluginManagement)
+                    Label("权限与系统", systemImage: "lock.shield")
+                        .tag(HostSettingsSelection.permissions)
+                }
+                if !enabledSidebarEntries.isEmpty {
+                    Section("插件") {
+                        ForEach(enabledSidebarEntries) { entry in
+                            sidebarPluginRow(entry)
                         }
-                        .tag(HostSettingsSelection.plugin(entry.pluginID))
+                    }
+                }
+                if !disabledSidebarEntries.isEmpty {
+                    Section("已停用") {
+                        ForEach(disabledSidebarEntries) { entry in
+                            sidebarPluginRow(entry)
+                                .opacity(0.65)
+                        }
+                    }
+                }
+                if isLoaded, entries.isEmpty {
+                    Section {
+                        Text("尚无可设置的插件")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
+            .listStyle(.sidebar)
         }
-        .navigationSplitViewColumnWidth(min: 170, ideal: 200)
+        .navigationSplitViewColumnWidth(min: 190, ideal: 220)
     }
 
     /// 详情区：选中宿主页时呈现其页面（状态栏菜单自定义/插件管理/权限与系统），
@@ -197,7 +297,9 @@ struct HostSettingsPageView: View {
             pluginDetail(entry: entry)
         } else if selection == .pluginManagement {
             if let managementPresenter {
-                PluginManagementPageView(presenter: managementPresenter)
+                PluginManagementPageView(presenter: managementPresenter) { pluginID in
+                    selectionModel.selection = .plugin(pluginID)
+                }
             } else {
                 SettingsDesignEmptyState(
                     symbol: "puzzlepiece.extension",
@@ -207,7 +309,7 @@ struct HostSettingsPageView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else if selection == .permissions {
-            HostPermissionsPageView()
+            HostPermissionsPageView(platform: platform)
         } else if selection == nil || selection == .statusMenu {
             StatusMenuSettingsView(platform: platform)
         } else {
@@ -238,39 +340,74 @@ struct HostSettingsPageView: View {
                     .padding(.bottom, 8)
             }
             Divider()
-            ScrollViewReader { proxy in
-                ScrollView {
-                    detailColumns(entry: entry, proxy: proxy)
-                        .padding(SettingsDesignMetrics.pagePadding)
-                        // 拉宽窗口时正文不无限伸展（标签与控件间距随窗宽拉大）：
-                        // 内容封顶 880pt 左对齐，页头仍保持全宽。
-                        .frame(maxWidth: 880, alignment: .leading)
-                }
+            ScrollView {
+                detailColumns(entry: entry)
+                    .padding(SettingsDesignMetrics.pagePadding)
+                    // 拉宽窗口时正文不无限伸展（标签与控件间距随窗宽拉大）：
+                    // 内容封顶 880pt 左对齐，页头仍保持全宽。
+                    .frame(maxWidth: 880, alignment: .leading)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    /// 详情布局（卡片网格）：插件管理视图内部处理「状态条全宽 → 表单与操作双栏 → 列表全宽」；
-    /// 双栏由其 ViewThatFits 按可用宽度回退单栏。管理视图缺失时回退到表单列。
+    /// 详情布局（单列模板，全部插件共用）：管理视图内部按「状态 → 表单 →
+    /// 快捷键 → 操作 → 危险操作 → 列表」通用排序；无管理命令时表单单列呈现；
+    /// 仅有自有设置命令的插件呈现引导卡。停用插件只呈现启用引导。
     @ViewBuilder
-    private func detailColumns(entry: HostSettingsEntry, proxy: ScrollViewProxy) -> some View {
+    private func detailColumns(entry: HostSettingsEntry) -> some View {
         let hasForm = !entry.contributions.isEmpty
         let hasManagement = entry.managementCommandID != nil
-        if hasForm, hasManagement {
-            managementColumn(entry: entry, proxy: proxy, hasForms: true) {
-                formColumn(entry: entry)
+        if !entry.isEnabledIntent {
+            disabledGuidance(entry: entry)
+        } else if hasManagement {
+            managementColumn(entry: entry) {
+                if hasForm { formColumn(entry: entry) }
             }
         } else if hasForm {
             formColumn(entry: entry)
-        } else if hasManagement {
-            managementColumn(entry: entry, proxy: proxy, hasForms: false) {
-                EmptyView()
+        } else if entry.settingsCommandID != nil {
+            settingsOnlyGuidance(entry: entry)
+        }
+    }
+
+    /// 停用引导：页头开关之外，正文给出明确的一步启用入口与原因说明。
+    @ViewBuilder
+    private func disabledGuidance(entry: HostSettingsEntry) -> some View {
+        SettingsDesignSectionCard {
+            SettingsDesignEmptyState(
+                symbol: "power",
+                title: "尚未启用",
+                message: "启用并启动此插件后，即可在这里管理其设置、状态与列表。"
+            ) {
+                Button("启用此插件") { toggleEnabled(entry: entry, enabled: true) }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(togglingPluginID == entry.pluginID)
             }
         }
     }
 
-    /// 表单列：各设置贡献一张分节卡。
+    /// 仅声明自有设置命令（无表单/管理描述）的插件：详情区给出直达入口
+    /// 而非空白（此前此类条目详情为空）。
+    @ViewBuilder
+    private func settingsOnlyGuidance(entry: HostSettingsEntry) -> some View {
+        SettingsDesignSectionCard {
+            SettingsDesignEmptyState(
+                symbol: HostSettingsEntry.symbolName(for: entry.pluginID),
+                title: "设置在插件自己的窗口中",
+                message: "此插件未提供宿主内设置，打开其设置窗口即可配置。"
+            ) {
+                if let commandID = entry.settingsCommandID {
+                    Button("打开插件设置…") { openSettingsCommand(entry: entry, commandID: commandID) }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                }
+            }
+        }
+    }
+
+    /// 表单列：各设置贡献一张分节卡（单列全宽，控件在详情宽度内弹性排布）。
     @ViewBuilder
     private func formColumn(entry: HostSettingsEntry) -> some View {
         VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
@@ -283,14 +420,14 @@ struct HostSettingsPageView: View {
                 }
             }
         }
-        .frame(minWidth: 280, idealWidth: 280, maxWidth: 420, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// 插件管理区（状态磁贴全宽、表单与操作双栏、列表全宽）；
-    /// `forms` 仅在存在声明式表单列时启用双栏并排（否则只是分区堆叠）。
+    /// 插件管理区（单列模板的承载）：forms 为声明式表单列内容（无表单时空视图），
+    /// 其余分区（状态/快捷键/操作/列表）由管理视图按描述符通用渲染。
     @ViewBuilder
     private func managementColumn<Forms: View>(
-        entry: HostSettingsEntry, proxy: ScrollViewProxy, hasForms: Bool,
+        entry: HostSettingsEntry,
         @ViewBuilder forms: @escaping () -> Forms
     ) -> some View {
         if let managementCommandID = entry.managementCommandID {
@@ -298,41 +435,77 @@ struct HostSettingsPageView: View {
                 platform: platform, pluginID: entry.pluginID,
                 commandID: managementCommandID,
                 isAvailable: commandAvailablePluginIDs.contains(entry.pluginID),
-                hasForms: hasForms, scrollProxy: proxy, forms: forms
+                opensSettingsCommandID: entry.settingsCommandID,
+                forms: forms
             )
             // 按插件身份隔离状态：否则切 tab 时 @State 描述会残留上一个插件的。
             .id(entry.pluginID)
         }
     }
 
-    /// 固定页头：图标瓦片 + 名称 + 版本副题（插件 ID 收进悬停提示）；
-    /// 右侧启用状态片，声明了自有设置命令时再加直显「打开插件设置…」按钮
-    /// （未启用时禁用；不再用溢出菜单收纳该入口）。
+    /// 页头启用开关：与管理页同一 Presenter 状态双向同步（启用经首次激活
+    /// 门禁、停用经生命周期路径），完成后按最新目录重载条目。
+    private func toggleEnabled(entry: HostSettingsEntry, enabled: Bool) {
+        guard let managementPresenter, togglingPluginID == nil else { return }
+        togglingPluginID = entry.pluginID
+        Task {
+            if enabled {
+                _ = await managementPresenter.enable(pluginID: entry.pluginID)
+            } else {
+                _ = await managementPresenter.disable(pluginID: entry.pluginID)
+            }
+            togglingPluginID = nil
+            await load()
+        }
+    }
+
+    /// 固定页头：图标瓦片 + 名称 + 版本/插件 ID 副题；右侧状态徽标 +
+    /// 启用开关（原地可操作）+ 自有设置主按钮（未启用时禁用）。
     private func pluginHeader(entry: HostSettingsEntry, isAvailable: Bool) -> some View {
-        SettingsDesignPageHeader(
+        let statusText: String
+        let statusTone: SettingsDesignStatusTone
+        if activatedPluginIDs.contains(entry.pluginID) {
+            statusText = "运行中"
+            statusTone = .good
+        } else if entry.isEnabledIntent {
+            statusText = "已启用"
+            statusTone = .good
+        } else {
+            statusText = "未启用"
+            statusTone = .warn
+        }
+        return SettingsDesignPageHeader(
             symbol: HostSettingsEntry.symbolName(for: entry.pluginID),
             title: entry.displayName,
-            subtitle: "版本 \(entry.versionDescription)"
+            subtitle: "版本 \(entry.versionDescription) · \(entry.pluginID.rawValue)"
         ) {
-            HStack(spacing: 8) {
-                Label(
-                    isAvailable ? "已启用" : "未启用",
-                    systemImage: isAvailable ? "checkmark.circle.fill" : "circle"
+            HStack(spacing: 10) {
+                SettingsDesignStatusBadge(statusText, tone: statusTone)
+                Toggle(
+                    "启用\(entry.displayName)",
+                    isOn: Binding(
+                        get: { entry.isEnabledIntent },
+                        set: { toggleEnabled(entry: entry, enabled: $0) }
+                    )
                 )
-                .font(.caption.weight(.medium))
-                .foregroundStyle(isAvailable ? Color(nsColor: .systemGreen) : Color.secondary)
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .accessibilityIdentifier("host-settings-enable-switch")
+                .disabled(togglingPluginID == entry.pluginID)
+                .help(entry.isEnabledIntent ? "停用此插件" : "启用此插件")
                 if let commandID = entry.settingsCommandID {
                     Button("打开插件设置…") {
                         openSettingsCommand(entry: entry, commandID: commandID)
                     }
+                    .buttonStyle(.borderedProminent)
                     .controlSize(.small)
                     .disabled(!isAvailable)
-                    .help(isAvailable ? "打开插件自有设置窗口" : "先在插件管理中启用并启动此插件")
+                    .help(isAvailable ? "打开插件自有设置窗口" : "先启用并启动此插件")
                 }
             }
             .padding(.top, 4)
         }
-        .help(entry.pluginID.rawValue)
     }
 
     /// 加载条目与命令可用性（清单/激活集/启用意图均为只读副本）。
@@ -343,16 +516,17 @@ struct HostSettingsPageView: View {
         _ = await platform.host.bootstrap()
         let enabled = (try? platform.managementStore.allRecords())
             .map { Set($0.filter(\.enabledIntent).map(\.pluginID)) } ?? []
-        // 已停用插件不在设置页出现（目录仍登记其静态描述供管理页展示）：
-        // 条目只从启用意图为真的插件派生，无管理记录者按停用处理，
-        // 与管理页条目映射（record?.enabledIntent ?? false）同口径。
+        // 条目按启用意图标记分组（已启用区/已停用区），无管理记录者按停用
+        // 处理，与管理页条目映射（record?.enabledIntent ?? false）同口径。
         entries = HostSettingsEntry.entries(
             from: platform.catalog.allManifests,
             enabledPluginIDs: enabled
         )
-        commandAvailablePluginIDs = Set(await platform.host.activatedPluginIDs()).union(enabled)
-        // 选中插件若已停用（或被直达参数指向停用插件），回退宿主页，
-        // 避免详情区停在空状态。
+        let activated = Set(await platform.host.activatedPluginIDs())
+        activatedPluginIDs = activated
+        commandAvailablePluginIDs = activated.union(enabled)
+        // 选中插件若已从目录移除，回退宿主页，避免详情区停在空状态
+        // （停用插件仍在目录中，不再回退，详情呈现启用引导）。
         await MainActor.run {
             if case .plugin(let pluginID) = selectionModel.selection,
                !entries.contains(where: { $0.pluginID == pluginID }) {
@@ -459,7 +633,7 @@ enum HostSettingsPageWindow {
             rootView: HostSettingsPageView(platform: platform, selectionModel: selectionModel)
         )
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 940, height: 560),
+            contentRect: NSRect(x: 0, y: 0, width: 1080, height: 640),
             styleMask: [.titled, .closable, .resizable],
             backing: .buffered,
             defer: false
@@ -472,5 +646,130 @@ enum HostSettingsPageWindow {
         retainedWindow = window
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: - UI 测试缝（仅 --ui-test-open-host-settings 触发）
+
+    /// 以临时目录平台 + 合成清单/管理记录呈现统一设置页，供 UI 自动化验收：
+    /// 全部持久化在临时目录，bootstrap 无启用包可定位（不激活任何进程），
+    /// 清单手工注册后由页内 load 按启用意图分组。
+    static func presentUITestFixture() {
+        do {
+            let baseDirectory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("mactool-ui-host-settings-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+            guard let platform = ProductionPluginPlatform.makeIfAvailable(baseDirectory: baseDirectory) else {
+                NSLog("MacTool UI test host-settings fixture: platform unavailable")
+                return
+            }
+            let clipboardLike = try uiTestManifest(
+                id: "com.mactool.uitest.clipboard", name: "测试剪贴板",
+                withContribution: true, withSettingsCommand: false
+            )
+            let disabled = try uiTestManifest(
+                id: "com.mactool.uitest.old", name: "测试旧插件",
+                withContribution: true, withSettingsCommand: false
+            )
+            let commandOnly = try uiTestManifest(
+                id: "com.mactool.uitest.commandonly", name: "测试命令插件",
+                withContribution: false, withSettingsCommand: true
+            )
+            for manifest in [clipboardLike, disabled, commandOnly] {
+                try platform.catalog.register(manifest)
+            }
+            try seedUITestRecord(platform: platform, manifest: clipboardLike, enabled: true)
+            try seedUITestRecord(platform: platform, manifest: disabled, enabled: false)
+            try seedUITestRecord(platform: platform, manifest: commandOnly, enabled: true)
+            // 测试缝临时以常规应用策略呈现：accessory 策略下窗口无法可靠前置/获焦，
+            // UI 自动化点击会被其它应用窗口遮挡。
+            NSApp.setActivationPolicy(.regular)
+            present(platform: platform)
+            // 浮动层级保证测试桌面上其它窗口不遮挡自动化点击（仅测试缝路径）。
+            retainedWindow?.level = .floating
+            retainedWindow?.orderFrontRegardless()
+            retainedWindow?.makeKeyAndOrderFront(nil)
+        } catch {
+            NSLog("MacTool UI test host-settings fixture failed: %@", String(describing: error))
+        }
+    }
+
+    private static func seedUITestRecord(
+        platform: ProductionPluginPlatform, manifest: PluginManifest, enabled: Bool
+    ) throws {
+        let record = try ManagedPluginRecord(
+            pluginID: manifest.id,
+            activeVersion: try SemanticVersion(parsing: "1.0.0"),
+            enabledIntent: enabled,
+            grantedCapabilities: Set(manifest.capabilities.map(\.id)),
+            configurationMetadata: .object([:]),
+            updatedAtMilliseconds: 0
+        )
+        _ = try platform.managementStore.upsert(record)
+    }
+
+    /// 合成清单：与内置插件同构的最小合法形态（仅供测试缝验收数据面）。
+    private static func uiTestManifest(
+        id: String, name: String, withContribution: Bool, withSettingsCommand: Bool
+    ) throws -> PluginManifest {
+        let schema: JSONValue = .object(["type": .string("object")])
+        var commands: [JSONValue] = [
+            .object([
+                "id": .string(id + ".open"), "title": .string("打开"),
+                "inputSchema": schema, "outputSchema": schema, "effect": .string("localMutation")
+            ])
+        ]
+        if withSettingsCommand {
+            commands.append(.object([
+                "id": .string(id + ".settings"), "title": .string("测试插件设置…"),
+                "inputSchema": schema, "outputSchema": schema, "effect": .string("localMutation")
+            ]))
+        }
+        var settings: [JSONValue] = []
+        if withContribution {
+            settings = [.object([
+                "route": .string(id + ".general"),
+                "title": .string("通用设置"),
+                "schema": .object([
+                    "type": .string("object"),
+                    "additionalProperties": .bool(false),
+                    "x-fieldOrder": .array(["pauseRecording", "checkInterval"].map(JSONValue.string)),
+                    "properties": .object([
+                        "pauseRecording": .object([
+                            "type": .string("boolean"), "title": .string("暂停记录剪贴板"),
+                            "description": .string("开启后不再记录新的剪贴板内容。"),
+                            "x-group": .string("记录"), "default": .bool(false)
+                        ]),
+                        "checkInterval": .object([
+                            "type": .string("number"), "title": .string("空闲检查间隔（秒）"),
+                            "minimum": .number(try JSONNumber(0.1)),
+                            "maximum": .number(try JSONNumber(10.0)),
+                            "x-group": .string("记录"), "x-widget": .string("slider"),
+                            "default": .number(try JSONNumber(0.15))
+                        ])
+                    ])
+                ])
+            ])]
+        }
+        return try PluginManifest(json: .object([
+            "manifestVersion": .number(.int(1)),
+            "id": .string(id), "name": .string(name), "version": .string("1.0.0"),
+            "hostAPI": .string(">=1.0.0 <2.0.0"),
+            "execution": .object([
+                "mode": .string("process"), "protocolVersion": .number(.int(1)),
+                "entrypoints": .object(["macos-arm64": .string("TestPlugin.app/Contents/MacOS/TestPlugin")])
+            ]),
+            "platform": .object(["os": .string("macos"), "minimumVersion": .string("14.0")]),
+            "activation": .array([.string("onStartup")]),
+            "capabilities": .array([
+                .object(["id": .string("clipboard.read"), "purpose": .string("测试能力")])
+            ]),
+            "contributions": .object([
+                "commands": .array(commands),
+                "menus": .array([
+                    .object(["location": .string("native-uitest"), "command": .string(id + ".open")])
+                ]),
+                "settings": .array(settings)
+            ])
+        ]))
     }
 }

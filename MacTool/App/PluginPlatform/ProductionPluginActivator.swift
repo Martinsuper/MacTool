@@ -276,6 +276,13 @@ private enum ProductionExternalSessionFactory {
             pluginID: pluginID,
             version: manifest.version
         )
+        // 激活前把稳定软链 `current` 对齐到本版本（更新/回滚切换后立即可见，
+        // 不必等宿主重启扫描）；稳定包目录同时经环境变量告知插件进程。
+        _ = PluginPlatformPackageLayout.updateCurrentSymlink(
+            platformDirectory: platformDirectory,
+            pluginID: pluginID,
+            version: manifest.version
+        )
         var executableURL = packageDirectory
         for component in entrypoint.split(separator: "/") {
             executableURL = executableURL.appendingPathComponent(String(component))
@@ -283,6 +290,8 @@ private enum ProductionExternalSessionFactory {
         var environment = ExternalProcessSpec.makeMinimalEnvironment()
         environment["MACTOOL_PLUGIN_DATA_ROOT"] = platformDirectory.appendingPathComponent("plugins", isDirectory: true)
             .appendingPathComponent(pluginID.rawValue, isDirectory: true).path
+        environment["MACTOOL_PLUGIN_PACKAGE_DIR"] = PluginPlatformPackageLayout.stablePackageDirectory(
+            platformDirectory: platformDirectory, pluginID: pluginID).path
         let tombstone = platformDirectory.appendingPathComponent("purged-plugins", isDirectory: true)
             .appendingPathComponent(pluginID.rawValue)
         environment["MACTOOL_PLUGIN_ALLOW_LEGACY_IMPORT"] = FileManager.default.fileExists(atPath: tombstone.path) ? "0" : "1"

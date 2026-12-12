@@ -173,8 +173,9 @@ final class PluginMenuBuilder {
     }
 
     /// 状态明细项（纯函数面，供单测）：描述中携带 fractions 现存层的状态行汇总为
-    /// 一条自定义视图菜单项（组标题 + 每行行名 + 每层标签/进度条/百分比，标签取
-    /// fractionLabels，缺失兜底「第 N 层」）。无此类行或无描述时为空（菜单不渲染明细段）。
+    /// 一条自定义视图菜单项（组标题 + 每行行名 + 每层标签/到期文案/百分比一行、进度条在下，
+    /// 标签取 fractionLabels，缺失兜底「第 N 层」；到期文案取 fractionResetTexts，
+    /// 缺失或空串表示该层无到期时间）。无此类行或无描述时为空（菜单不渲染明细段）。
     static func makeStatusDetailItems(
         displayName: String, descriptor: PluginManagementDescriptor?
     ) -> [NSMenuItem] {
@@ -189,7 +190,11 @@ final class PluginMenuBuilder {
                     let label = row.fractionLabels.flatMap {
                         index < $0.count && !$0[index].isEmpty ? $0[index] : nil
                     } ?? "第\(index + 1)层"
-                    return StatusDetailMenuView.Layer(label: label, fraction: fraction)
+                    var resetText = ""
+                    if let texts = row.fractionResetTexts, index < texts.count {
+                        resetText = texts[index]
+                    }
+                    return StatusDetailMenuView.Layer(label: label, fraction: fraction, resetText: resetText)
                 }
             )
         }
@@ -291,13 +296,15 @@ final class PluginMenuBuilder {
 
 // MARK: - 状态明细自定义视图
 
-/// 状态明细菜单项的自定义视图：组标题 + 每行行名 + 每层（标签 + 进度条 + 百分比）。
+/// 状态明细菜单项的自定义视图：组标题 + 每行行名 + 每层（标签 + 到期文案 + 百分比一行、进度条在下）。
 /// 纯绘制快照数据（菜单打开时按标题槽缓存渲染，不再请求插件）；条色与圆环同口径
 /// （多层固定色、低于 20% 改红）。坐标系 y 向上，自顶向下逐行排布。
 final class StatusDetailMenuView: NSView {
     struct Layer: Equatable {
         let label: String
         let fraction: Double
+        /// 该层到期文案（插件已格式化）；空串表示无到期时间，不绘制。
+        let resetText: String
     }
 
     struct Section: Equatable {
@@ -313,7 +320,8 @@ final class StatusDetailMenuView: NSView {
     private static let verticalPadding: CGFloat = 10
     private static let headerHeight: CGFloat = 18
     private static let sectionTitleHeight: CGFloat = 17
-    private static let layerRowHeight: CGFloat = 18
+    /// 每层两行：文本行（标签/到期文案/百分比）+ 整行进度条。
+    private static let layerRowHeight: CGFloat = 27
     private static let sectionSpacing: CGFloat = 8
 
     init(displayName: String, sections: [Section]) {
@@ -349,37 +357,47 @@ final class StatusDetailMenuView: NSView {
             )
             topY -= Self.sectionTitleHeight
             for (index, layer) in section.layers.enumerated() {
-                let rowCenterY = topY - Self.layerRowHeight / 2
                 drawText(
                     layer.label,
                     font: .systemFont(ofSize: 11),
                     color: .labelColor,
                     x: Self.horizontalPadding, topY: topY - 2
                 )
-                // 进度条：标签列宽 52，条宽至数值列前，高度 5pt 圆角。
-                let barX = Self.horizontalPadding + 52
-                let valueWidth: CGFloat = 40
-                let barWidth = bounds.width - barX - valueWidth - Self.horizontalPadding
-                let barRect = NSRect(x: barX, y: rowCenterY - 2.5, width: barWidth, height: 5)
+                let valueText = "\(Int((layer.fraction * 100).rounded()))%"
+                let valueFont = NSFont.systemFont(ofSize: 11, weight: .medium)
+                let valueSize = (valueText as NSString).size(withAttributes: [.font: valueFont])
+                let valueX = bounds.width - Self.horizontalPadding - valueSize.width
+                drawText(
+                    valueText,
+                    font: valueFont,
+                    color: .labelColor,
+                    x: valueX, topY: topY - 2
+                )
+                if !layer.resetText.isEmpty {
+                    let resetFont = NSFont.systemFont(ofSize: 9.5)
+                    let resetSize = (layer.resetText as NSString).size(withAttributes: [.font: resetFont])
+                    drawText(
+                        layer.resetText,
+                        font: resetFont,
+                        color: .secondaryLabelColor,
+                        x: valueX - 8 - resetSize.width, topY: topY - 2
+                    )
+                }
+                // 进度条整行在文本行下方（高度 5pt 圆角），与设置页 windowRow 同结构。
+                let barCenterY = topY - 20
+                let barX = Self.horizontalPadding
+                let barWidth = bounds.width - Self.horizontalPadding * 2
+                let barRect = NSRect(x: barX, y: barCenterY - 2.5, width: barWidth, height: 5)
                 NSColor.separatorColor.withAlphaComponent(0.35).setFill()
                 NSBezierPath(roundedRect: barRect, xRadius: 2.5, yRadius: 2.5).fill()
                 if layer.fraction > 0 {
                     let fillWidth = max(barWidth * CGFloat(min(max(layer.fraction, 0), 1)), 5)
-                    let fillRect = NSRect(x: barX, y: rowCenterY - 2.5, width: fillWidth, height: 5)
+                    let fillRect = NSRect(x: barX, y: barCenterY - 2.5, width: fillWidth, height: 5)
                     StatusBarRingRenderer.layerColor(
                         layerIndex: index, layerCount: section.layers.count, fraction: layer.fraction
                     ).setFill()
                     NSBezierPath(roundedRect: fillRect, xRadius: 2.5, yRadius: 2.5).fill()
                 }
-                let valueText = "\(Int((layer.fraction * 100).rounded()))%"
-                let valueFont = NSFont.systemFont(ofSize: 11, weight: .medium)
-                let valueSize = (valueText as NSString).size(withAttributes: [.font: valueFont])
-                drawText(
-                    valueText,
-                    font: valueFont,
-                    color: .labelColor,
-                    x: bounds.width - Self.horizontalPadding - valueSize.width, topY: topY - 2
-                )
                 topY -= Self.layerRowHeight
             }
             topY -= Self.sectionSpacing

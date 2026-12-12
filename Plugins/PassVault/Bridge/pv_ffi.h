@@ -18,8 +18,23 @@ PvHandle *pv_open(const char *vault_path, const char *socket_path);
 /* Dispatch one pv-ipc Request JSON ({"id":N,"method":"...","params":{...}})
  * and return the Response JSON ({"id":N,"ok":bool,"result":...,"error":...})
  * as a newly allocated NUL-terminated string. Caller owns it: release with
- * pv_free_string. May block (Touch ID approval). Serialized per handle. */
+ * pv_free_string. May block while the user answers an approval: secret
+ * disclosures (resolve) surface an in-app popup answered via
+ * pv_approval_complete below; unlock / key-distribution operations show
+ * the system Touch ID dialog. Serialized per handle. */
 char *pv_dispatch(PvHandle *handle, const char *request_json);
+
+/* List pending in-app popup approvals as owned JSON:
+ * [{"id":"...","reason":"..."}] (oldest first). Caller owns the string:
+ * release with pv_free_string. Safe to call from any thread at any time,
+ * including while a pv_dispatch is blocked awaiting one of these — it
+ * does not take the dispatch lock. */
+char *pv_approval_list(void);
+
+/* Answer one pending popup approval (approved != 0 approves). Returns 1
+ * when `id` was pending (and is now consumed), else 0. Same threading
+ * guarantees as pv_approval_list. */
+int pv_approval_complete(const char *id, int approved);
 
 /* Create a brand-new vault (DEK goes to the platform keyring).
  * Returns owned JSON: {"ok":true} or {"ok":false,"error":"..."}. */

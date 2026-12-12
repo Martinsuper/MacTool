@@ -346,6 +346,14 @@ public actor PluginPlatformHost {
             return nil
         }
 
+        // 自愈稳定软链：启动扫描时把 `current` 对齐到管理记录的活动版本
+        // （旧安装此前没有该软链，更新/回滚在崩溃恢复后也由此收敛）。
+        _ = PluginPlatformPackageLayout.updateCurrentSymlink(
+            platformDirectory: platformDirectory,
+            pluginID: pluginID,
+            version: record.activeVersion
+        )
+
         let manifest: PluginManifest
         do {
             manifest = try loadManifest(
