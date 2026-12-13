@@ -136,46 +136,48 @@ struct PeerDTO: Decodable, Identifiable, Hashable {
     }
 }
 
-/// 待授权加入请求（JoinRequest：device_id/name/pubkey/fingerprint/created_at）。
-struct PendingJoinDTO: Decodable, Identifiable, Hashable {
-    let deviceID: String
-    let name: String
-    let pubkey: String?
-    let fingerprint: String
-    let createdAt: Int64?
+// PendingJoinDTO 与 sync_authorize 已随旧式授权加入流程一并删除：
+// 配对码直连是唯一的入网方式（守护进程不再下发 pending_joins）。
 
-    var id: String { deviceID }
-
-    private enum CodingKeys: String, CodingKey {
-        case name, pubkey, fingerprint
-        case deviceID = "device_id"
-        case createdAt = "created_at"
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        deviceID = try container.decode(String.self, forKey: .deviceID)
-        name = try container.decode(String.self, forKey: .name)
-        pubkey = try container.decodeIfPresent(String.self, forKey: .pubkey)
-        fingerprint = try container.decodeIfPresent(String.self, forKey: .fingerprint) ?? ""
-        createdAt = try container.decodeIfPresent(Int64.self, forKey: .createdAt)
-    }
-}
-
-/// sync_devices 载荷（{peers:[…], pending_joins:[…]}）。
+/// sync_devices 载荷（{peers:[…]}）。
 struct SyncDevicesDTO: Decodable {
     let peers: [PeerDTO]
-    let pendingJoins: [PendingJoinDTO]
 
     private enum CodingKeys: String, CodingKey {
         case peers
-        case pendingJoins = "pending_joins"
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         peers = try container.decodeIfPresent([PeerDTO].self, forKey: .peers) ?? []
-        pendingJoins = try container.decodeIfPresent([PendingJoinDTO].self, forKey: .pendingJoins) ?? []
+    }
+}
+
+/// sync_status 的单个中继条目（{index, kind, 非秘密定位字段}，双写时 ≥2 项）。
+struct RelayInfoDTO: Decodable, Identifiable {
+    let index: Int
+    let kind: String
+    let endpoint: String?
+    let region: String?
+    let bucket: String?
+    let prefix: String?
+    let virtualHostStyle: Bool?
+    let path: String?
+    var id: Int { index }
+
+    private enum CodingKeys: String, CodingKey {
+        case index, kind, endpoint, region, bucket, prefix, path
+        case virtualHostStyle = "virtual_host_style"
+    }
+
+    /// 列表副标题：S3 显示「bucket@region」，fs 显示路径。
+    var subtitle: String {
+        if kind == "fs" {
+            return path ?? ""
+        }
+        let b = bucket ?? ""
+        let r = region ?? ""
+        return r.isEmpty ? b : "\(b)@\(r)"
     }
 }
 
@@ -223,7 +225,16 @@ final class PassVaultViewModel: ObservableObject {
     /// sync_status 整包口袋字典（enabled/vault_id/… 按 key 取值）。
     @Published private(set) var syncStatus: [String: JSONValue] = [:]
     @Published private(set) var syncPeers: [PeerDTO] = []
-    @Published private(set) var syncPendingJoins: [PendingJoinDTO] = []
+    /// sync_status 的中继列表（双写时 ≥2 项，index 0 为主中继）。
+    @Published private(set) var syncRelays: [RelayInfoDTO] = []
+    /// 最近一次 sync_now 报告的逐中继滞后对象数（index 对齐 relays）。
+    @Published private(set) var relayLagObjects: [Int] = []
+    /// 同步页专属提示（网络/鉴权等同步错误只在这里呈现，不走全局消息条，
+    /// 避免打断保险库的正常使用）；友好文案 + 原始详情分开存。
+    @Published private(set) var syncNotice: String?
+    @Published private(set) var syncNoticeDetail: String?
+    /// 最近一次生成的配对码（内存态，含保险库密钥；页面隐藏后应清除，不落盘）。
+    @Published private(set) var generatedPairingCode: String?
     @Published var message: String?
     @Published private(set) var messageIsError = false
     @Published private(set) var busy = false
@@ -237,12 +248,59 @@ final class PassVaultViewModel: ObservableObject {
     var syncEnabled: Bool { syncStatus["enabled"] == .bool(true) }
     /// 同步已配置（sync.json 存在）但运行时没起来时为 true（与 enabled 区分）。
     var syncConfigured: Bool { syncStatus["configured"] == .bool(true) }
-    /// 最近一次同步错误（引擎启动失败/周期失败），无则 nil。
-    var syncErrorText: String? {
+    /// 同步页要展示的友好提示：优先守护进程下发的 error_friendly，
+    /// 其次本地 RPC 失败时设置的 syncNotice。
+    var syncFriendlyNotice: String? {
+        if case .string(let text) = syncStatus["error_friendly"] ?? .null, !text.isEmpty {
+            return text
+        }
+        return syncNotice
+    }
+
+    /// 守护进程分类的同步错误类型（network/auth/protocol/other），无则 nil。
+    var syncErrorKind: String? {
+        if case .string(let kind) = syncStatus["error_kind"] ?? .null, !kind.isEmpty {
+            return kind
+        }
+        return nil
+    }
+
+    /// 原始错误详情（展开「详情」时显示；优先守护进程 error，其次本地原始错误）。
+    var syncErrorDetail: String? {
         if case .string(let text) = syncStatus["error"] ?? .null, !text.isEmpty {
             return text
         }
-        return nil
+        return syncNoticeDetail
+    }
+
+    /// 把同步相关的原始错误映射为友好文案并存入同步页提示（不动全局消息条）。
+    /// 与守护进程 classify_sync_error 同一套关键词口径。
+    private func setSyncNotice(_ raw: String) {
+        syncNotice = Self.friendlySyncError(raw)
+        syncNoticeDetail = raw
+    }
+
+    static func friendlySyncError(_ raw: String) -> String {
+        let t = raw.lowercased()
+        let networkMarkers = [
+            "temporary", "error sending request", "send http request",
+            "timed out", "timeout", "dns", "failed to lookup",
+            "name or service not known", "connection refused",
+            "connection reset", "network is unreachable",
+        ]
+        if networkMarkers.contains(where: { t.contains($0) }) {
+            return "中继网络暂时不可达，本地数据不受影响，将自动重试；恢复后自动同步。"
+        }
+        if t.contains("accessdenied") || t.contains("access denied")
+            || t.contains("signaturedoesnotmatch") || t.contains("invalidaccesskeyid")
+            || t.contains("invalid access key") || t.contains("forbidden") {
+            return "中继凭据或权限被拒绝，请检查中继配置（Access Key/Secret 与桶权限）。"
+        }
+        if t.contains("meta.json missing") || t.contains("belongs to another vault")
+            || t.contains("revoked") || t.contains("sync protocol") {
+            return "同步数据异常（注册表缺失/版本回退/设备被撤销），请展开详情查看。"
+        }
+        return "同步出现错误，详情如下；本地数据不受影响。"
     }
 
     var vaultPathText: String { instance?.uiVaultPath ?? "" }
@@ -760,52 +818,86 @@ final class PassVaultViewModel: ObservableObject {
             } else {
                 syncStatus = [:]
             }
+            // 守护进程已无错误时清除本地 RPC 失败提示（恢复自动消失）。
+            if syncStatus["error"] == nil || syncStatus["error"] == .null {
+                syncNotice = nil
+                syncNoticeDetail = nil
+            }
         case .failure(let text):
-            if !locked { setError(text) }
+            // 同步状态读不到只影响同步页提示，不弹全局错误打断保险库使用。
+            if !locked { setSyncNotice(text) }
             return
+        }
+        // 双写中继列表（旧守护进程无此字段时按 relay_kind 合成单元素）。
+        if let decoded = decode([RelayInfoDTO].self, from: syncStatus["relays"] ?? .null) {
+            syncRelays = decoded
+        } else if case .string(let kind) = syncStatus["relay_kind"] ?? .null {
+            syncRelays = [RelayInfoDTO(index: 0, kind: kind, endpoint: nil, region: nil, bucket: nil, prefix: nil, virtualHostStyle: nil, path: nil)]
+        } else {
+            syncRelays = []
         }
         guard syncEnabled else {
             syncPeers = []
-            syncPendingJoins = []
+            syncRelays = []
+            relayLagObjects = []
             return
         }
         switch await call("sync_devices", params: .object([:])) {
         case .success(let result):
             if let decoded = decode(SyncDevicesDTO.self, from: result) {
                 syncPeers = decoded.peers
-                syncPendingJoins = decoded.pendingJoins
             }
         case .failure(let text):
-            // 状态包本身也含 peers/pending_joins，回退解析之。
+            // 状态包本身也含 peers，回退解析之。
             if let decoded = decode(SyncDevicesDTO.self, from: .object(syncStatus)) {
                 syncPeers = decoded.peers
-                syncPendingJoins = decoded.pendingJoins
             } else if !locked {
-                setError(text)
+                setSyncNotice(text)
             }
         }
     }
 
-    /// 轮换中继（relay 对象与 sync_enable 同形：fs 路径或 S3 五字段）。
-    func updateRelay(_ relay: JSONValue) async {
+    /// 生成配对码（守护进程侧 Touch ID 审批；码含保险库密钥，只存内存态）。
+    func generatePairingCode() async {
         busy = true
         defer { busy = false }
-        switch await call("sync_relay_update", params: .object(["relay": relay])) {
-        case .success:
-            setSuccess("中继已更新")
-            await loadSyncLocked()
+        switch await call("sync_code", params: .object([:])) {
+        case .success(let result):
+            if case .string(let code) = result["code"] ?? .null {
+                generatedPairingCode = code
+            }
+            setSuccess("配对码已生成（等同密码，妥善保管）")
         case .failure(let text):
             setError(text)
         }
     }
 
-    /// 启用同步（relay 由视图按 kind 组装：fs 路径或 S3 五字段）。
-    func enableSync(deviceName: String, relay: JSONValue, pollSecs: Int64 = 300) async {
+    func clearPairingCode() {
+        generatedPairingCode = nil
+    }
+
+    /// 多中继管理动作（双写 ADR-0010）：action = replace/add/remove 之一，
+    /// 由视图组装；守护进程侧仍走 Touch ID 审批。
+    func relayAction(_ action: JSONValue, successText: String = "中继配置已更新") async {
+        busy = true
+        defer { busy = false }
+        switch await call("sync_relay_update", params: .object(["action": action])) {
+        case .success:
+            setSuccess(successText)
+            await loadSyncLocked()
+        case .failure(let text):
+            setSyncNotice(text)
+        }
+    }
+
+    /// 启用同步（relays 由视图按 kind 组装：fs 路径或 S3 字段 + 虚拟主机；
+    /// 数组首项为主中继）。
+    func enableSyncMulti(deviceName: String, relays: [JSONValue], pollSecs: Int64 = 300) async {
         busy = true
         defer { busy = false }
         let params: JSONValue = .object([
             "device_name": .string(deviceName),
-            "relay": relay,
+            "relays": .array(relays),
             "poll_secs": .number(.int(max(5, pollSecs)))
         ])
         switch await call("sync_enable", params: params) {
@@ -813,20 +905,7 @@ final class PassVaultViewModel: ObservableObject {
             setSuccess("同步已启用")
             await loadSyncLocked()
         case .failure(let text):
-            setError(text)
-        }
-    }
-
-    func authorizeDevice(deviceID: String) async {
-        busy = true
-        defer { busy = false }
-        let params: JSONValue = .object(["device_id": .string(deviceID)])
-        switch await call("sync_authorize", params: params) {
-        case .success:
-            setSuccess("已授权设备")
-            await loadSyncLocked()
-        case .failure(let text):
-            setError(text)
+            setSyncNotice(text)
         }
     }
 
@@ -851,10 +930,20 @@ final class PassVaultViewModel: ObservableObject {
             if result["rollback_detected"] == .bool(true) {
                 text += "，警告：中继 meta 回滚已拦截（见审计 sync.rollback）"
             }
+            // 双写滞后（ADR-0010）：本次周期对账后各中继仍缺的对象数。
+            if case .array(let items) = result["relay_lag_objects"] ?? .null {
+                relayLagObjects = items.compactMap {
+                    if case .number(.int(let n)) = $0 { return Int(n) }
+                    return nil
+                }
+            }
+            if result["relay_degraded"] == .bool(true) {
+                text += "，警告：部分中继滞后（见同步页双写状态）"
+            }
             setSuccess(text)
             await loadSyncLocked()
         case .failure(let text):
-            setError(text)
+            setSyncNotice(text)
         }
     }
 
@@ -868,7 +957,7 @@ final class PassVaultViewModel: ObservableObject {
             setSuccess("已撤销设备")
             await loadSyncLocked()
         case .failure(let text):
-            setError(text)
+            setSyncNotice(text)
         }
     }
 
@@ -880,7 +969,7 @@ final class PassVaultViewModel: ObservableObject {
             setSuccess("同步已停用")
             await loadSyncLocked()
         case .failure(let text):
-            setError(text)
+            setSyncNotice(text)
         }
     }
 }

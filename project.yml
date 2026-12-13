@@ -565,7 +565,7 @@ targets:
       base:
         SWIFT_VERSION: '6'
         PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.passvault
-        MARKETING_VERSION: 1.0.9
+        MARKETING_VERSION: 1.0.17
         CURRENT_PROJECT_VERSION: '1'
         SWIFT_OBJC_BRIDGING_HEADER: Plugins/PassVault/Bridge/pv_ffi.h
         # Rust 静态库由 Scripts/build-passvault-plugin.sh 先行构建并放入 Lib/（不进仓库）

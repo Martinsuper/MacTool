@@ -93,8 +93,9 @@ struct PassVaultRootView: View {
     @State var setFieldRequest: PassVaultSetFieldRequest?
     @State var showingDeleteConfirm = false
     @State var showingDisableSyncConfirm = false
-    @State var authorizeTarget: PendingJoinDTO?
     @State var revokeTarget: PeerDTO?
+    /// 待确认移除的中继下标（双写，ADR-0010；仅副中继可移除）。
+    @State var removeRelayIndex: Int?
 
     // 引导表单（建库/入网格）
     @State var joinCode = ""
@@ -117,6 +118,23 @@ struct PassVaultRootView: View {
     @State var s3Prefix = ""
     @State var s3AccessKey = ""
     @State var s3SecretKey = ""
+    @State var s3VirtualHostStyle = false
+    // 双写第二中继（启用表单的可选第二中继 + 已启用后的管理动作共用）
+    @State var addSecondaryRelay = false
+    @State var secRelayKind: RelayKind = .s3
+    @State var secFsPath = ""
+    @State var secS3Endpoint = ""
+    @State var secS3Region = ""
+    @State var secS3Bucket = ""
+    @State var secS3Prefix = ""
+    @State var secS3AccessKey = ""
+    @State var secS3SecretKey = ""
+    @State var secVirtualHostStyle = false
+    /// 同步页提示条是否已收起 / 详情是否展开（新错误出现时由 onChange 重置）。
+    @State var syncNoticeDismissed = false
+    @State var syncNoticeExpanded = false
+    /// 中继编辑器模式（双写中继卡片内联展开；nil = 关闭）。
+    @State var relayEditorMode: RelayEditorMode?
     @State var syncPollSecs = "300"
 
     enum RelayKind: String, CaseIterable, Identifiable {
@@ -124,6 +142,19 @@ struct PassVaultRootView: View {
         case s3
         var id: String { rawValue }
         var title: String { self == .fs ? "文件夹" : "S3 对象存储" }
+    }
+
+    /// 双写（ADR-0010）中继编辑器模式：新增一个中继，或替换指定下标的中继。
+    enum RelayEditorMode: Equatable {
+        case add
+        case edit(Int)
+
+        var title: String {
+            switch self {
+            case .add: return "添加中继"
+            case .edit(let i): return "编辑中继 \(i)\(i == 0 ? "（主）" : "")"
+            }
+        }
     }
 
     /// 条目详情卡内分段页：备注（Markdown 渲染）/ 字段。切换条目时由 onChange 重置为备注。
@@ -215,21 +246,7 @@ struct PassVaultRootView: View {
         } message: {
             Text("停用后本地同步配置将被移除，中继上的数据保留。")
         }
-        .confirmationDialog(
-            "授权新设备",
-            isPresented: Binding(
-                get: { authorizeTarget != nil },
-                set: { if !$0 { authorizeTarget = nil } }),
-            presenting: authorizeTarget) { join in
-            Button("确认授权") {
-                authorizeTarget = nil
-                Task { await viewModel.authorizeDevice(deviceID: join.deviceID) }
-            }
-            Button("取消", role: .cancel) { authorizeTarget = nil }
-        } message: { join in
-            Text("设备「\(join.name)」指纹：\n\(join.fingerprint)\n请与对方设备显示的指纹核对一致后再授权。")
-                .textSelection(.enabled)
-        }
+        // 旧式授权加入（authorizeTarget 确认弹窗）已随方式 B 一并删除。
         .confirmationDialog(
             "撤销设备",
             isPresented: Binding(
@@ -244,11 +261,29 @@ struct PassVaultRootView: View {
         } message: { peer in
             Text("设备「\(peer.name)」将被撤销出同步网格：它不再接收或发送同步更新，对端也将忽略其后续操作；其本地保险库副本不受影响。")
         }
+        .confirmationDialog(
+            "移除第二个中继？",
+            isPresented: Binding(
+                get: { removeRelayIndex != nil },
+                set: { if !$0 { removeRelayIndex = nil } }),
+            presenting: removeRelayIndex) { index in
+            Button("移除", role: .destructive) {
+                removeRelayIndex = nil
+                Task {
+                    await viewModel.relayAction(
+                        .object(["kind": .string("remove"), "index": .number(.int(Int64(index)))]),
+                        successText: "第二中继已移除")
+                }
+            }
+            Button("取消", role: .cancel) { removeRelayIndex = nil }
+        } message: { _ in
+            Text("只删除本机配置，不删除远端对象；本机将只通过主中继同步，其他设备不受影响。")
+        }
     }
 
     // MARK: - 头部与消息条
 
-    /// 顶部标签栏：四个页面标签（同步带待授权徽章）+ 同步状态 + 锁定徽标按钮；搜索下沉到保险库列表列。
+    /// 顶部标签栏：四个页面标签 + 同步状态 + 锁定徽标按钮；搜索下沉到保险库列表列。
     private var headerBar: some View {
         HStack(spacing: 8) {
             HStack(spacing: 4) {
@@ -260,14 +295,6 @@ struct PassVaultRootView: View {
                             Image(systemName: tab.systemImage)
                                 .font(.system(size: 11))
                             Text(tab.title)
-                            if tab == .sync, !viewModel.syncPendingJoins.isEmpty {
-                                Text("\(viewModel.syncPendingJoins.count)")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Color.orange, in: Capsule())
-                            }
                         }
                     }
                     .buttonStyle(.plain)
