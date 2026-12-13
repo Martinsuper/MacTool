@@ -445,6 +445,16 @@ final class PassVaultViewModel: ObservableObject {
         await loadSyncLocked()
     }
 
+    /// 窗口唤出刷新：未加载过走全量 refresh（busy）；已有数据时静默保选中刷新，避免开窗整窗变灰。
+    func refreshForShow() async {
+        guard !needsSetup else { return }
+        if items.isEmpty && detail == nil && syncStatus.isEmpty { await refresh(); return }
+        await refreshLockedPreservingSelection()
+        guard !needsSetup, !locked else { return }
+        await loadPendingLocked()
+        await loadSyncLocked()
+    }
+
     /// 横幅轮询专用：不 toggle busy，未建库/已锁定时跳过，避免错误消息条打扰。
     func refreshPendingSilent() async {
         refreshPopupApprovals()
@@ -842,18 +852,18 @@ final class PassVaultViewModel: ObservableObject {
             relayLagObjects = []
             return
         }
+        // sync_status 已含 peers（同次 meta 拉取生成），优先直接解析；旧守护进程缺字段才走 sync_devices。
+        if syncStatus["peers"] != nil, let decoded = decode(SyncDevicesDTO.self, from: .object(syncStatus)) {
+            syncPeers = decoded.peers
+            return
+        }
         switch await call("sync_devices", params: .object([:])) {
         case .success(let result):
             if let decoded = decode(SyncDevicesDTO.self, from: result) {
                 syncPeers = decoded.peers
             }
         case .failure(let text):
-            // 状态包本身也含 peers，回退解析之。
-            if let decoded = decode(SyncDevicesDTO.self, from: .object(syncStatus)) {
-                syncPeers = decoded.peers
-            } else if !locked {
-                setSyncNotice(text)
-            }
+            if !locked { setSyncNotice(text) }
         }
     }
 

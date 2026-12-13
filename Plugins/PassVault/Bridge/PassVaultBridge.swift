@@ -23,9 +23,20 @@ public enum PassVaultBridgeError: Error, Sendable, CustomStringConvertible {
 }
 
 /// 应用内弹窗审批请求（agent 经 MCP `resolve` 披露口令时由 Rust 侧登记）。
+/// 结构化字段由 Rust 注册表从披露 reason 解析（field/title/destination/caller/
+/// clearAfterSecs），解析不出时为 nil，UI 回退展示 reason 原文；
+/// remainingSecs 为距超时（120 秒）剩余秒数，注册表恒定提供。
 public struct PopupApprovalInfo: Identifiable {
     public let id: String
     public let reason: String
+    public let fieldName: String?
+    public let itemTitle: String?
+    public let destination: String?
+    public let caller: String?
+    public let clearAfterSecs: Int64?
+    public let remainingSecs: Int64?
+    /// 审批总超时秒数（注册表恒定下发，供 UI 计算剩余比例；缺失时回退 120）。
+    public let timeoutSecs: Int64?
 }
 
 /// pv_ffi 的 Swift 封装。C ABI 签名以 Bridge/pv_ffi.h 为准。
@@ -139,7 +150,23 @@ public final class PassVaultBridge: @unchecked Sendable {
             guard case .object(let dict) = item,
                   case .string(let id) = dict["id"] ?? .null,
                   case .string(let reason) = dict["reason"] ?? .null else { return nil }
-            return PopupApprovalInfo(id: id, reason: reason)
+            func stringField(_ key: String) -> String? {
+                if case .string(let value) = dict[key] ?? .null { return value }
+                return nil
+            }
+            func intField(_ key: String) -> Int64? {
+                if case .number(let number) = dict[key] ?? .null { return number.intValue }
+                return nil
+            }
+            return PopupApprovalInfo(
+                id: id, reason: reason,
+                fieldName: stringField("field"),
+                itemTitle: stringField("title"),
+                destination: stringField("destination"),
+                caller: stringField("caller"),
+                clearAfterSecs: intField("clear_after_secs"),
+                remainingSecs: intField("remaining_secs"),
+                timeoutSecs: intField("timeout_secs"))
         }
     }
 

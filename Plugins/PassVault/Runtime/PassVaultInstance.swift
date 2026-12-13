@@ -10,6 +10,9 @@ final class PassVaultInstance: PluginModule, NativePlugin {
     private let manifest: PluginManifest
     private var bridge: PassVaultBridge?
     private var windowController: PassVaultWindowController?
+    private var approvalPanelController: PassVaultApprovalPanelController?
+    /// 已点走审批抑制集：主窗与独立审批面板共享同一份引用（轮询唤出判定唯一数据源）。
+    private let approvalDismissalTracker = PassVaultApprovalDismissalTracker()
     private let windowHotkey = PassVaultWindowHotkey()
     /// 弹窗审批常驻轮询：agent 披露请求到达时唤出窗口（窗口关着也要能点）。
     private var popupPollTask: Task<Void, Never>?
@@ -70,13 +73,19 @@ final class PassVaultInstance: PluginModule, NativePlugin {
         windowHotkey.stop()
         windowController?.close()
         windowController = nil
+        approvalPanelController?.close()
+        approvalPanelController = nil
+        approvalDismissalTracker.clear()
         bridge?.close()
         bridge = nil
         needsSetup = false
     }
 
-    /// 常驻轮询弹窗审批注册表：有待办且窗口不可见时唤出窗口并刷新横幅。
+    /// 常驻轮询弹窗审批注册表：主窗可见走横幅刷新，不可见且有新待办时弹独立审批面板。
     /// 查询走静态 C API（不占 dispatch 锁），与阻塞中的 resolve 并发安全。
+    /// 用户已点走（失焦收起/关窗/快捷键收起，经共享 tracker 记账）的同一审批
+    /// 不再自动重弹——否则点走后下一轮轮询即唤出抢焦点；出现新 ID 时才再次唤出，
+    /// 手动唤窗（快捷键/open·settings 命令）在主窗 show 内清空 tracker。
     private func startPopupPolling() {
         popupPollTask?.cancel()
         popupPollTask = Task { [weak self] in
@@ -84,13 +93,26 @@ final class PassVaultInstance: PluginModule, NativePlugin {
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 guard !Task.isCancelled, let self else { break }
                 let pending = PassVaultBridge.listApprovals()
-                guard !pending.isEmpty else { continue }
-                if self.windowController?.isWindowVisible != true {
-                    self.openWindow(selectSettingsTab: false)
+                self.approvalDismissalTracker.prune(pendingIDs: pending.map(\.id))
+                if self.windowController?.isWindowVisible == true {
+                    // 合并面：横幅呈现（面板不应与主窗同时可见，防御性收起）。
+                    self.approvalPanelController?.hide()
+                    self.windowController?.refreshPopupApprovals()
+                } else if pending.contains(where: { !self.approvalDismissalTracker.isSuppressed($0.id) }) {
+                    // 独立面：主窗不可见时弹小面板（不激活应用、不触发主窗 show 的清空）。
+                    self.approvalPanelOrCreate().show()
                 }
-                self.windowController?.refreshPopupApprovals()
+                self.approvalPanelController?.refreshApprovals()
             }
         }
+    }
+
+    /// 独立审批面板惰性创建（与主窗控制器同模式，停用时 close 并置空）。
+    private func approvalPanelOrCreate() -> PassVaultApprovalPanelController {
+        let controller = approvalPanelController
+            ?? PassVaultApprovalPanelController(dismissalTracker: approvalDismissalTracker)
+        approvalPanelController = controller
+        return controller
     }
 
     private func handle(commandID: String, params: JSONValue) async throws -> JSONValue {
@@ -286,14 +308,19 @@ final class PassVaultInstance: PluginModule, NativePlugin {
     }
 
     private func openWindow(selectSettingsTab: Bool = false) {
-        let controller = windowController ?? PassVaultWindowController(instance: self)
+        approvalPanelController?.hide()
+        let controller = windowController
+            ?? PassVaultWindowController(instance: self, dismissalTracker: approvalDismissalTracker)
         windowController = controller
         controller.show(selectSettingsTab: selectSettingsTab)
     }
 
     private func toggleWindowFromHotkey() {
         guard active else { return }
-        let controller = windowController ?? PassVaultWindowController(instance: self)
+        // 快捷键唤出主窗即改走横幅处理审批（面板无记账收起）；本次为隐藏主窗时面板本不可见。
+        approvalPanelController?.hide()
+        let controller = windowController
+            ?? PassVaultWindowController(instance: self, dismissalTracker: approvalDismissalTracker)
         windowController = controller
         controller.toggleShow()
     }
