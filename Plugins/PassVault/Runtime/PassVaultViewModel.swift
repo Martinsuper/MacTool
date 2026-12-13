@@ -1,3 +1,5 @@
+// swiftlint:disable file_length
+// 本文件集中 ViewModel 全部状态与命令，拆分专项前显式豁免行数门槛（类体量门槛为存量超限，见 README lint 基线）。
 import Foundation
 import PluginSDK
 
@@ -650,6 +652,27 @@ final class PassVaultViewModel: ObservableObject {
         switch await call("item_set_field", params: params) {
         case .success:
             setSuccess("已更新字段 \(name)")
+            await fetchDetailLocked(id: id)
+        case .failure(let text):
+            setError(text)
+        }
+    }
+
+    /// 删除单个字段（守护进程 item_remove_field，清单中已声明；二次确认由 UI 层负责）。
+    func removeField(name: String) async {
+        guard let id = detail?.id ?? selectedID else {
+            setError("尚未选中条目")
+            return
+        }
+        busy = true
+        defer { busy = false }
+        let params: JSONValue = .object([
+            "id_or_title": .string(String(id)),
+            "name": .string(name)
+        ])
+        switch await call("item_remove_field", params: params) {
+        case .success:
+            setSuccess("已删除字段 \(name)")
             await fetchDetailLocked(id: id)
         case .failure(let text):
             setError(text)

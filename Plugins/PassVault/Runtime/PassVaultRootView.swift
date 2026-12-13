@@ -92,6 +92,8 @@ struct PassVaultRootView: View {
     @State var showingEditItem = false
     @State var setFieldRequest: PassVaultSetFieldRequest?
     @State var showingDeleteConfirm = false
+    /// 待确认删除的字段名（nil = 无确认弹窗）。
+    @State var removeFieldName: String?
     @State var showingDisableSyncConfirm = false
     @State var revokeTarget: PeerDTO?
     /// 待确认移除的中继下标（双写，ADR-0010；仅副中继可移除）。
@@ -237,6 +239,20 @@ struct PassVaultRootView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("条目「\(viewModel.detail?.title ?? "")」将被永久删除，此操作不可撤销。")
+        }
+        .confirmationDialog(
+            "删除字段？",
+            isPresented: Binding(
+                get: { removeFieldName != nil },
+                set: { if !$0 { removeFieldName = nil } }),
+            presenting: removeFieldName) { name in
+            Button("删除", role: .destructive) {
+                removeFieldName = nil
+                Task { await viewModel.removeField(name: name) }
+            }
+            Button("取消", role: .cancel) { removeFieldName = nil }
+        } message: { name in
+            Text("字段「\(name)」将被永久删除，此操作不可撤销。")
         }
         .alert("停用同步？", isPresented: $showingDisableSyncConfirm) {
             Button("停用", role: .destructive) {
@@ -673,6 +689,16 @@ struct PassVaultRootView: View {
                                     .buttonStyle(.borderedProminent)
                                     .controlSize(.small)
                                     .disabled(viewModel.busy)
+                                    Button(role: .destructive) {
+                                        removeFieldName = field.name
+                                    } label: {
+                                        Label("删除", systemImage: "trash")
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                    .disabled(viewModel.busy)
+                                    .accessibilityLabel("删除字段 \(field.name)")
+                                    .help("删除字段（需二次确认）")
                                 }
                                 .padding(.horizontal, 11)
                                 .padding(.vertical, 9)
