@@ -1,0 +1,21 @@
+{
+  "name": "com.mactool.example.json-toolbox",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "标杆 TS 插件（纯 TS 无 WebView）：剪贴板 JSON 格式化/压缩、List 交互视图检查、热键与 MCP 工具。",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mactool/sdk": "file:../../../SDK/TypeScript/sdk"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.5.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
