@@ -1,0 +1,125 @@
+{
+  "manifestVersion": 1,
+  "id": "com.mactool.example.json-toolbox",
+  "name": "JSON 工具箱",
+  "version": "1.0.0",
+  "hostAPI": ">=1.0.0 <2.0.0",
+  "execution": {
+    "mode": "extensionHost",
+    "entry": "dist/index.mjs"
+  },
+  "platform": {
+    "os": "macos",
+    "minimumVersion": "14.0"
+  },
+  "activation": [
+    "onCommand:com.mactool.example.json-toolbox.format",
+    "onCommand:com.mactool.example.json-toolbox.minify",
+    "onCommand:com.mactool.example.json-toolbox.inspect"
+  ],
+  "capabilities": [
+    { "id": "clipboard.read", "purpose": "读取剪贴板中的 JSON 文本" },
+    { "id": "clipboard.write", "purpose": "写回格式化或压缩后的 JSON" },
+    { "id": "ui.hud", "purpose": "展示操作结果提示" },
+    { "id": "ui.view.render", "purpose": "渲染 JSON 字段列表视图" },
+    { "id": "ui.view.update", "purpose": "搜索过滤时更新列表视图" },
+    { "id": "storage.kv.get", "purpose": "读取最近一次处理的 JSON 文本" },
+    { "id": "storage.kv.set", "purpose": "缓存最近一次处理的 JSON 文本" }
+  ],
+  "contributions": {
+    "commands": [
+      {
+        "id": "com.mactool.example.json-toolbox.format",
+        "title": "格式化 JSON",
+        "subtitle": "美化缩进后写回剪贴板",
+        "keywords": ["json", "format", "clipboard", "pretty"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "text": { "type": "string" },
+            "indent": { "type": "integer", "minimum": 0, "maximum": 8 }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "formatted": { "type": "string" },
+            "keysCount": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["formatted", "keysCount"]
+        },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.example.json-toolbox.minify",
+        "title": "压缩 JSON",
+        "subtitle": "压缩后写回剪贴板",
+        "keywords": ["json", "minify", "clipboard", "compress"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "text": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "minified": { "type": "string" },
+            "bytes": { "type": "integer", "minimum": 0 }
+          },
+          "required": ["minified", "bytes"]
+        },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.example.json-toolbox.inspect",
+        "title": "检查 JSON",
+        "subtitle": "以列表展示顶层字段并支持搜索复制",
+        "keywords": ["json", "inspect", "list", "fields"],
+        "mode": "view",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "text": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "viewSessionID": { "type": "string" },
+            "keysCount": { "type": "integer", "minimum": 0 },
+            "fields": { "type": "array", "items": { "type": "string" } }
+          },
+          "required": ["viewSessionID", "keysCount", "fields"]
+        },
+        "effect": "localMutation"
+      }
+    ],
+    "hotkeys": [
+      {
+        "command": "com.mactool.example.json-toolbox.format",
+        "defaultShortcut": "Option+Command+J"
+      }
+    ],
+    "mcpTools": [
+      {
+        "name": "json_format",
+        "description": "格式化 JSON 文本（输入缺省时读取剪贴板），返回格式化结果与顶层键数量。",
+        "command": "com.mactool.example.json-toolbox.format",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "text": { "type": "string" },
+            "indent": { "type": "integer", "minimum": 0, "maximum": 8 }
+          },
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}

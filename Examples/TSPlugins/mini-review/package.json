@@ -1,0 +1,23 @@
+{
+  "name": "com.mactool.example.mini-review",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "标杆 TS 插件（TS + ManagedWebView + Approval + MCP）：迷你审查面板，KV 条目、审批决策与工具暴露。",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.mjs && vite build",
+    "typecheck": "tsc --noEmit",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@mactool/sdk": "file:../../../SDK/TypeScript/sdk"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.5.0",
+    "vite": "^6.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

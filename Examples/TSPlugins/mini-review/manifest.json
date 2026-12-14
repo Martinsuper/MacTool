@@ -1,0 +1,144 @@
+{
+  "manifestVersion": 1,
+  "id": "com.mactool.example.mini-review",
+  "name": "迷你代码审查",
+  "version": "1.0.0",
+  "hostAPI": ">=1.0.0 <2.0.0",
+  "execution": {
+    "mode": "extensionHost",
+    "entry": "dist/index.mjs",
+    "webviewRoot": "dist/web"
+  },
+  "platform": {
+    "os": "macos",
+    "minimumVersion": "14.0"
+  },
+  "activation": [
+    "onCommand:com.mactool.example.mini-review.open",
+    "onCommand:com.mactool.example.mini-review.list-items",
+    "onCommand:com.mactool.example.mini-review.decide"
+  ],
+  "capabilities": [
+    { "id": "ui.webview.open", "purpose": "打开托管 WebView 审查面板" },
+    { "id": "ui.webview.post-message", "purpose": "向审查面板推送待审条目" },
+    { "id": "ui.approval.request", "purpose": "请求用户批准或拒绝条目" },
+    { "id": "ui.hud", "purpose": "展示决策结果提示" },
+    { "id": "storage.kv.get", "purpose": "读取 KV 中的审查条目" },
+    { "id": "storage.kv.set", "purpose": "回写条目决策后的状态" }
+  ],
+  "contributions": {
+    "commands": [
+      {
+        "id": "com.mactool.example.mini-review.open",
+        "title": "打开审查面板",
+        "subtitle": "打开浮动 WebView 并推送待审列表",
+        "keywords": ["review", "webview", "panel"],
+        "mode": "view",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "title": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "windowID": { "type": "string" },
+            "items": { "type": "array", "items": { "type": "object" } }
+          },
+          "required": ["windowID", "items"]
+        },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.example.mini-review.list-items",
+        "title": "列出审查条目",
+        "subtitle": "读取 KV 中的审查条目",
+        "keywords": ["review", "list", "kv"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "items": { "type": "array", "items": { "type": "object" } }
+          },
+          "required": ["items"]
+        },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.example.mini-review.decide",
+        "title": "审批审查条目",
+        "subtitle": "请求用户审批并回写条目状态",
+        "keywords": ["review", "approve", "decide"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "title": { "type": "string" },
+            "reason": { "type": "string" }
+          },
+          "required": ["id"],
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "approved": { "type": "boolean" },
+            "status": { "type": "string" },
+            "reason": { "type": "string" }
+          },
+          "required": ["id", "approved", "status"]
+        },
+        "effect": "localMutation"
+      }
+    ],
+    "views": [
+      {
+        "id": "review-panel",
+        "title": "审查面板",
+        "command": "com.mactool.example.mini-review.open",
+        "kind": "webview",
+        "entry": "index.html",
+        "window": {
+          "style": "floatingPanel",
+          "width": 960,
+          "height": 720,
+          "pinnable": true
+        }
+      }
+    ],
+    "mcpTools": [
+      {
+        "name": "mini_review_list",
+        "description": "列出待审条目（读取插件 KV，KV 为空时返回内置示例条目）。",
+        "command": "com.mactool.example.mini-review.list-items",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "mini_review_submit",
+        "description": "对指定审查条目发起用户审批并回写状态，入参必须包含条目 id。",
+        "command": "com.mactool.example.mini-review.decide",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "id": { "type": "string" },
+            "title": { "type": "string" },
+            "reason": { "type": "string" }
+          },
+          "required": ["id"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}
