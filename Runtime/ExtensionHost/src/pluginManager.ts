@@ -22,6 +22,7 @@ import {
   type RpcChannel,
   type RpcRequestContext,
 } from "./rpc.js";
+import { buildHighLevelApiSurface } from "./scopedApi.js";
 
 export type JsonValue = unknown;
 
@@ -183,16 +184,20 @@ function collectProviderEntries(source: unknown, into: Map<string, unknown>): vo
 }
 
 function extractMcpToolNames(source: unknown): string[] {
-  if (!Array.isArray(source)) return [];
-  const names: string[] = [];
-  for (const entry of source) {
-    if (typeof entry === "string") names.push(entry);
-    else {
-      const record = asRecord(entry);
-      if (typeof record?.name === "string") names.push(record.name);
+  if (Array.isArray(source)) {
+    const names: string[] = [];
+    for (const entry of source) {
+      if (typeof entry === "string") names.push(entry);
+      else {
+        const record = asRecord(entry);
+        const name = record?.name ?? record?.id ?? record?.tool;
+        if (typeof name === "string") names.push(name);
+      }
     }
+    return names;
   }
-  return names;
+  const record = asRecord(source);
+  return record ? Object.keys(record) : [];
 }
 
 function pickFunction(record: AnyRecord | null, names: string[]): ((...args: any[]) => unknown) | undefined {
@@ -398,6 +403,9 @@ export class PluginManager {
     const ctx: AnyRecord = {
       api,
       mactool: api,
+      settings: api.settings,
+      log: api.log,
+      checkCancellation: api.checkCancellation,
       pluginID: record.pluginID,
       generation,
       pluginToken,
@@ -540,8 +548,12 @@ export class PluginManager {
     const opCtx: AnyRecord = {
       api,
       mactool: api,
+      settings: api.settings,
+      log: api.log,
+      checkCancellation: api.checkCancellation,
       signal: controller.signal,
       context,
+      operationContext: context,
       operationID: context.operationID,
       pluginID,
       commandID,
@@ -592,8 +604,12 @@ export class PluginManager {
     const opCtx: AnyRecord = {
       api,
       mactool: api,
+      settings: api.settings,
+      log: api.log,
+      checkCancellation: api.checkCancellation,
       signal: controller.signal,
       context,
+      operationContext: context,
       operationID: context.operationID,
       pluginID,
       providerID,
@@ -659,6 +675,9 @@ export class PluginManager {
     const ctx: AnyRecord = {
       api,
       mactool: api,
+      settings: api.settings,
+      log: api.log,
+      checkCancellation: api.checkCancellation,
       signal: controller.signal,
       pluginID,
       viewSessionID,
@@ -996,11 +1015,40 @@ export class PluginManager {
       };
     };
 
+    const logFn = Object.assign(
+      (...args: unknown[]) => {
+        console.error(`[${record.pluginID}]`, ...args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))));
+      },
+      {
+        debug: (...args: unknown[]) => console.error(`[${record.pluginID}][debug]`, ...args),
+        info: (...args: unknown[]) => console.error(`[${record.pluginID}][info]`, ...args),
+        warn: (...args: unknown[]) => console.error(`[${record.pluginID}][warn]`, ...args),
+        error: (...args: unknown[]) => console.error(`[${record.pluginID}][error]`, ...args),
+      },
+    );
+
+    const highLevel = buildHighLevelApiSurface({
+      defaultRoute: record.pluginID,
+      invokeCapability: (capabilityID, input) => capability.request(capabilityID, input),
+      settingsSnapshot,
+      settingsUpdate,
+      uiUpdate,
+    });
+
     const api: AnyRecord = {
+      ...highLevel,
       pluginID: record.pluginID,
       pluginVersion: record.pluginVersion,
       pluginToken,
       generation,
+      identity: {
+        pluginID: record.pluginID,
+        ...(record.pluginVersion !== undefined ? { pluginVersion: record.pluginVersion } : {}),
+      },
+      runtime: {
+        ...(manager.hostSessionID !== undefined ? { sessionID: manager.hostSessionID } : {}),
+        ...(generation !== undefined ? { generation } : {}),
+      },
       grantedCapabilities: [...record.grantedCapabilities],
       packageDir: record.packageDir,
       dataDir: record.dataDir,
@@ -1009,25 +1057,13 @@ export class PluginManager {
       context: opContext,
       operationContext: opContext,
       signal,
+      checkCancellation: throwIfAborted,
       capability,
       capabilities: capability,
       callCapability: capability.request,
       invokeCapability: capability.request,
-      settings: {
-        snapshot: settingsSnapshot,
-        get: settingsSnapshot,
-        update: settingsUpdate,
-        set: settingsUpdate,
-        save: settingsUpdate,
-      },
       settingsSnapshot,
       settingsUpdate,
-      ui: {
-        update: uiUpdate,
-        render: uiUpdate,
-        push: uiUpdate,
-        setView: uiUpdate,
-      },
       uiUpdate,
       updateUI: uiUpdate,
       commands: {
@@ -1048,10 +1084,9 @@ export class PluginManager {
       onUIEvent,
       registerUIEventHandler: onUIEvent,
       onEvent: onUIEvent,
-      log: (...args: unknown[]) => {
-        console.error(`[${record.pluginID}]`, ...args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))));
-      },
+      log: logFn,
     };
+    api.api = api;
     api.mactool = api;
     return api;
   }

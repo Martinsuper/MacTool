@@ -399,3 +399,72 @@ test("SIGTERM gracefully deactivates active plugins and exits 0", async () => {
     client.kill();
   }
 });
+
+test("high-level SDK MacToolAPI facade routes clipboard/ui/storage.kv and settings with pluginToken", async () => {
+  const client = new HostClient();
+  const dir = mkdtempSync(path.join(tmpdir(), "mactool-sdk-facade-"));
+  const entry = path.join(dir, "plugin.mjs");
+  writeFileSync(
+    entry,
+    `export default {
+      mcpTools: { sdk_tool: async () => ({ ok: true }) },
+      commands: {
+        "com.example.sdk.run": async (_input, ctx) => {
+          ctx.checkCancellation();
+          const clip = await ctx.api.clipboard.read();
+          const hud = await ctx.api.ui.hud({ message: "ok" });
+          const kv = await ctx.api.storage.kv.set("k", 1);
+          const snap = await ctx.api.settings.get("com.example.sdk");
+          return { clip, hud, kv, snap };
+        },
+      },
+      async activate(ctx) {
+        if (!ctx.api || typeof ctx.api.clipboard?.read !== "function") {
+          throw new Error("missing high-level ctx.api during activate");
+        }
+        ctx.log.info("activated");
+      },
+    };\n`,
+    "utf8",
+  );
+  try {
+    await initialize(client);
+    const loaded = await client.request("extHost.plugin.load", {
+      pluginID: "com.example.sdk",
+      pluginVersion: "1.0.0",
+      entryPath: entry,
+      packageDir: dir,
+      dataDir: dir,
+      pluginToken: "token-sdk-1",
+      grantedCapabilities: ["clipboard.read", "ui.hud", "storage.kv.set"],
+    });
+    assert.deepEqual(loaded.mcpTools, ["sdk_tool"]);
+    await client.request("extHost.plugin.activate", {
+      pluginID: "com.example.sdk",
+      generation: "gen-1",
+      pluginToken: "token-sdk-1",
+      grantedCapabilities: ["clipboard.read", "ui.hud", "storage.kv.set"],
+    });
+    const exec = await client.request("extHost.command.execute", {
+      pluginID: "com.example.sdk",
+      context: operationContext({ operationID: "op-sdk-1", generation: "gen-1" }),
+      commandID: "com.example.sdk.run",
+      input: {},
+    });
+    assert.equal(exec.output.snap.route, "com.example.sdk");
+    const capCalls = client.inbound.filter((c) => c.method === "extHost.inbound.capability");
+    assert.equal(capCalls.length, 3);
+    assert.deepEqual(
+      capCalls.map((c) => [c.params.pluginToken, c.params.request.capabilityID]),
+      [
+        ["token-sdk-1", "clipboard.read"],
+        ["token-sdk-1", "ui.hud"],
+        ["token-sdk-1", "storage.kv.set"],
+      ],
+    );
+    assert.deepEqual(capCalls[1].params.request.input, { message: "ok" });
+    assert.deepEqual(capCalls[2].params.request.input, { key: "k", value: 1 });
+  } finally {
+    client.kill();
+  }
+});
