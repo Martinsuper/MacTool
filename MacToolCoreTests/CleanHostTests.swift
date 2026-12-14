@@ -6,8 +6,10 @@ import XCTest
 @MainActor
 final class CleanHostTests: XCTestCase {
     func testEmptyHostMenuHasOnlyHostControls() {
-        XCTAssertEqual(MacToolAppDelegate().buildMenu().items.map(\.title),
-            ["设置…", "退出 MacTool"])
+        XCTAssertEqual(
+            MacToolAppDelegate().buildMenu().items.map(\.title),
+            ["命令面板…", "设置…", "退出 MacTool"]
+        )
     }
 
     func testHostControlItemsHaveDistinctActions() {
@@ -17,10 +19,11 @@ final class CleanHostTests: XCTestCase {
     }
 
     func testSettingsItemDisabledWhenPlatformUnavailable() {
-        // 测试宿主未装配平台：设置项无页面可开应禁用，退出仍可用。
+        // 测试宿主未装配平台：命令面板与设置项无平台可用应禁用，退出仍可用。
         let enabledByTitle = Dictionary(
             uniqueKeysWithValues: MacToolAppDelegate().buildMenu().items.map { ($0.title, $0.isEnabled) }
         )
+        XCTAssertEqual(enabledByTitle["命令面板…"], false)
         XCTAssertEqual(enabledByTitle["设置…"], false)
         XCTAssertEqual(enabledByTitle["退出 MacTool"], true)
     }
