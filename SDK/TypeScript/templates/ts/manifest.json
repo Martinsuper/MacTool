@@ -1,0 +1,49 @@
+{
+  "manifestVersion": 1,
+  "id": "com.example.mactool-ts-template",
+  "name": "MacTool TS 模板",
+  "version": "1.0.0",
+  "hostAPI": ">=1.0.0 <2.0.0",
+  "execution": {
+    "mode": "extensionHost",
+    "entry": "dist/index.mjs"
+  },
+  "platform": {
+    "os": "macos",
+    "minimumVersion": "14.0"
+  },
+  "activation": [
+    "onCommand:com.example.mactool-ts-template.clipboard-copy",
+    "onCommand:com.example.mactool-ts-template.list-items"
+  ],
+  "capabilities": [
+    { "id": "clipboard.read", "purpose": "读取剪贴板文本" },
+    { "id": "clipboard.write", "purpose": "写入转换后的文本" },
+    { "id": "ui.hud", "purpose": "展示操作提示" },
+    { "id": "ui.view.render", "purpose": "渲染示例列表视图" }
+  ],
+  "contributions": {
+    "commands": [
+      {
+        "id": "com.example.mactool-ts-template.clipboard-copy",
+        "title": "大写复制剪贴板文本",
+        "subtitle": "无视图：读取剪贴板并写回大写文本",
+        "keywords": ["clipboard", "uppercase", "copy"],
+        "mode": "noView",
+        "inputSchema": { "type": "object" },
+        "outputSchema": { "type": "object" },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.example.mactool-ts-template.list-items",
+        "title": "显示示例列表",
+        "subtitle": "有视图：渲染交互式列表",
+        "keywords": ["list", "demo"],
+        "mode": "view",
+        "inputSchema": { "type": "object" },
+        "outputSchema": { "type": "object" },
+        "effect": "pure"
+      }
+    ]
+  }
+}

@@ -1,0 +1,63 @@
+{
+  "manifestVersion": 1,
+  "id": "com.example.mactool-ts-webview-template",
+  "name": "MacTool TS WebView 模板",
+  "version": "1.0.0",
+  "hostAPI": ">=1.0.0 <2.0.0",
+  "execution": {
+    "mode": "extensionHost",
+    "entry": "dist/index.mjs",
+    "webviewRoot": "dist/web"
+  },
+  "platform": {
+    "os": "macos",
+    "minimumVersion": "14.0"
+  },
+  "activation": [
+    "onCommand:com.example.mactool-ts-webview-template.open-panel",
+    "onCommand:com.example.mactool-ts-webview-template.query"
+  ],
+  "capabilities": [
+    { "id": "ui.webview.open", "purpose": "打开托管 WebView 面板" },
+    { "id": "ui.hud", "purpose": "展示操作提示" }
+  ],
+  "contributions": {
+    "commands": [
+      {
+        "id": "com.example.mactool-ts-webview-template.open-panel",
+        "title": "打开 WebView 面板",
+        "subtitle": "打开托管 WebView 主窗口",
+        "keywords": ["webview", "panel", "demo"],
+        "mode": "view",
+        "inputSchema": { "type": "object" },
+        "outputSchema": { "type": "object" },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.example.mactool-ts-webview-template.query",
+        "title": "查询示例数据",
+        "subtitle": "供 WebView 前端 invoke 调用的后端命令",
+        "keywords": ["query"],
+        "mode": "noView",
+        "inputSchema": { "type": "object" },
+        "outputSchema": { "type": "object" },
+        "effect": "pure"
+      }
+    ],
+    "views": [
+      {
+        "id": "main",
+        "title": "主窗口",
+        "command": "com.example.mactool-ts-webview-template.open-panel",
+        "kind": "webview",
+        "entry": "index.html",
+        "window": {
+          "style": "floatingPanel",
+          "width": 960,
+          "height": 680,
+          "pinnable": true
+        }
+      }
+    ]
+  }
+}

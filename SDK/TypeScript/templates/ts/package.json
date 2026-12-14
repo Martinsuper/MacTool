@@ -1,0 +1,21 @@
+{
+  "name": "com.example.mactool-ts-template",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MacTool TypeScript 插件最小骨架：noView 剪贴板命令 + view 列表命令。",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mactool/sdk": "file:../../sdk"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.5.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
