@@ -52,6 +52,10 @@ targets:
         SWIFT_VERSION: '6'
     sources:
     - path: MacTool/App
+    - path: Runtime/ExtensionHost/dist
+      type: folder
+      optional: true
+      buildPhase: resources
     dependencies:
     - target: PluginKernel
     - target: PluginSDK

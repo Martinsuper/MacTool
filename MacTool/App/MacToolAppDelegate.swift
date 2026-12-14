@@ -18,6 +18,8 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   /// 标题槽最近一次成功拉取的描述快照（宿主下拉明细复用同一份缓存，不重复请求）。
   private var titleSlotCachedDescriptor: (pluginID: PluginID, descriptor: PluginManagementDescriptor)?
   private var ringAnimationTask: Task<Void, Never>?
+  /// ⌥Space 命令面板全局热键监视器（仅真实启动副作用模式注册；退出时移除）。
+  private var commandPaletteHotkeyMonitors: [Any] = []
   private let terminationBarrier = PluginTerminationBarrier()
 
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -63,9 +65,16 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
             return cached.descriptor
           }
         )
+        // status-bar.update 能力回流：标题字段直接刷新菜单栏标题槽。
+        platform.extensionHostComposition.statusBarUpdateHandler = { [weak self] input in
+          self?.applyStatusBarUpdate(input)
+        }
+        installCommandPaletteHotkeyIfNeeded()
         Task {
           _ = await platform.host.bootstrap()
           _ = await menuBuilder?.refreshActivatedPluginIDs()
+          platform.extensionHostComposition.refreshCommandPalette()
+          platform.extensionHostComposition.startRuntimeServicesIfNeeded()
           self.restartTitleSlotRefresh()
         }
       }
@@ -120,6 +129,12 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     let menu = NSMenu()
     for item in menuBuilder?.makeItems() ?? [] { menu.addItem(item) }
     if !menu.items.isEmpty { menu.addItem(.separator()) }
+    // 「命令面板…」打开统一命令面板（⌥Space；平台未装配时禁用）。
+    let paletteItem = NSMenuItem(title: "命令面板…", action: #selector(showCommandPalette), keyEquivalent: " ")
+    paletteItem.keyEquivalentModifierMask = [.option]
+    paletteItem.isEnabled = platform != nil
+    paletteItem.target = self
+    menu.addItem(paletteItem)
     // 「设置…」打开宿主统一设置页（聚合各插件设置贡献与设置命令入口，
     // 插件管理为其中一个 tab，不再单列菜单项）。
     for (title, action) in [("设置…", #selector(openSettings)), ("退出 MacTool", #selector(quit))] {
@@ -419,6 +434,36 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     HostSettingsPageWindow.present(platform: platform)
   }
 
+  /// 打开统一命令面板（菜单与 ⌥Space 热键共用；先刷新已启用插件命令目录）。
+  @objc private func showCommandPalette() {
+    platform?.extensionHostComposition.showCommandPalette()
+  }
+
+  /// 挂接全局 ⌥Space 热键：仅真实启动副作用模式注册（测试模式不触达系统）。
+  private func installCommandPaletteHotkeyIfNeeded() {
+    guard HostAppRuntime.shouldRunAppStartupSideEffects, commandPaletteHotkeyMonitors.isEmpty else { return }
+    let handler: (NSEvent) -> Void = { [weak self] event in
+      guard event.keyCode == 49, event.modifierFlags.contains(.option),
+        !event.modifierFlags.contains(.command), !event.modifierFlags.contains(.control) else { return }
+      MainActor.assumeIsolated { self?.showCommandPalette() }
+    }
+    if let global = NSEvent.addGlobalMonitorForEvents(matching: .keyDown, handler: handler) {
+      commandPaletteHotkeyMonitors.append(global)
+    }
+    if let local = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { event in
+      handler(event)
+      return event
+    }) {
+      commandPaletteHotkeyMonitors.append(local)
+    }
+  }
+
+  /// status-bar.update 回流：携带 title 时刷新菜单栏标题（其余字段由标题槽配置驱动）。
+  private func applyStatusBarUpdate(_ input: JSONValue) {
+    guard case .object(let object) = input, case .string(let title)? = object["title"] else { return }
+    setStatusTitle(title)
+  }
+
   @objc private func quit() { NSApp.terminate(nil) }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     openManagement()
@@ -427,6 +472,8 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
 
   func applicationWillTerminate(_ notification: Notification) {
     if let activationObserver { DistributedNotificationCenter.default().removeObserver(activationObserver) }
+    for monitor in commandPaletteHotkeyMonitors { NSEvent.removeMonitor(monitor) }
+    commandPaletteHotkeyMonitors.removeAll()
   }
 
   // 菜单栏常驻应用：插件管理/设置等窗口只是临时面板，关掉最后一个
@@ -438,7 +485,8 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     guard let platform else { return .terminateNow }
     terminationBarrier.begin(shutdown: {
-      _ = await platform.host.shutdown(deadlineMilliseconds: ProductionPluginPlatform.shutdownDeadlineMilliseconds)
+      // 先停 MCP 网关 → 宿主优雅停机 → 关闭共享 Extension Host（见平台 shutdown）。
+      await platform.shutdown()
     }, reply: {
       self.platform = nil
       sender.reply(toApplicationShouldTerminate: true)

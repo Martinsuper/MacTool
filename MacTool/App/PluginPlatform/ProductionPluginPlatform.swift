@@ -180,7 +180,7 @@ final class ProductionPluginPlatformDiagnosticsSink: PluginPlatformDiagnosticsSi
             return
         }
         let boundary: FaultBoundary =
-            event.executionKind == "process"
+            event.executionKind == "process" || event.executionKind == "extensionHost"
                 ? .externalProcess
                 : .nativeInProcess
         let method = "plugin.platform.\(event.stage.rawValue)"
@@ -241,6 +241,8 @@ final class ProductionPluginPlatform {
     let operationClock: any OperationClock
     let updateTransaction: PluginUpdateTransaction
     let settingsStore: PluginSettingsStore
+    /// 共享 Extension Host 宿主装配（监管器/能力全链/UI 四件套/MCP 网关）。
+    let extensionHostComposition: ExtensionHostComposition
 
     private init(
         host: PluginPlatformHost,
@@ -251,7 +253,8 @@ final class ProductionPluginPlatform {
         pluginActivator: any PluginPlatformActivator,
         operationClock: any OperationClock,
         updateTransaction: PluginUpdateTransaction,
-        settingsStore: PluginSettingsStore
+        settingsStore: PluginSettingsStore,
+        extensionHostComposition: ExtensionHostComposition
     ) {
         self.host = host
         self.platformDirectory = platformDirectory
@@ -262,6 +265,7 @@ final class ProductionPluginPlatform {
         self.operationClock = operationClock
         self.updateTransaction = updateTransaction
         self.settingsStore = settingsStore
+        self.extensionHostComposition = extensionHostComposition
     }
 
     /// 发布者公钥（十六进制 Ed25519 原始公钥）来源：宿主 Info.plist
@@ -298,7 +302,16 @@ final class ProductionPluginPlatform {
     /// baseDirectory 缺省真实 Application Support（生产口径）；
     /// UI 测试缝传入临时目录，全部持久化后果隔离在该目录内。
     @MainActor
-    static func makeIfAvailable(baseDirectory: URL? = nil) -> ProductionPluginPlatform? {
+    static func makeIfAvailable(
+        baseDirectory: URL? = nil,
+        hostScriptPath: String? = nil,
+        nodeExecutableURL: URL? = nil,
+        mcpSocketPath: String? = nil,
+        clipboardAdapter: (any ClipboardPasteboardAdapter)? = nil,
+        permissionPolicy: (any SystemPermissionPolicy)? = nil,
+        startBackgroundServices: Bool = false,
+        presentsPanels: Bool = true
+    ) -> ProductionPluginPlatform? {
         do {
             let baseDirectory = try baseDirectory ?? FileManager.default.url(
                 for: .applicationSupportDirectory,
@@ -322,7 +335,15 @@ final class ProductionPluginPlatform {
                 catalog: catalog,
                 platformDirectory: platformDirectory,
                 operationClock: clock,
-                managementStore: store
+                managementStore: store,
+                extensionHostOptions: ExtensionHostComposition.Options(
+                    hostScriptPath: hostScriptPath,
+                    nodeExecutableURL: nodeExecutableURL,
+                    clipboardAdapter: clipboardAdapter,
+                    permissionPolicy: permissionPolicy,
+                    mcpSocketPath: mcpSocketPath,
+                    presentsPanels: presentsPanels
+                )
             )
             let signatureVerifier = Self.makeSignatureVerifier()
             let signingEnforced = signatureVerifier is Ed25519PackageSignatureVerifier
@@ -347,7 +368,15 @@ final class ProductionPluginPlatform {
                 try await host.activatePlugin(pluginID: pluginID)
             }
             activator.workflowNodeExecutor = HostWorkflowNodeExecutor(host: host, catalog: catalog)
-            return ProductionPluginPlatform(
+            // MCP/命令面板/WebView 的命令执行统一经宿主入口（激活编排与门禁不绕行）。
+            activator.extensionHostComposition.commandExecutor = { [weak host] pluginID, commandID, input in
+                guard let host else { throw PluginError.invalidState("宿主已释放") }
+                _ = pluginID
+                return try await host.invokeCommand(
+                    commandID: commandID, input: input,
+                    options: CallOptions(requestedTotalBudgetMs: 30_000))
+            }
+            let result = ProductionPluginPlatform(
                 host: host,
                 platformDirectory: platformDirectory,
                 catalog: catalog,
@@ -356,13 +385,31 @@ final class ProductionPluginPlatform {
                 pluginActivator: activator,
                 operationClock: clock,
                 updateTransaction: updates,
-                settingsStore: activator.settingsStore
+                settingsStore: activator.settingsStore,
+                extensionHostComposition: activator.extensionHostComposition
             )
+            if startBackgroundServices {
+                result.extensionHostComposition.startRuntimeServicesIfNeeded()
+            }
+            return result
         } catch {
             // 组装失败只记脱敏一行（不回显路径/凭据/异常细节）。
             NSLog("MacTool plugin platform assembly unavailable")
             return nil
         }
+    }
+
+    /// 幂等启动后台运行时服务（MCP 网关监听；装配层委托）。
+    func startRuntimeServicesIfNeeded() {
+        extensionHostComposition.startRuntimeServicesIfNeeded()
+    }
+
+    /// 有界优雅停机：先停 MCP 网关，再停宿主（插件优雅停用），最后关闭共享
+    /// Extension Host 监管器并收尾宿主 UI（MCP 停机幂等）。
+    func shutdown() async {
+        extensionHostComposition.mcpServer.stop()
+        _ = await host.shutdown(deadlineMilliseconds: Self.shutdownDeadlineMilliseconds)
+        await extensionHostComposition.shutdown()
     }
 
     /// 管理页处理装配工厂（T42 增量）：以既有对象图（目录、同一

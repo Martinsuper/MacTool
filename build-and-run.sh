@@ -51,6 +51,20 @@ if ! command -v xcodegen >/dev/null 2>&1; then
   brew install xcodegen
 fi
 
+# ---- 1b. Extension Host 构建（生成共享 dist/host.mjs 供资源打包） ----------
+EXT_HOST_DIR="Runtime/ExtensionHost"
+if [ -f "$EXT_HOST_DIR/package.json" ] && command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then
+  step "构建 Extension Host (npm run build)"
+  if [ ! -d "$EXT_HOST_DIR/node_modules" ]; then
+    if [ -f "$EXT_HOST_DIR/package-lock.json" ]; then
+      (cd "$EXT_HOST_DIR" && npm ci)
+    else
+      (cd "$EXT_HOST_DIR" && npm install --no-package-lock)
+    fi
+  fi
+  (cd "$EXT_HOST_DIR" && npm run build)
+fi
+
 # ---- 2. 生成工程 ----------------------------------------------------------
 step "生成 Xcode 工程 (project.yml)"
 xcodegen generate --spec project.yml

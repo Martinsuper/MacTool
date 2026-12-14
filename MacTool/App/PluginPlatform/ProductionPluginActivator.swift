@@ -37,6 +37,8 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
     private let operationClock: any OperationClock
     private let servicesBox: ProductionServiceRegistryBox
     private let managementStore: PluginManagementStore
+    /// 共享 Extension Host 宿主装配（唯一监管器；供平台持有与热重载入口）。
+    let extensionHostComposition: ExtensionHostComposition
     let settingsStore: PluginSettingsStore
     var activateThroughHost: (@Sendable (PluginID) async throws -> Void)?
     var workflowNodeExecutor: (any WorkflowNodeExecuting)?
@@ -49,6 +51,7 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
         operationClock: any OperationClock,
         managementStore: PluginManagementStore,
         processEnvironment: [String: String] = [:],
+        extensionHostOptions: ExtensionHostComposition.Options = ExtensionHostComposition.Options(),
         makeNativeInstance: @escaping @MainActor @Sendable (PluginManifest) throws -> NativePluginInstance = { manifest in
             throw PluginError.invalidState("未注册原生插件：\(manifest.id.rawValue)")
         }
@@ -81,18 +84,53 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
             catalog: catalog, lifecycle: nativeManager, coordinator: operations,
             sessionID: sessionID, settings: settingsStore
         )
+        let composition = try ExtensionHostComposition(
+            catalog: catalog, platformDirectory: platformDirectory, managementStore: managementStore,
+            operations: operations, sessionID: sessionID, options: extensionHostOptions)
+        self.extensionHostComposition = composition
         self.externalCoordinator = ExternalPluginLifecycleCoordinator(
             catalog: catalog,
             operations: operations,
             makeSession: { pluginID in
-                let session = try await ProductionExternalSessionFactory.makeSession(
-                    pluginID: pluginID, catalog: catalog, platformDirectory: platformDirectory, additionalEnvironment: processEnvironment)
+                guard let manifest = catalog.manifest(for: pluginID) else {
+                    throw PluginError.invalidState("插件未在目录登记：\(pluginID.rawValue)")
+                }
+                let session: any ExternalPluginSessionProtocol
+                let isExtensionHost: Bool
+                switch manifest.execution {
+                case .extensionHost:
+                    session = try await composition.makeExtensionHostSession(pluginID: pluginID)
+                    isExtensionHost = true
+                case .process:
+                    session = try await ProductionExternalSessionFactory.makeSession(
+                        pluginID: pluginID, catalog: catalog, platformDirectory: platformDirectory,
+                        sessionID: sessionID, additionalEnvironment: processEnvironment)
+                    isExtensionHost = false
+                default:
+                    throw PluginError.invalidState("非外部插件不应建立外部会话：\(pluginID.rawValue)")
+                }
+                // 全部外部会话共用设置桥 + 能力桥（capability.request 经授权路由执行）。
+                let capabilityBridge = await composition.capabilityBridge
+                let handler = capabilityBridge.makeHandler(for: pluginID, sessionID: sessionID)
                 let bridge = ExternalSettingsInboundBridge(pluginID: pluginID, store: settingsStore,
-                    routeOwner: { route in await settingsStore.pluginID(for: route) })
+                    routeOwner: { route in await settingsStore.pluginID(for: route) },
+                    capabilityHandler: handler)
                 await bridge.registerHandlers(on: session)
+                if isExtensionHost {
+                    await session.setInboundRequestHandler("ui.view.update") { [weak composition] payload in
+                        guard let composition else {
+                            throw PluginError.dependencyUnavailable("宿主 Extension Host 装配已释放")
+                        }
+                        return try await composition.handleInboundUIUpdate(payload, pluginID: pluginID)
+                    }
+                }
                 return session
             }
         )
+        let coordinatorRef = self.externalCoordinator
+        composition.currentGenerationProvider = { [weak coordinatorRef] pluginID in
+            coordinatorRef?.generation(for: pluginID)?.token
+        }
         self.externalRouter = ExternalCommandRouter(
             catalog: catalog, lifecycle: externalCoordinator, coordinator: operations
         )
@@ -126,6 +164,12 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
             },
             accountPolicy: ProductionServiceAccountPolicy(catalog: catalog, store: managementStore)
         ))
+        // 命令执行器兜底（平台创建宿主后将覆盖为 host.invokeCommand 入口）。
+        composition.commandExecutor = { [weak self] pluginID, commandID, input in
+            guard let self else { throw PluginError.invalidState("宿主已释放") }
+            return try await self.executeCommand(pluginID: pluginID, commandID: commandID, input: input,
+                options: CallOptions(requestedTotalBudgetMs: 30_000))
+        }
     }
 
     func executeCommand(pluginID: PluginID, commandID: CommandID) async throws {
@@ -155,10 +199,8 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
         switch manifest.execution {
         case .inProcess:
             call = try nativeRouter.dispatch(commandID: commandID, input: input, options: options)
-        case .process:
+        case .process, .extensionHost:
             call = try externalRouter.dispatch(commandID: commandID, input: input, options: options)
-        case .extensionHost:
-            throw PluginError.invalidState("ExtensionHost 尚未装配")
         case .declarative:
             guard let definition = workflows[pluginID], let nodeExecutor = workflowNodeExecutor else {
                 throw PluginError.invalidState("工作流尚未激活")
@@ -215,15 +257,18 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
                 _ = try await nativeManager.enable(pluginID: pluginID)
             }
             _ = try await nativeManager.activateIfNeeded(pluginID: pluginID)
-        case .process:
+        case .process, .extensionHost:
             try await externalCoordinator.enable(pluginID: pluginID)
-            _ = try await externalCoordinator.activateIfNeeded(pluginID: pluginID)
+            let lease = try await externalCoordinator.activateIfNeeded(pluginID: pluginID)
+            if case .extensionHost = manifest.execution {
+                extensionHostComposition.noteActiveGeneration(
+                    pluginID: pluginID, generation: lease.generation.token)
+                extensionHostComposition.refreshCommandPalette()
+            }
             guard let health = await externalCoordinator.healthCheck(pluginID: pluginID), health.state == .active else {
                 try? await externalCoordinator.deactivate(pluginID: pluginID, reason: .update)
                 throw PluginError.dependencyUnavailable("插件启动后的健康检查失败")
             }
-        case .extensionHost:
-            throw PluginError.invalidState("ExtensionHost 尚未装配")
         case .declarative(let execution):
             if let inline = execution.workflowInline {
                 workflows[pluginID] = inline
@@ -248,12 +293,13 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
         case .inProcess:
             let stopped = try await nativeManager.deactivate(pluginID: pluginID, reason: reason)
             guard !stopped.isQuarantined else { throw PluginError.invalidState("原生插件清理残留，需要重启") }
-        case .process:
+        case .process, .extensionHost:
             _ = try await externalCoordinator.deactivate(
                 pluginID: pluginID, reason: reason
             )
-        case .extensionHost:
-            throw PluginError.invalidState("ExtensionHost 尚未装配")
+            if case .extensionHost = manifest.execution {
+                extensionHostComposition.noteSessionEnded(pluginID: pluginID)
+            }
         case .declarative:
             workflows.removeValue(forKey: pluginID)
         }
@@ -271,6 +317,7 @@ private enum ProductionExternalSessionFactory {
         pluginID: PluginID,
         catalog: PluginCatalog,
         platformDirectory: URL,
+        sessionID: SessionID,
         additionalEnvironment: [String: String] = [:]
     ) async throws -> any ExternalPluginSessionProtocol {
         guard let manifest = catalog.manifest(for: pluginID) else {
@@ -323,8 +370,6 @@ private enum ProductionExternalSessionFactory {
         let launch = try await FoundationProcessLauncher().launch(
             spec, stderrSink: { data in stderrBuffer.append(data) }
         )
-        let sessionID = try SessionID("session-\(UUID().uuidString)")
-
         // 断线广播盒：传输包装先于适配器构造，经盒解耦断线通知。
         final class AdapterBox: @unchecked Sendable {
             weak var adapter: ProductionExternalSessionAdapter?
