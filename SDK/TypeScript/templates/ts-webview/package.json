@@ -1,0 +1,23 @@
+{
+  "name": "com.example.mactool-ts-webview-template",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "MacTool TypeScript + 托管 WebView 模板：后端命令 + Vite 前端。",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.mjs && vite build",
+    "typecheck": "tsc --noEmit",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@mactool/sdk": "file:../../sdk"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.5.0",
+    "vite": "^6.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
