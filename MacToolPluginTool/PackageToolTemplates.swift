@@ -19,6 +19,9 @@ extension PackageTool {
     private static let swiftProcessTemplateVersion = "0.1.0"
     private static let swiftProcessTemplateExecutable = "ExampleProcessPlugin.app/Contents/MacOS/ExampleProcessPlugin"
     private static let swiftProcessTemplateMenuLocation = "native-example"
+    private static let tsTemplateID = "com.example.ts-template"
+    private static let tsWebviewTemplateID = "com.example.ts-webview-template"
+    private static let tsTemplateVersion = "0.1.0"
 
     /// 模板 JSON 转文本：编码器产出必为 UTF-8，解码失败返回空串兜底。
     private static func utf8Text(_ data: Data) -> String {
@@ -57,6 +60,10 @@ extension PackageTool {
                 "Sources/Runner/ExampleMain.swift": swiftProcessTemplateRunnerSource(),
                 "Sources/Runtime/ExampleInstance.swift": swiftProcessTemplateInstanceSource()
             ]
+        case .ts:
+            return try tsTemplateFiles(webview: false)
+        case .tsWebview:
+            return try tsTemplateFiles(webview: true)
         }
     }
 
@@ -594,6 +601,255 @@ extension PackageTool {
 
         在 staging 目录执行 validate 校验清单与入口，package 打包到输出
         目录，verify 核验打包结果。
+        """
+    }
+
+    // MARK: TypeScript 模板（extensionHost）
+
+    /// `@mactool/sdk` 版本范围：由 PackageToolVersionLock 协议主版本派生。
+    private static var tsSDKVersionRange: String {
+        "^\(PackageToolVersionLock.protocolVersion.major).0.0"
+    }
+
+    private static func tsTemplateFiles(webview: Bool) throws -> [String: String] {
+        let pluginID = webview ? tsWebviewTemplateID : tsTemplateID
+        var files: [String: String] = [
+            "manifest.json": utf8Text(try manifestJSONData(tsTemplateManifest(pluginID: pluginID, webview: webview))),
+            "plugin.lock": lockFileText(),
+            "README.md": tsTemplateReadme(webview: webview),
+            "package.json": utf8Text(try manifestJSONData(tsPackageJSON(pluginID: pluginID, webview: webview))),
+            "tsconfig.json": utf8Text(try manifestJSONData(tsconfigJSONValue(webview: webview))),
+            "src/index.ts": tsTemplateSource(pluginID: pluginID)
+        ]
+        if webview {
+            files["vite.config.ts"] = tsWebviewViteConfig()
+            files["web/index.html"] = tsWebviewHTML()
+            files["web/main.ts"] = tsWebviewMainSource(pluginID: pluginID)
+        }
+        return files
+    }
+
+    private static func tsTemplateManifest(pluginID: String, webview: Bool) -> JSONValue {
+        let commandRun = commandContribution(id: "\(pluginID).run", title: "运行示例")
+        var commands: [JSONValue] = [commandRun]
+        var execution: [String: JSONValue] = [
+            "mode": .string(PluginExecutionMode.extensionHost.rawValue),
+            "entry": .string("dist/index.mjs")
+        ]
+        var contributions: [String: JSONValue] = [:]
+        let mcpInputSchema: JSONValue = .object([
+            "type": .string("object"),
+            "additionalProperties": .bool(false),
+            "required": .array([.string("text")]),
+            "properties": .object([
+                "text": .object([
+                    "type": .string("string"),
+                    "maxLength": .number(.int(100000))
+                ])
+            ])
+        ])
+        contributions["mcpTools"] = .array([.object([
+            "name": .string("example_echo"),
+            "description": .string("回显输入文本（模板示例 MCP 工具）。"),
+            "command": .string("\(pluginID).run"),
+            "inputSchema": mcpInputSchema
+        ])])
+        if webview {
+            execution["webviewRoot"] = .string("dist/web")
+            commands.append(commandContribution(id: "\(pluginID).open", title: "打开窗口"))
+            contributions["views"] = .array([.object([
+                "id": .string("main"),
+                "title": .string("主窗口"),
+                "command": .string("\(pluginID).open"),
+                "kind": .string(ViewKind.webview.rawValue),
+                "entry": .string("index.html"),
+                "window": .object([
+                    "style": .string(ViewWindowStyle.floatingPanel.rawValue),
+                    "width": .number(.int(960)),
+                    "height": .number(.int(680)),
+                    "pinnable": .bool(true)
+                ])
+            ])])
+        }
+        contributions["commands"] = .array(commands)
+        return .object([
+            "manifestVersion": .number(.int(Int64(PackageToolVersionLock.manifestVersion))),
+            "id": .string(pluginID),
+            "name": .string(webview ? "TypeScript WebView 模板" : "TypeScript 模板"),
+            "version": .string(tsTemplateVersion),
+            "hostAPI": .string(PackageToolVersionLock.hostAPI.description),
+            "execution": .object(execution),
+            "platform": .object([
+                "os": .string("macos"),
+                "minimumVersion": .string("14.0")
+            ]),
+            "activation": .array([
+                .string(webview ? "onCommand:\(pluginID).open" : "onCommand:\(pluginID).run")
+            ]),
+            "contributions": .object(contributions)
+        ])
+    }
+
+    private static func tsPackageJSON(pluginID: String, webview: Bool) -> JSONValue {
+        let esbuildCommand = "esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.mjs"
+        let buildCommand = webview ? "\(esbuildCommand) && vite build" : esbuildCommand
+        var devDependencies: [String: JSONValue] = [
+            "esbuild": .string("^0.24.0"),
+            "typescript": .string("^5.5.0")
+        ]
+        if webview {
+            devDependencies["vite"] = .string("^5.4.0")
+        }
+        return .object([
+            "name": .string(webview ? "mactool-ts-webview-template" : "mactool-ts-template"),
+            "version": .string(tsTemplateVersion),
+            "private": .bool(true),
+            "type": .string("module"),
+            "description": .string("MacTool \(pluginID) TypeScript 插件模板"),
+            "scripts": .object([
+                "build": .string(buildCommand),
+                "dev": .string("\(esbuildCommand) --watch"),
+                "typecheck": .string("tsc --noEmit")
+            ]),
+            "dependencies": .object([
+                "@mactool/sdk": .string(tsSDKVersionRange)
+            ]),
+            "devDependencies": .object(devDependencies)
+        ])
+    }
+
+    private static func tsconfigJSONValue(webview: Bool) -> JSONValue {
+        var include: [JSONValue] = [.string("src")]
+        if webview {
+            include.append(.string("web"))
+        }
+        return .object([
+            "compilerOptions": .object([
+                "target": .string("ES2022"),
+                "module": .string("ESNext"),
+                "moduleResolution": .string("bundler"),
+                "lib": .array([.string("ES2022")]),
+                "strict": .bool(true),
+                "esModuleInterop": .bool(true),
+                "skipLibCheck": .bool(true),
+                "forceConsistentCasingInFileNames": .bool(true),
+                "declaration": .bool(false),
+                "sourceMap": .bool(true)
+            ]),
+            "include": .array(include)
+        ])
+    }
+
+    private static func tsTemplateSource(pluginID: String) -> String {
+        """
+        import { defineExtension } from "@mactool/sdk";
+
+        // TypeScript 插件模板入口（extensionHost 模式）：manifest.json 的
+        // execution.entry 指向构建产物 dist/index.mjs；本文件经 esbuild
+        // 打包（见 package.json 的 build 脚本）。
+        export default defineExtension({
+          id: "\(pluginID)",
+          version: "\(tsTemplateVersion)",
+          activate(ctx) {
+            ctx.commands.register("\(pluginID).run", async (input: { text: string }) => {
+              // 模板示例：回显输入文本；替换为真实业务逻辑（宿主能力经
+              // @mactool/sdk 按 manifest capabilities 声明申请）。
+              return { text: input.text };
+            });
+          },
+        });
+        """
+    }
+
+    private static func tsWebviewViteConfig() -> String {
+        """
+        import { defineConfig } from "vite";
+
+        // WebView 前端构建：web/ 为 Vite 根，产物输出到 dist/web（与
+        // manifest execution.webviewRoot 对齐），供宿主托管加载。
+        export default defineConfig({
+          root: "web",
+          build: {
+            outDir: "../dist/web",
+            emptyOutDir: true,
+          },
+        });
+        """
+    }
+
+    private static func tsWebviewHTML() -> String {
+        """
+        <!doctype html>
+        <html lang="zh-CN">
+          <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1" />
+            <title>MacTool TypeScript WebView 模板</title>
+          </head>
+          <body>
+            <main id="app">加载中…</main>
+            <script type="module" src="./main.ts"></script>
+          </body>
+        </html>
+        """
+    }
+
+    private static func tsWebviewMainSource(pluginID: String) -> String {
+        """
+        // WebView 前端入口：宿主在 DocumentStart 注入 window.mactool，
+        // 可调用 invoke(commandID, args) 触发插件命令、on(event, handler)
+        // 订阅宿主事件。模板仅演示一次 echo 调用与结果渲染。
+        const app = document.querySelector("#app");
+
+        async function renderExample(): Promise<void> {
+          if (!app) return;
+          const host = (window as { mactool?: { invoke: (id: string, args?: unknown) => Promise<unknown> } }).mactool;
+          if (!host) {
+            app.textContent = "宿主桥接不可用（请在 MacTool 面板中打开）";
+            return;
+          }
+          const result = await host.invoke("\(pluginID).run", { text: "hello from webview" });
+          app.textContent = JSON.stringify(result);
+        }
+
+        void renderExample();
+        """
+    }
+
+    private static func tsTemplateReadme(webview: Bool) -> String {
+        let webviewSection = webview
+            ? """
+            WebView 前端在 web/（index.html + main.ts），由 vite.config.ts
+            构建到 dist/web（manifest execution.webviewRoot）；视图贡献
+            main 以 webview 形式打开 dist/web 的 index.html。
+
+            """
+            : ""
+        let templateTitle = webview ? "TypeScript 模板（WebView）" : "TypeScript 模板"
+        let templateArgument = webview ? "ts-webview" : "ts"
+        let webviewRootNote = webview ? "、webviewRoot dist/web" : ""
+        let viteBuildNote = webview ? "，vite 产 dist/web" : ""
+        return """
+        # \(templateTitle)
+
+        由 mactool-plugin new --template \(templateArgument) 生成的
+        TypeScript 插件骨架：manifest.json 声明 extensionHost 执行方式
+        （entry dist/index.mjs\(webviewRootNote))，
+        package.json 声明 @mactool/sdk 版本与 esbuild 构建脚本
+        （版本派生自工具版本锁定），tsconfig.json 为类型检查配置，
+        src/index.ts 为插件入口。
+
+        \(webviewSection)## 构建与打包
+
+            npm install
+            npm run build   # esbuild 产 dist/index.mjs\(viteBuildNote)
+            mactool-plugin validate .
+            mactool-plugin package . ../\(templateArgument).mactool-plugin
+            mactool-plugin verify ../\(templateArgument).mactool-plugin
+
+        package 对 extensionHost 插件自动标记 noarch。开发迭代可用
+        `mactool-plugin dev .` 监听构建产物变更并触发重载会话，也可用
+        `mactool-plugin install <包> --data-dir <目录> --dev` 覆盖安装。
         """
     }
 
