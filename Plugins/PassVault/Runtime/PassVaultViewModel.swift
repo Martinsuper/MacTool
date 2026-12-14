@@ -580,14 +580,15 @@ final class PassVaultViewModel: ObservableObject {
         }
     }
 
-    /// 新增条目；tags 由逗号文本拆分，fields 由 (名, 值) 构造（空名行丢弃）。
+    /// 新增条目；tags 由逗号文本拆分，fields 由 (名, 值) 构造（空名或空值行丢弃，
+    /// 因此密码留空即建无字段条目，不落空密码行）。
     func addItem(title: String, username: String?, url: String?, notes: String?,
                  tagsText: String, fields: [(name: String, value: String)]) async {
         busy = true
         defer { busy = false }
         let fieldValues: [JSONValue] = fields.compactMap { field in
             let name = field.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !name.isEmpty else { return nil }
+            guard !name.isEmpty, !field.value.isEmpty else { return nil }
             return JSONValue.object(["name": .string(name), "value": .string(field.value)])
         }
         let params: JSONValue = .object([
