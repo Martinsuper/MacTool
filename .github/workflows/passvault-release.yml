@@ -1,0 +1,81 @@
+name: PassVault plugin release
+
+on:
+  push:
+    tags: ["passvault-v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. passvault-v1.0.17
+        required: true
+        type: string
+      passvault_ref:
+        description: Martinsuper/passvault ref to build from
+        required: false
+        default: main
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+  PASSVAULT_REF: ${{ inputs.passvault_ref || 'main' }}
+
+jobs:
+  release:
+    runs-on: macos-26
+    environment: production
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      # Rust 核心在独立仓库，签出到工作区子目录并经 PASSVAULT_DIR 注入构建脚本。
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: Martinsuper/passvault
+          ref: ${{ env.PASSVAULT_REF }}
+          path: passvault
+          token: ${{ secrets.PASSVAULT_REPO_TOKEN }}
+
+      - name: Verify plugin version matches tag
+        run: |
+          set -euo pipefail
+          version="$(sed -nE 's/.*public static let version = "([^"]+)".*/\1/p' Plugins/PassVault/Contracts/PassVaultCatalog.swift | head -n 1)"
+          if [ -z "$version" ]; then
+            echo "::error::Cannot read PassVault plugin version" >&2
+            exit 1
+          fi
+          if [ "$RELEASE_TAG" != "passvault-v$version" ]; then
+            echo "::error::Tag $RELEASE_TAG does not match plugin version $version" >&2
+            exit 1
+          fi
+          echo "PLUGIN_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build universal signed plugin
+        env:
+          MACTOOL_PLUGIN_SIGNING_KEY_HEX: ${{ secrets.MACTOOL_PLUGIN_SIGNING_KEY_HEX }}
+          MACTOOL_PLUGIN_PUBLIC_KEY_HEX: ${{ secrets.MACTOOL_PLUGIN_PUBLIC_KEY_HEX }}
+          PASSVAULT_DIR: ${{ github.workspace }}/passvault
+          MACTOOL_PASSVAULT_DERIVED_DATA: ${{ runner.temp }}/PassVaultPlugin
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null || brew install xcodegen
+          if command -v rustup >/dev/null 2>&1; then rustup target add aarch64-apple-darwin x86_64-apple-darwin; fi
+          Scripts/build-passvault-plugin.sh --release --output dist/passvault-release \
+            || { echo "--- dist/passvault-release/build.log (tail) ---"; tail -120 dist/passvault-release/build.log; exit 1; }
+          (cd dist/passvault-release && shasum -a 256 passvault.mactool-plugin.zip > "PassVaultPlugin-${PLUGIN_VERSION}-SHA256SUMS.txt")
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          options=(--verify-tag --generate-notes)
+          notes="docs/releases/${RELEASE_TAG}.md"
+          if [ -f "$notes" ]; then options+=(--notes-file "$notes"); fi
+          gh release create "$RELEASE_TAG" "${options[@]}" \
+            dist/passvault-release/passvault.mactool-plugin.zip \
+            dist/passvault-release/PassVaultPlugin-*-SHA256SUMS.txt

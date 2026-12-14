@@ -64,6 +64,10 @@ jobs:
           brew install xcodegen
           xcodegen generate --spec project.yml
           MACTOOL_PLUGIN_DERIVED_DATA="$RUNNER_TEMP/MacToolNativePlugins" Scripts/build-native-plugins.sh --release || { echo "--- dist/native-plugins/build.log (tail) ---"; tail -120 dist/native-plugins/build.log; exit 1; }
+          # MarkReview 为独立 Swift 进程插件：前端 vite 产物 + 宿主同款签名密钥。
+          MACTOOL_MARKREVIEW_DERIVED_DATA="$RUNNER_TEMP/MarkReviewPlugin" \
+            Scripts/build-markreview-plugin.sh --release || { echo "--- dist/markreview-plugin/build.log (tail) ---"; tail -120 dist/markreview-plugin/build.log; exit 1; }
+          (cd dist/markreview-plugin && shasum -a 256 markreview.mactool-plugin.zip > MarkReview-plugin-SHA256SUMS.txt)
           TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PRODUCTS="$RUNNER_TEMP/MacToolNativePlugins/Build/Products/Release" \
           TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PACKAGES="$GITHUB_WORKSPACE/dist/native-plugins" \
           xcodebuild -project MacTool.xcodeproj -scheme MacTool \
@@ -130,6 +134,8 @@ jobs:
             MacTool-*-SHA256SUMS.txt
             dist/native-plugins/*.mactool-plugin.zip
             dist/native-plugins/MacTool-native-plugins-SHA256SUMS.txt
+            dist/markreview-plugin/*.mactool-plugin.zip
+            dist/markreview-plugin/MarkReview-plugin-SHA256SUMS.txt
 
       - name: Create draft for installation and upgrade verification
         env:
@@ -147,4 +153,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "${options[@]}" \
             MacTool-*.dmg MacTool-*.zip MacTool-*-SHA256SUMS.txt \
             dist/native-plugins/*.mactool-plugin.zip dist/native-plugins/MacTool-native-plugins-SHA256SUMS.txt \
+            dist/markreview-plugin/markreview.mactool-plugin.zip dist/markreview-plugin/MarkReview-plugin-SHA256SUMS.txt \
             docs/INSTALL.txt docs/INSTALL-AD-HOC.txt docs/native-feature-plugins.md
