@@ -142,6 +142,10 @@ public enum PackageToolTemplate: String, Sendable, CaseIterable {
     case declarative
     /// Swift 进程模板：process 模式独立 App 骨架（Runner/Contracts/Runtime）。
     case swiftProcess = "swift-process"
+    /// TypeScript 模板：extensionHost 模式 Node/ESM 插件骨架。
+    case ts
+    /// TypeScript WebView 模板：extensionHost + 托管 WebView 前端骨架。
+    case tsWebview = "ts-webview"
 }
 
 /// 解析后的子命令（参数解析纯函数，全部可由测试直接调用）。
@@ -154,9 +158,13 @@ public enum PackageToolCommand: Equatable, Sendable {
     case package(sourceDirectory: String, outputDirectory: String, architecture: String?)
     /// `verify <dir>`。
     case verify(directory: String)
-    /// `install <packageDir|zip> --data-dir <dir> [--trust-development]`（MECH-9）。
-    case install(package: String, dataDirectory: String, trustDevelopment: Bool)
-    /// `new <outDir> --template swift|declarative|swift-process`。
+    /// `install <packageDir|zip> --data-dir <dir> [--trust-development] [--dev]`
+    /// （MECH-9；`--dev` 等价 `--trust-development` 且允许覆盖同版本目录，
+    /// 缺省 false 保持既有三参数构造与相等语义向后兼容）。
+    case install(package: String, dataDirectory: String, trustDevelopment: Bool, dev: Bool = false)
+    /// `mcp [--socket <path>]`（统一 MCP 网关 stdio 代理，缺省默认 socket）。
+    case mcp(socketPath: String?)
+    /// `new <outDir> --template swift|declarative|swift-process|ts|ts-webview`。
     case create(template: PackageToolTemplate, outputDirectory: String)
     /// `dev <dir>`（T37 开发调试会话：监听变更重载，信号退出）。
     case dev(directory: String)

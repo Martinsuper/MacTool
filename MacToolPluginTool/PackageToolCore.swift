@@ -43,10 +43,11 @@ public struct PackageTool: Sendable {
     public static let usageText = """
     用法：mactool-plugin <子命令> ...
       validate <dir>                            校验插件清单与执行入口
-      package <srcDir> <outDir> [--arch <a|macos-universal>]    校验并打包（输出目录须不存在或为空）
+      package <srcDir> <outDir> [--arch <a|macos-universal>]    校验并打包（输出目录须不存在或为空；extensionHost 缺省 noarch）
       verify <dir>                              按完整性清单核验包
-      install <pkg|zip> --data-dir <dir> [--trust-development]    安装插件包到数据目录（不创建 current 软链，由宿主启动时对齐；开发未签名包需 --trust-development）
-      new <outDir> --template swift|declarative|swift-process 生成模板（输出目录须不存在或为空）
+      install <pkg|zip> --data-dir <dir> [--trust-development] [--dev]    安装插件包到数据目录（不创建 current 软链，由宿主启动时对齐；开发未签名包需 --trust-development；--dev 等价于 --trust-development 且允许覆盖同版本已存在目录）
+      new <outDir> --template swift|declarative|swift-process|ts|ts-webview 生成模板（输出目录须不存在或为空）
+      mcp [--socket <path>]                     MCP stdio 代理（逐行转发至统一 MCP 网关 Unix Socket，缺省 MacTool-Data/mcp.sock）
       dev <dir>                                 开发调试会话（监听变更重载，SIGINT/SIGTERM 停会话退出）
       test [--mode native|external|all]         合规测试（缺省 all；原生与外部同语义）
       --help | help                             显示本帮助
@@ -119,6 +120,8 @@ public struct PackageTool: Sendable {
             return try parsePackageArguments(rest)
         case "new":
             return try parseNewArguments(rest)
+        case "mcp":
+            return try parseMCPArguments(rest)
         case "test":
             return try parseTestArguments(rest)
         case "compliance-fixture":
@@ -179,6 +182,7 @@ public struct PackageTool: Sendable {
         var positionals: [String] = []
         var dataDirectory: String?
         var trustDevelopment = false
+        var dev = false
         var index = 0
         while index < rest.count {
             let argument = rest[index]
@@ -208,6 +212,12 @@ public struct PackageTool: Sendable {
                 }
                 trustDevelopment = true
                 index += 1
+            } else if argument == "--dev" {
+                guard !dev else {
+                    throw PackageToolError.argumentError("--dev 参数重复")
+                }
+                dev = true
+                index += 1
             } else if argument.hasPrefix("-") {
                 throw PackageToolError.argumentError("install 含未知参数")
             } else {
@@ -222,7 +232,8 @@ public struct PackageTool: Sendable {
             throw PackageToolError.argumentError("install 缺少 --data-dir 参数")
         }
         return .install(
-            package: positionals[0], dataDirectory: dataDirectory, trustDevelopment: trustDevelopment
+            package: positionals[0], dataDirectory: dataDirectory,
+            trustDevelopment: trustDevelopment, dev: dev
         )
     }
 
@@ -337,18 +348,23 @@ public struct PackageTool: Sendable {
             let report = try verifyPackage(at: Self.absoluteURL(for: directory))
             return "verify: ok \(report.pluginID.rawValue)@\(report.packageVersion.description) "
                 + "files=\(report.fileCount) signature=\(report.signatureStatus.displayName)"
-        case .install(let package, let dataDirectory, let trustDevelopment):
+        case .install(let package, let dataDirectory, let trustDevelopment, let dev):
             let result = try installPackage(
                 at: Self.absoluteURL(for: package),
                 dataDirectory: Self.absoluteURL(for: dataDirectory),
-                trustDevelopment: trustDevelopment
+                trustDevelopment: trustDevelopment || dev,
+                dev: dev
             )
             return "install: ok \(result.pluginID)@\(result.version) -> \(result.destinationRelativePath)"
+        case .mcp(let socketPath):
+            // MCP 代理会话永不返回到摘要打印：runCLI 在转发结束后直接退出进程，
+            // 保证 main 的 print(summary) 不污染 stdout 的纯净 JSON-RPC 行。
+            MCPProxyCLI.runCLI(socketPath: socketPath)
         case .create(let template, let output):
             let result = try createTemplate(at: Self.absoluteURL(for: output), template: template)
             return "new: ok template=\(result.template.rawValue) files=\(result.files.joined(separator: ","))"
         case .dev(let directory):
-            return try runDevSession(directory: Self.absoluteURL(for: directory))
+            return try runDevCommand(directory: Self.absoluteURL(for: directory))
         case .test(let mode):
             return try runComplianceTestCommand(mode: mode)
         case .complianceFixture:
