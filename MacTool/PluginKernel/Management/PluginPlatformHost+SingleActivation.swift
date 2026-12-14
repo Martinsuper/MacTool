@@ -312,6 +312,7 @@ extension PluginPlatformHost {
         case .inProcess: return "inProcess"
         case .process: return "process"
         case .declarative: return "declarative"
+        case .extensionHost: return "extensionHost"
         }
     }
 

@@ -126,14 +126,16 @@ private enum ManifestSchemaJSON {
     static let execution: JSONValue = SchemaBuilder.objectSchema(
         required: ["mode"],
         properties: [
-            ("mode", SchemaBuilder.enumSchema(["inProcess", "process", "declarative"])),
+            ("mode", SchemaBuilder.enumSchema(["inProcess", "process", "declarative", "extensionHost"])),
             ("module", SchemaBuilder.stringSchema(maxLength: 128)),
             ("entrySymbol", SchemaBuilder.stringSchema(maxLength: 256)),
             ("protocolVersion", SchemaBuilder.integerSchema(minimum: 1)),
             // 入口映射键为平台/架构标识；值类型与路径约束由语义校验承担。
             ("entrypoints", SchemaBuilder.objectSchema(additionalProperties: true)),
             ("workflowPath", SchemaBuilder.stringSchema(maxLength: 512)),
-            ("workflowInline", SchemaBuilder.objectSchema(additionalProperties: true))
+            ("workflowInline", SchemaBuilder.objectSchema(additionalProperties: true)),
+            ("entry", SchemaBuilder.stringSchema(maxLength: 512)),
+            ("webviewRoot", SchemaBuilder.stringSchema(maxLength: 512))
         ]
     )
 
@@ -184,7 +186,10 @@ private enum ManifestSchemaJSON {
             ("commands", SchemaBuilder.arrayOf(command, maxItems: 256)),
             ("menus", SchemaBuilder.arrayOf(menu, maxItems: 256)),
             ("settings", SchemaBuilder.arrayOf(setting, maxItems: 128)),
-            ("workflows", SchemaBuilder.arrayOf(workflow, maxItems: 128))
+            ("workflows", SchemaBuilder.arrayOf(workflow, maxItems: 128)),
+            ("hotkeys", SchemaBuilder.arrayOf(hotkey, maxItems: 64)),
+            ("views", SchemaBuilder.arrayOf(view, maxItems: 64)),
+            ("mcpTools", SchemaBuilder.arrayOf(mcpTool, maxItems: 128))
         ]
     )
 
@@ -198,7 +203,49 @@ private enum ManifestSchemaJSON {
             ("outputSchema", SchemaBuilder.objectSchema(additionalProperties: true)),
             ("effect", SchemaBuilder.enumSchema(["pure", "localMutation", "remoteMutation"])),
             ("timeoutMs", SchemaBuilder.integerSchema(minimum: 1)),
-            ("maxConcurrency", SchemaBuilder.integerSchema(minimum: 1))
+            ("maxConcurrency", SchemaBuilder.integerSchema(minimum: 1)),
+            ("mode", SchemaBuilder.enumSchema(["noView", "view", "menuBar"])),
+            ("subtitle", SchemaBuilder.stringSchema(maxLength: 128)),
+            ("keywords", SchemaBuilder.arrayOf(SchemaBuilder.stringSchema(maxLength: 64), maxItems: 16))
+        ]
+    )
+
+    static let hotkey: JSONValue = SchemaBuilder.objectSchema(
+        required: ["command", "defaultShortcut"],
+        properties: [
+            ("command", SchemaBuilder.stringSchema(maxLength: 128)),
+            ("defaultShortcut", SchemaBuilder.stringSchema(maxLength: 64))
+        ]
+    )
+
+    static let viewWindow: JSONValue = SchemaBuilder.objectSchema(
+        properties: [
+            ("style", SchemaBuilder.enumSchema(["standard", "floatingPanel"])),
+            ("width", SchemaBuilder.integerSchema(minimum: 200)),
+            ("height", SchemaBuilder.integerSchema(minimum: 160)),
+            ("pinnable", SchemaBuilder.object([("type", SchemaBuilder.string("boolean"))]))
+        ]
+    )
+
+    static let view: JSONValue = SchemaBuilder.objectSchema(
+        required: ["id", "title", "command", "kind"],
+        properties: [
+            ("id", SchemaBuilder.stringSchema(maxLength: 64)),
+            ("title", SchemaBuilder.stringSchema(maxLength: 128)),
+            ("command", SchemaBuilder.stringSchema(maxLength: 128)),
+            ("kind", SchemaBuilder.enumSchema(["declarative", "webview"])),
+            ("entry", SchemaBuilder.stringSchema(maxLength: 512)),
+            ("window", viewWindow)
+        ]
+    )
+
+    static let mcpTool: JSONValue = SchemaBuilder.objectSchema(
+        required: ["name", "description", "command", "inputSchema"],
+        properties: [
+            ("name", SchemaBuilder.stringSchema(maxLength: 64)),
+            ("description", SchemaBuilder.stringSchema(maxLength: 512)),
+            ("command", SchemaBuilder.stringSchema(maxLength: 128)),
+            ("inputSchema", SchemaBuilder.objectSchema(additionalProperties: true))
         ]
     )
 

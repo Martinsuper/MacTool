@@ -211,6 +211,7 @@ targets:
       - PackageToolCommandTests.swift
       - PackageToolDevSessionTests.swift
       - ComplianceRunnerTests.swift
+      - TSPluginToolTests.swift
     dependencies:
     - target: CoreTypes
     - target: ServiceContracts
@@ -282,6 +283,9 @@ targets:
     - path: MacToolPluginTool/PackageToolSupport.swift
     - path: MacToolPluginTool/PackageToolTemplates.swift
     - path: MacToolPluginTool/PackageToolTypes.swift
+    - path: MacToolPluginTool/MCPProxyCLI.swift
+    - path: MacToolPluginTool/TSPluginCLI.swift
+    - path: MacToolCoreTests/Platform/TSPluginToolTests.swift
     - path: MacToolCoreTests/Platform/PackageToolDevSessionTests.swift
     - path: MacToolPluginTool/DevSessionTypes.swift
     - path: MacToolPluginTool/DevSessionCore.swift

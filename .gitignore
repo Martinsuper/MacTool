@@ -43,3 +43,9 @@ Plugins/NativeFeatures/Generated/
 Plugins/PassVault/Lib/
 
 DerivedData-x86_64/
+
+# TypeScript / Node 插件运行时与 SDK 产物
+node_modules/
+Runtime/ExtensionHost/dist/
+SDK/TypeScript/*/dist/
+Examples/TSPlugins/*/dist/

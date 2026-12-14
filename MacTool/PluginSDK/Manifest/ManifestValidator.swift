@@ -223,6 +223,41 @@ public enum ManifestValidator {
         issues.append(contentsOf: providerConflicts(manifest))
         issues.append(contentsOf: routeConflicts(manifest))
         issues.append(contentsOf: menuConflicts(manifest))
+        issues.append(contentsOf: extendedContributionConflicts(manifest))
+        return issues
+    }
+
+    private static func extendedContributionConflicts(
+        _ manifest: PluginManifest
+    ) -> [ManifestValidationIssue] {
+        var issues: [ManifestValidationIssue] = []
+        var seenHotkeyCommands: Set<String> = []
+        for (index, hotkey) in manifest.contributions.hotkeys.enumerated()
+        where !seenHotkeyCommands.insert(hotkey.command.rawValue).inserted {
+            issues.append(ManifestValidationIssue(
+                path: JSONPath([.key("contributions"), .key("hotkeys"), .index(index), .key("command")]),
+                code: .idConflict("重复热键命令 \(hotkey.command.rawValue)"),
+                message: "同一命令重复声明热键：\(hotkey.command.rawValue)"
+            ))
+        }
+        var seenViewIDs: Set<String> = []
+        for (index, view) in manifest.contributions.views.enumerated()
+        where !seenViewIDs.insert(view.id).inserted {
+            issues.append(ManifestValidationIssue(
+                path: JSONPath([.key("contributions"), .key("views"), .index(index), .key("id")]),
+                code: .idConflict("重复视图 ID \(view.id)"),
+                message: "视图 ID 重复：\(view.id)"
+            ))
+        }
+        var seenToolNames: Set<String> = []
+        for (index, tool) in manifest.contributions.mcpTools.enumerated()
+        where !seenToolNames.insert(tool.name).inserted {
+            issues.append(ManifestValidationIssue(
+                path: JSONPath([.key("contributions"), .key("mcpTools"), .index(index), .key("name")]),
+                code: .idConflict("重复 MCP 工具名 \(tool.name)"),
+                message: "MCP 工具名重复：\(tool.name)"
+            ))
+        }
         return issues
     }
 
@@ -339,15 +374,62 @@ public enum ManifestValidator {
                 ))
             }
         }
+        issues.append(contentsOf: extendedReferenceIssues(manifest, declaredCommands: declaredCommands))
+        return issues
+    }
+
+    private static func extendedReferenceIssues(
+        _ manifest: PluginManifest, declaredCommands: Set<String>
+    ) -> [ManifestValidationIssue] {
+        var issues: [ManifestValidationIssue] = []
+        for (index, hotkey) in manifest.contributions.hotkeys.enumerated()
+        where !declaredCommands.contains(hotkey.command.rawValue) {
+            issues.append(ManifestValidationIssue(
+                path: JSONPath([.key("contributions"), .key("hotkeys"), .index(index), .key("command")]),
+                code: .invalidReference("热键引用未声明命令 \(hotkey.command.rawValue)"),
+                message: "热键引用的命令必须在本清单 commands 中声明：\(hotkey.command.rawValue)"
+            ))
+        }
+        for (index, view) in manifest.contributions.views.enumerated() {
+            if !declaredCommands.contains(view.command.rawValue) {
+                issues.append(ManifestValidationIssue(
+                    path: JSONPath([.key("contributions"), .key("views"), .index(index), .key("command")]),
+                    code: .invalidReference("视图引用未声明命令 \(view.command.rawValue)"),
+                    message: "视图引用的命令必须在本清单 commands 中声明：\(view.command.rawValue)"
+                ))
+            }
+            if view.kind == .webview {
+                if view.entry == nil {
+                    issues.append(ManifestValidationIssue(
+                        path: JSONPath([.key("contributions"), .key("views"), .index(index)]),
+                        code: .missingField("entry"),
+                        message: "webview 类型视图必须声明 entry"
+                    ))
+                }
+                if case .extensionHost(let ext) = manifest.execution, ext.webviewRoot == nil {
+                    issues.append(ManifestValidationIssue(
+                        path: JSONPath([.key("execution")]),
+                        code: .missingField("webviewRoot"),
+                        message: "声明 webview 视图时 extensionHost 必须声明 webviewRoot"
+                    ))
+                }
+            }
+        }
+        for (index, tool) in manifest.contributions.mcpTools.enumerated()
+        where !declaredCommands.contains(tool.command.rawValue) {
+            issues.append(ManifestValidationIssue(
+                path: JSONPath([.key("contributions"), .key("mcpTools"), .index(index), .key("command")]),
+                code: .invalidReference("MCP 工具引用未声明命令 \(tool.command.rawValue)"),
+                message: "MCP 工具引用的命令必须在本清单 commands 中声明：\(tool.command.rawValue)"
+            ))
+        }
         return issues
     }
 
     private static func entrypointIssues(_ manifest: PluginManifest) -> [ManifestValidationIssue] {
         var issues: [ManifestValidationIssue] = []
         switch manifest.execution {
-        case .inProcess:
-            break
-        case .process:
+        case .inProcess, .process, .extensionHost:
             break
         case .declarative(let execution):
             if let workflowPath = execution.workflowPath {

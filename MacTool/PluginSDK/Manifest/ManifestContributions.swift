@@ -17,6 +17,13 @@ import Foundation
 
 // MARK: - 命令贡献
 
+/// 命令呈现模式：用于 Command Palette 与菜单分发提示。
+public enum CommandDisplayMode: String, Sendable, Hashable, CaseIterable, Codable {
+    case noView
+    case view
+    case menuBar
+}
+
 /// 命令贡献：清单声明的可调用命令及其输入输出契约。
 public struct CommandContribution: Sendable, Hashable {
     /// 命令 ID（插件命名空间内唯一）。
@@ -33,10 +40,16 @@ public struct CommandContribution: Sendable, Hashable {
     public let timeoutMs: Int?
     /// 该命令的最大并发数。
     public let maxConcurrency: Int?
+    /// 命令呈现模式（可选）。
+    public let mode: CommandDisplayMode?
+    /// 命令副标题（可选，最长 128 码点）。
+    public let subtitle: String?
+    /// 命令检索关键词（可选，最多 16 项）。
+    public let keywords: [String]
 
     /// 由 JSONValue 解码；path 指向 commands 数组元素。
     public init(json: JSONValue, path: JSONPath) throws {
-        let object = try ManifestJSON.object(json, path: path)
+        _ = try ManifestJSON.object(json, path: path)
         let idRaw = try ManifestJSON.string(
             try ManifestJSON.require(json, "id", path: path),
             path: path.appending(key: "id")
@@ -64,21 +77,7 @@ public struct CommandContribution: Sendable, Hashable {
             try ManifestJSON.require(json, "outputSchema", path: path),
             path: path.appending(key: "outputSchema")
         )
-        if let effectValue = ManifestJSON.optional(json, "effect") {
-            let effectRaw = try ManifestJSON.string(
-                effectValue, path: path.appending(key: "effect")
-            )
-            guard let effect = EffectKind(rawValue: effectRaw) else {
-                throw ManifestValidationIssue(
-                    path: path.appending(key: "effect"),
-                    code: .invalidValue("effect 只允许 pure/localMutation/remoteMutation"),
-                    message: "未知副作用类别 \(effectRaw)"
-                )
-            }
-            self.effect = effect
-        } else {
-            self.effect = nil
-        }
+        self.effect = try Self.decodeEffect(json: json, path: path)
         if let timeoutValue = ManifestJSON.optional(json, "timeoutMs") {
             self.timeoutMs = try ManifestJSON.integer(
                 timeoutValue, path: path.appending(key: "timeoutMs")
@@ -93,6 +92,73 @@ public struct CommandContribution: Sendable, Hashable {
         } else {
             self.maxConcurrency = nil
         }
+        self.mode = try Self.decodeDisplayMode(json: json, path: path)
+        self.subtitle = try Self.decodeSubtitle(json: json, path: path)
+        self.keywords = try Self.decodeKeywords(json: json, path: path)
+    }
+
+    private static func decodeEffect(json: JSONValue, path: JSONPath) throws -> EffectKind? {
+        guard let effectValue = ManifestJSON.optional(json, "effect") else { return nil }
+        let effectRaw = try ManifestJSON.string(
+            effectValue, path: path.appending(key: "effect")
+        )
+        guard let effect = EffectKind(rawValue: effectRaw) else {
+            throw ManifestValidationIssue(
+                path: path.appending(key: "effect"),
+                code: .invalidValue("effect 只允许 pure/localMutation/remoteMutation"),
+                message: "未知副作用类别 \(effectRaw)"
+            )
+        }
+        return effect
+    }
+
+    private static func decodeDisplayMode(
+        json: JSONValue, path: JSONPath
+    ) throws -> CommandDisplayMode? {
+        guard let value = ManifestJSON.optional(json, "mode") else { return nil }
+        let raw = try ManifestJSON.string(value, path: path.appending(key: "mode"))
+        guard let mode = CommandDisplayMode(rawValue: raw) else {
+            throw ManifestValidationIssue(
+                path: path.appending(key: "mode"),
+                code: .invalidValue("command.mode 只允许 noView/view/menuBar"),
+                message: "未知命令呈现模式 \(raw)"
+            )
+        }
+        return mode
+    }
+
+    private static func decodeSubtitle(json: JSONValue, path: JSONPath) throws -> String? {
+        guard let value = ManifestJSON.optional(json, "subtitle") else { return nil }
+        let raw = try ManifestJSON.string(value, path: path.appending(key: "subtitle"))
+        guard !raw.isEmpty, raw.unicodeScalars.count <= 128 else {
+            throw ManifestValidationIssue(
+                path: path.appending(key: "subtitle"),
+                code: .invalidValue("subtitle 非空且最长 128 个码点"),
+                message: "命令副标题必须非空且最长 128 个 Unicode 码点"
+            )
+        }
+        return raw
+    }
+
+    private static func decodeKeywords(json: JSONValue, path: JSONPath) throws -> [String] {
+        guard let value = ManifestJSON.optional(json, "keywords") else { return [] }
+        let entries = try ManifestJSON.stringArray(value, path: path.appending(key: "keywords"))
+        guard entries.count <= 16 else {
+            throw ManifestValidationIssue(
+                path: path.appending(key: "keywords"),
+                code: .invalidValue("keywords 最多 16 项"),
+                message: "命令关键词最多 16 项"
+            )
+        }
+        for (index, item) in entries.enumerated()
+        where item.isEmpty || item.unicodeScalars.count > 64 {
+            throw ManifestValidationIssue(
+                path: path.appending(key: "keywords").appending(index: index),
+                code: .invalidValue("keyword 非空且最长 64 码点"),
+                message: "命令关键词必须非空且最长 64 个 Unicode 码点"
+            )
+        }
+        return entries
     }
 
     private static func parseSchema(_ json: JSONValue, path: JSONPath) throws -> JSONSchema {
@@ -118,6 +184,9 @@ public struct CommandContribution: Sendable, Hashable {
         if let effect { object["effect"] = .string(effect.rawValue) }
         if let timeoutMs { object["timeoutMs"] = .number(.int(Int64(timeoutMs))) }
         if let maxConcurrency { object["maxConcurrency"] = .number(.int(Int64(maxConcurrency))) }
+        if let mode { object["mode"] = .string(mode.rawValue) }
+        if let subtitle { object["subtitle"] = .string(subtitle) }
+        if !keywords.isEmpty { object["keywords"] = .array(keywords.map { .string($0) }) }
         return .object(object)
     }
 }
@@ -246,9 +315,327 @@ public struct WorkflowContribution: Sendable, Hashable {
     }
 }
 
+// MARK: - 热键贡献
+
+/// 热键贡献：引用本清单已声明命令与默认快捷键。
+public struct HotkeyContribution: Sendable, Hashable {
+    public let command: CommandID
+    public let defaultShortcut: String
+
+    public init(command: CommandID, defaultShortcut: String) {
+        self.command = command
+        self.defaultShortcut = defaultShortcut
+    }
+
+    public init(json: JSONValue, path: JSONPath) throws {
+        let object = try ManifestJSON.object(json, path: path)
+        let commandRaw = try ManifestJSON.string(
+            try ManifestJSON.require(object, "command", path: path),
+            path: path.appending(key: "command")
+        )
+        self.command = try ManifestJSON.namespacedID(
+            commandRaw, role: CommandIDRole.self, path: path.appending(key: "command")
+        )
+        let shortcutRaw = try ManifestJSON.string(
+            try ManifestJSON.require(object, "defaultShortcut", path: path),
+            path: path.appending(key: "defaultShortcut")
+        )
+        guard !shortcutRaw.isEmpty, shortcutRaw.unicodeScalars.count <= 64 else {
+            throw ManifestValidationIssue(
+                path: path.appending(key: "defaultShortcut"),
+                code: .invalidValue("defaultShortcut 非空且最长 64 码点"),
+                message: "默认快捷键必须非空且最长 64 个 Unicode 码点"
+            )
+        }
+        self.defaultShortcut = shortcutRaw
+    }
+
+    public var jsonRepresentation: JSONValue {
+        .object([
+            "command": .string(command.rawValue),
+            "defaultShortcut": .string(defaultShortcut)
+        ])
+    }
+}
+
+// MARK: - 视图贡献
+
+/// 视图容器类型：原生声明式交互视图或宿主托管 WebView。
+public enum ViewKind: String, Sendable, Hashable, CaseIterable, Codable {
+    case declarative
+    case webview
+}
+
+/// 托管视图窗口形态。
+public enum ViewWindowStyle: String, Sendable, Hashable, CaseIterable, Codable {
+    case standard
+    case floatingPanel
+}
+
+/// 视图窗口选项。
+public struct ViewWindowOptions: Sendable, Hashable {
+    public let style: ViewWindowStyle?
+    public let width: Int?
+    public let height: Int?
+    public let pinnable: Bool?
+
+    public init(
+        style: ViewWindowStyle? = nil,
+        width: Int? = nil,
+        height: Int? = nil,
+        pinnable: Bool? = nil
+    ) {
+        self.style = style
+        self.width = width
+        self.height = height
+        self.pinnable = pinnable
+    }
+
+    public init(json: JSONValue, path: JSONPath) throws {
+        let object = try ManifestJSON.object(json, path: path)
+        if let styleValue = object["style"] {
+            let raw = try ManifestJSON.string(styleValue, path: path.appending(key: "style"))
+            guard let parsed = ViewWindowStyle(rawValue: raw) else {
+                throw ManifestValidationIssue(
+                    path: path.appending(key: "style"),
+                    code: .invalidValue("window.style 只允许 standard/floatingPanel"),
+                    message: "未知窗口样式 \(raw)"
+                )
+            }
+            self.style = parsed
+        } else {
+            self.style = nil
+        }
+        if let widthValue = object["width"] {
+            let width = try ManifestJSON.integer(widthValue, path: path.appending(key: "width"))
+            guard (200...3840).contains(width) else {
+                throw ManifestValidationIssue(
+                    path: path.appending(key: "width"),
+                    code: .invalidValue("window.width 须在 200...3840 范围内"),
+                    message: "窗口宽度须在 200...3840 之间"
+                )
+            }
+            self.width = width
+        } else {
+            self.width = nil
+        }
+        if let heightValue = object["height"] {
+            let height = try ManifestJSON.integer(heightValue, path: path.appending(key: "height"))
+            guard (160...2160).contains(height) else {
+                throw ManifestValidationIssue(
+                    path: path.appending(key: "height"),
+                    code: .invalidValue("window.height 须在 160...2160 范围内"),
+                    message: "窗口高度须在 160...2160 之间"
+                )
+            }
+            self.height = height
+        } else {
+            self.height = nil
+        }
+        if let pinnableValue = object["pinnable"] {
+            self.pinnable = try ManifestJSON.bool(pinnableValue, path: path.appending(key: "pinnable"))
+        } else {
+            self.pinnable = nil
+        }
+    }
+
+    public var jsonRepresentation: JSONValue {
+        var object: [String: JSONValue] = [:]
+        if let style { object["style"] = .string(style.rawValue) }
+        if let width { object["width"] = .number(.int(Int64(width))) }
+        if let height { object["height"] = .number(.int(Int64(height))) }
+        if let pinnable { object["pinnable"] = .bool(pinnable) }
+        return .object(object)
+    }
+}
+
+/// 视图贡献：声明交互式原生视图或托管 WebView 面板入口。
+public struct ViewContribution: Sendable, Hashable {
+    public let id: String
+    public let title: String
+    public let command: CommandID
+    public let kind: ViewKind
+    public let entry: String?
+    public let window: ViewWindowOptions?
+
+    public init(
+        id: String,
+        title: String,
+        command: CommandID,
+        kind: ViewKind,
+        entry: String? = nil,
+        window: ViewWindowOptions? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.command = command
+        self.kind = kind
+        self.entry = entry
+        self.window = window
+    }
+
+    public init(json: JSONValue, path: JSONPath) throws {
+        let object = try ManifestJSON.object(json, path: path)
+        let idRaw = try ManifestJSON.string(
+            try ManifestJSON.require(object, "id", path: path),
+            path: path.appending(key: "id")
+        )
+        let validID = !idRaw.isEmpty && idRaw.utf8.count <= 64 && idRaw.allSatisfy {
+            $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" || $0 == ".")
+        }
+        guard validID else {
+            throw ManifestValidationIssue(
+                path: path.appending(key: "id"),
+                code: .invalidIdentifier("view.id 非法：\(idRaw)"),
+                message: "视图 ID 只允许 ASCII 字母、数字、.、-、_ 且最长 64 字节"
+            )
+        }
+        self.id = idRaw
+
+        let titleRaw = try ManifestJSON.string(
+            try ManifestJSON.require(object, "title", path: path),
+            path: path.appending(key: "title")
+        )
+        guard !titleRaw.isEmpty, titleRaw.unicodeScalars.count <= 128 else {
+            throw ManifestValidationIssue(
+                path: path.appending(key: "title"),
+                code: .invalidValue("title 非空且最长 128 个码点"),
+                message: "视图标题必须非空且最长 128 个 Unicode 码点"
+            )
+        }
+        self.title = titleRaw
+
+        let commandRaw = try ManifestJSON.string(
+            try ManifestJSON.require(object, "command", path: path),
+            path: path.appending(key: "command")
+        )
+        self.command = try ManifestJSON.namespacedID(
+            commandRaw, role: CommandIDRole.self, path: path.appending(key: "command")
+        )
+
+        let kindRaw = try ManifestJSON.string(
+            try ManifestJSON.require(object, "kind", path: path),
+            path: path.appending(key: "kind")
+        )
+        guard let kind = ViewKind(rawValue: kindRaw) else {
+            throw ManifestValidationIssue(
+                path: path.appending(key: "kind"),
+                code: .invalidValue("view.kind 只允许 declarative/webview"),
+                message: "未知视图类型 \(kindRaw)"
+            )
+        }
+        self.kind = kind
+
+        if let entryValue = object["entry"] {
+            let entryRaw = try ManifestJSON.string(entryValue, path: path.appending(key: "entry"))
+            try PackagePathConfinement.validate(entryRaw, path: path.appending(key: "entry"))
+            self.entry = entryRaw
+        } else {
+            self.entry = nil
+        }
+
+        if let windowValue = object["window"] {
+            self.window = try ViewWindowOptions(json: windowValue, path: path.appending(key: "window"))
+        } else {
+            self.window = nil
+        }
+    }
+
+    public var jsonRepresentation: JSONValue {
+        var object: [String: JSONValue] = [
+            "id": .string(id),
+            "title": .string(title),
+            "command": .string(command.rawValue),
+            "kind": .string(kind.rawValue)
+        ]
+        if let entry { object["entry"] = .string(entry) }
+        if let window { object["window"] = window.jsonRepresentation }
+        return .object(object)
+    }
+}
+
+// MARK: - MCP 工具贡献
+
+/// MCP 工具贡献：暴露给宿主统一 MCP 网关，调用时路由至对应插件命令。
+public struct MCPToolContribution: Sendable, Hashable {
+    public let name: String
+    public let description: String
+    public let command: CommandID
+    public let inputSchema: JSONSchema
+
+    public init(name: String, description: String, command: CommandID, inputSchema: JSONSchema) {
+        self.name = name
+        self.description = description
+        self.command = command
+        self.inputSchema = inputSchema
+    }
+
+    public init(json: JSONValue, path: JSONPath) throws {
+        let object = try ManifestJSON.object(json, path: path)
+        let nameRaw = try ManifestJSON.string(
+            try ManifestJSON.require(object, "name", path: path),
+            path: path.appending(key: "name")
+        )
+        let validName = !nameRaw.isEmpty && nameRaw.utf8.count <= 64 && nameRaw.allSatisfy {
+            $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_")
+        }
+        guard validName else {
+            throw ManifestValidationIssue(
+                path: path.appending(key: "name"),
+                code: .invalidIdentifier("mcpTool.name 非法：\(nameRaw)"),
+                message: "MCP 工具名只允许 [a-zA-Z0-9_-] 且最长 64 字节"
+            )
+        }
+        self.name = nameRaw
+
+        let descRaw = try ManifestJSON.string(
+            try ManifestJSON.require(object, "description", path: path),
+            path: path.appending(key: "description")
+        )
+        guard !descRaw.isEmpty, descRaw.unicodeScalars.count <= 512 else {
+            throw ManifestValidationIssue(
+                path: path.appending(key: "description"),
+                code: .invalidValue("description 非空且最长 512 码点"),
+                message: "MCP 工具描述必须非空且最长 512 个 Unicode 码点"
+            )
+        }
+        self.description = descRaw
+
+        let commandRaw = try ManifestJSON.string(
+            try ManifestJSON.require(object, "command", path: path),
+            path: path.appending(key: "command")
+        )
+        self.command = try ManifestJSON.namespacedID(
+            commandRaw, role: CommandIDRole.self, path: path.appending(key: "command")
+        )
+
+        do {
+            self.inputSchema = try JSONSchema.parse(
+                try ManifestJSON.require(object, "inputSchema", path: path),
+                path: path.appending(key: "inputSchema")
+            )
+        } catch let failure as JSONSchemaParseFailure {
+            throw ManifestValidationIssue(
+                path: failure.path,
+                code: .schemaFailure("\(failure)"),
+                message: "Schema 子集校验失败：\(failure)"
+            )
+        }
+    }
+
+    public var jsonRepresentation: JSONValue {
+        .object([
+            "name": .string(name),
+            "description": .string(description),
+            "command": .string(command.rawValue),
+            "inputSchema": inputSchema.jsonRepresentation
+        ])
+    }
+}
+
 // MARK: - 贡献集合
 
-/// 清单 contributions：命令、菜单、设置与工作流贡献的集合。
+/// 清单 contributions：命令、菜单、设置、工作流、热键、视图与 MCP 工具贡献的集合。
 public struct ManifestContributions: Sendable, Hashable {
     /// 命令贡献。
     public let commands: [CommandContribution]
@@ -258,10 +645,17 @@ public struct ManifestContributions: Sendable, Hashable {
     public let settings: [SettingsContribution]
     /// 工作流贡献。
     public let workflows: [WorkflowContribution]
+    /// 热键贡献。
+    public let hotkeys: [HotkeyContribution]
+    /// 视图贡献。
+    public let views: [ViewContribution]
+    /// MCP 工具贡献。
+    public let mcpTools: [MCPToolContribution]
 
     /// 空贡献集合。
     public static let empty = ManifestContributions(
-        commands: [], menus: [], settings: [], workflows: []
+        commands: [], menus: [], settings: [], workflows: [],
+        hotkeys: [], views: [], mcpTools: []
     )
 
     /// 以给定贡献数组构造。
@@ -269,12 +663,18 @@ public struct ManifestContributions: Sendable, Hashable {
         commands: [CommandContribution] = [],
         menus: [MenuContribution] = [],
         settings: [SettingsContribution] = [],
-        workflows: [WorkflowContribution] = []
+        workflows: [WorkflowContribution] = [],
+        hotkeys: [HotkeyContribution] = [],
+        views: [ViewContribution] = [],
+        mcpTools: [MCPToolContribution] = []
     ) {
         self.commands = commands
         self.menus = menus
         self.settings = settings
         self.workflows = workflows
+        self.hotkeys = hotkeys
+        self.views = views
+        self.mcpTools = mcpTools
     }
 
     /// 由 JSONValue 解码；path 指向 contributions 对象（缺省为空集合）。
@@ -296,6 +696,15 @@ public struct ManifestContributions: Sendable, Hashable {
         self.workflows = try Self.decodeArray(
             object["workflows"], elementKey: "workflows", path: path
         ) { try WorkflowContribution(json: $0, path: $1) }
+        self.hotkeys = try Self.decodeArray(
+            object["hotkeys"], elementKey: "hotkeys", path: path
+        ) { try HotkeyContribution(json: $0, path: $1) }
+        self.views = try Self.decodeArray(
+            object["views"], elementKey: "views", path: path
+        ) { try ViewContribution(json: $0, path: $1) }
+        self.mcpTools = try Self.decodeArray(
+            object["mcpTools"], elementKey: "mcpTools", path: path
+        ) { try MCPToolContribution(json: $0, path: $1) }
     }
 
     private static func decodeArray<Element>(
@@ -328,6 +737,15 @@ public struct ManifestContributions: Sendable, Hashable {
         }
         if !workflows.isEmpty {
             object["workflows"] = .array(workflows.map(\.jsonRepresentation))
+        }
+        if !hotkeys.isEmpty {
+            object["hotkeys"] = .array(hotkeys.map(\.jsonRepresentation))
+        }
+        if !views.isEmpty {
+            object["views"] = .array(views.map(\.jsonRepresentation))
+        }
+        if !mcpTools.isEmpty {
+            object["mcpTools"] = .array(mcpTools.map(\.jsonRepresentation))
         }
         return .object(object)
     }
@@ -385,6 +803,66 @@ extension WorkflowContribution: Codable {
         let json = try JSONValue(from: decoder)
         do {
             self = try WorkflowContribution(json: json, path: JSONPath(decoder.codingPath))
+        } catch let issue as ManifestValidationIssue {
+            throw issue.asDecodingError(with: decoder.codingPath)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try jsonRepresentation.encode(to: encoder)
+    }
+}
+
+extension HotkeyContribution: Codable {
+    public init(from decoder: Decoder) throws {
+        let json = try JSONValue(from: decoder)
+        do {
+            self = try HotkeyContribution(json: json, path: JSONPath(decoder.codingPath))
+        } catch let issue as ManifestValidationIssue {
+            throw issue.asDecodingError(with: decoder.codingPath)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try jsonRepresentation.encode(to: encoder)
+    }
+}
+
+extension ViewWindowOptions: Codable {
+    public init(from decoder: Decoder) throws {
+        let json = try JSONValue(from: decoder)
+        do {
+            self = try ViewWindowOptions(json: json, path: JSONPath(decoder.codingPath))
+        } catch let issue as ManifestValidationIssue {
+            throw issue.asDecodingError(with: decoder.codingPath)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try jsonRepresentation.encode(to: encoder)
+    }
+}
+
+extension ViewContribution: Codable {
+    public init(from decoder: Decoder) throws {
+        let json = try JSONValue(from: decoder)
+        do {
+            self = try ViewContribution(json: json, path: JSONPath(decoder.codingPath))
+        } catch let issue as ManifestValidationIssue {
+            throw issue.asDecodingError(with: decoder.codingPath)
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        try jsonRepresentation.encode(to: encoder)
+    }
+}
+
+extension MCPToolContribution: Codable {
+    public init(from decoder: Decoder) throws {
+        let json = try JSONValue(from: decoder)
+        do {
+            self = try MCPToolContribution(json: json, path: JSONPath(decoder.codingPath))
         } catch let issue as ManifestValidationIssue {
             throw issue.asDecodingError(with: decoder.codingPath)
         }

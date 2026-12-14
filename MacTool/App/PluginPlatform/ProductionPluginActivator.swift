@@ -157,6 +157,8 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
             call = try nativeRouter.dispatch(commandID: commandID, input: input, options: options)
         case .process:
             call = try externalRouter.dispatch(commandID: commandID, input: input, options: options)
+        case .extensionHost:
+            throw PluginError.invalidState("ExtensionHost 尚未装配")
         case .declarative:
             guard let definition = workflows[pluginID], let nodeExecutor = workflowNodeExecutor else {
                 throw PluginError.invalidState("工作流尚未激活")
@@ -220,6 +222,8 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
                 try? await externalCoordinator.deactivate(pluginID: pluginID, reason: .update)
                 throw PluginError.dependencyUnavailable("插件启动后的健康检查失败")
             }
+        case .extensionHost:
+            throw PluginError.invalidState("ExtensionHost 尚未装配")
         case .declarative(let execution):
             if let inline = execution.workflowInline {
                 workflows[pluginID] = inline
@@ -248,6 +252,8 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
             _ = try await externalCoordinator.deactivate(
                 pluginID: pluginID, reason: reason
             )
+        case .extensionHost:
+            throw PluginError.invalidState("ExtensionHost 尚未装配")
         case .declarative:
             workflows.removeValue(forKey: pluginID)
         }

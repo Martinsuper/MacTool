@@ -644,6 +644,11 @@ public enum ComplianceFixtureManifestBuilder {
             execution = .object([
                 "mode": .string(PluginExecutionMode.declarative.rawValue)
             ])
+        case .extensionHost:
+            execution = .object([
+                "mode": .string(PluginExecutionMode.extensionHost.rawValue),
+                "entry": .string("dist/index.mjs")
+            ])
         }
         let commands = commandContributions().map { entry -> JSONValue in
             .object([

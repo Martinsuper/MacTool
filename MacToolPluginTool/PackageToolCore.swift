@@ -379,10 +379,19 @@ public struct PackageTool: Sendable {
         outputDirectory: URL,
         architecture: String?
     ) throws -> PackageToolPackageResult {
-        let arch = architecture ?? hostArchitecture
-        try Self.validateArchitecture(arch)
+        if let architecture {
+            try Self.validateArchitecture(architecture)
+        }
         let loaded = try loadManifest(at: sourceDirectory, requireEntryFiles: true)
         let manifest = loaded.manifest
+        let defaultArch: String
+        if case .extensionHost = manifest.execution {
+            defaultArch = "noarch"
+        } else {
+            defaultArch = hostArchitecture
+        }
+        let arch = architecture ?? defaultArch
+        try Self.validateArchitecture(arch)
 
         let sourceRoot = sourceDirectory.standardizedFileURL
         let outputRoot = outputDirectory.standardizedFileURL

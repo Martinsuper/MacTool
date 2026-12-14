@@ -66,6 +66,9 @@ extension PackageTool {
             for entrypoint in Self.entrypointPaths(of: manifest) {
                 try Self.requireEntryFile(root: root, relativePath: entrypoint)
             }
+            if case .extensionHost(let ext) = manifest.execution, let webviewRoot = ext.webviewRoot {
+                try Self.requireEntryDirectory(root: root, relativePath: webviewRoot)
+            }
         }
         return PackageToolLoadedManifest(manifest: manifest)
     }
@@ -80,21 +83,34 @@ extension PackageTool {
         }
     }
 
+    private static func requireEntryDirectory(root: URL, relativePath: String) throws {
+        let url = Self.url(root, relativePath: relativePath)
+        guard isDirectory(url) else {
+            throw PackageToolError.missingEntrypoint(relativePath)
+        }
+        guard isInside(root: root, url: url) else {
+            throw PackageToolError.invalidPath("\(relativePath) [symlinkEscape]")
+        }
+    }
+
     static func executionModeName(_ execution: PluginExecution) -> String {
         switch execution {
         case .inProcess: return PluginExecutionMode.inProcess.rawValue
         case .process: return PluginExecutionMode.process.rawValue
         case .declarative: return PluginExecutionMode.declarative.rawValue
+        case .extensionHost: return PluginExecutionMode.extensionHost.rawValue
         }
     }
 
-    /// 声明的执行入口相对路径（process 全部入口值、declarative 工作流路径）。
+    /// 声明的执行入口相对路径（process 全部入口值、declarative 工作流路径、extensionHost entry）。
     static func entrypointPaths(of manifest: PluginManifest) -> [String] {
         switch manifest.execution {
         case .process(let execution):
             return Array(Set(execution.entrypoints.values)).sorted()
         case .declarative(let execution):
             return execution.workflowPath.map { [$0] } ?? []
+        case .extensionHost(let execution):
+            return [execution.entry]
         case .inProcess:
             return []
         }
@@ -103,6 +119,9 @@ extension PackageTool {
     /// 全部声明路径（执行入口 + 工作流贡献），排序去重。
     private static func allDeclaredPaths(of manifest: PluginManifest) -> [String] {
         var paths = Set(entrypointPaths(of: manifest))
+        if case .extensionHost(let ext) = manifest.execution, let webviewRoot = ext.webviewRoot {
+            paths.insert(webviewRoot)
+        }
         for workflow in manifest.contributions.workflows {
             paths.insert(workflow.path)
         }

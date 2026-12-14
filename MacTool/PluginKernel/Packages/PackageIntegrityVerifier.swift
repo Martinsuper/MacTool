@@ -567,8 +567,9 @@ public struct PackageIntegrityVerifier: Sendable {
         manifestByPath: [String: PackageFileEntry],
         pluginID: PluginID
     ) throws {
-        // ⑤ 声明架构须包含注入的宿主架构（精确字符串比对）。
-        guard integrityManifest.declaredArchitectures.contains(hostArchitecture) else {
+        // ⑤ 声明架构须包含注入的宿主架构（精确字符串比对）或平台无关通配 "noarch"。
+        guard integrityManifest.declaredArchitectures.contains(hostArchitecture)
+            || integrityManifest.declaredArchitectures.contains("noarch") else {
             throw Self.invalidState(
                 "声明架构不包含宿主架构：\(hostArchitecture)",
                 pluginID: pluginID,
@@ -656,7 +657,8 @@ public struct PackageIntegrityVerifier: Sendable {
     // MARK: - 内部辅助
 
     /// 声明入口路径：process 型取 entrypoints 全部值（去重排序），
-    /// declarative 型取 workflowPath（存在时），inProcess 型无文件入口。
+    /// declarative 型取 workflowPath（存在时），extensionHost 型取 entry，
+    /// inProcess 型无文件入口。
     private static func entrypointPaths(from execution: PluginExecution) -> [String] {
         switch execution {
         case .process(let processExecution):
@@ -666,6 +668,8 @@ public struct PackageIntegrityVerifier: Sendable {
                 return [workflowPath]
             }
             return []
+        case .extensionHost(let extExecution):
+            return [extExecution.entry]
         case .inProcess:
             return []
         }

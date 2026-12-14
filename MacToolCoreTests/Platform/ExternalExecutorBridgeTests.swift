@@ -381,8 +381,8 @@ private func makeBridgeManifestJSON(executionMode: PluginExecutionMode) throws -
         executionJSON = #"""
           "execution": { "mode": "inProcess", "module": "BridgeTestModule" },
         """#
-    case .declarative:
-        fatalError("桥接测试清单不使用 declarative")
+    case .declarative, .extensionHost:
+        fatalError("桥接测试清单不使用 declarative/extensionHost")
     }
     let json = #"""
     {

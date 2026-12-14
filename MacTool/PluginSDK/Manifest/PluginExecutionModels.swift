@@ -3,13 +3,16 @@
 // MacTool 插件平台 · PluginSDK 模块 · Manifest
 //
 // 插件执行方式模型（docs/plugin-architecture.md 第 3 节、
-// docs/plugin-development.md 第 5.1 节）：
-// - 三种执行方式以强类型枚举区分：inProcess / process / declarative；
+// docs/plugin-development.md 第 5.1 节、
+// docs/unified-ts-plugin-platform-design.md 第 2 节）：
+// - 四种执行方式以强类型枚举区分：inProcess / process / declarative / extensionHost；
 //   每种方式只接受自己的字段集合，交叉字段在校验期显式拒绝；
 // - process 必须携带 protocolVersion 与非空的按平台/架构入口映射
 //   （如 macos-arm64 → bin/macos-arm64/text-tools），路径受包根约束；
 // - declarative 无自定义代码入口，只允许关联（workflowPath）或内联
 //   （workflowInline）工作流定义；
+// - extensionHost 运行于宿主共享 Node.js Extension Host，必须声明 entry
+//   并可选声明 webviewRoot（均受包根约束）；
 // - 强类型模型：Sendable、Hashable、Codable；解码全部带 JSONPath 抛错。
 //
 
@@ -229,6 +232,54 @@ public struct DeclarativeExecution: Sendable, Hashable {
     }
 }
 
+// MARK: - extensionHost
+
+/// 共享 Node.js Extension Host 执行：统一 TypeScript/ESM 插件入口。
+public struct ExtensionHostExecution: Sendable, Hashable {
+    /// 主入口模块相对路径（如 dist/index.mjs），受包根约束。
+    public let entry: String
+    /// 可选托管 WebView 静态资源根目录（如 dist/web），受包根约束。
+    public let webviewRoot: String?
+
+    public init(entry: String, webviewRoot: String? = nil) {
+        self.entry = entry
+        self.webviewRoot = webviewRoot
+    }
+
+    /// 由 JSONValue 解码；path 指向 execution 对象。
+    init(json: JSONValue, path: JSONPath) throws {
+        let object = try ManifestJSON.object(json, path: path)
+        let entryRaw = try ManifestJSON.string(
+            try ManifestJSON.require(object, "entry", path: path),
+            path: path.appending(key: "entry")
+        )
+        try PackagePathConfinement.validate(entryRaw, path: path.appending(key: "entry"))
+        self.entry = entryRaw
+
+        if let webviewValue = object["webviewRoot"] {
+            let webviewRaw = try ManifestJSON.string(
+                webviewValue, path: path.appending(key: "webviewRoot")
+            )
+            try PackagePathConfinement.validate(
+                webviewRaw, path: path.appending(key: "webviewRoot")
+            )
+            self.webviewRoot = webviewRaw
+        } else {
+            self.webviewRoot = nil
+        }
+    }
+
+    /// JSON 表示（encode / Codable 唯一来源）。
+    public var jsonRepresentation: JSONValue {
+        var object: [String: JSONValue] = [
+            "mode": .string(PluginExecutionMode.extensionHost.rawValue),
+            "entry": .string(entry)
+        ]
+        if let webviewRoot { object["webviewRoot"] = .string(webviewRoot) }
+        return .object(object)
+    }
+}
+
 // MARK: - 执行方式枚举
 
 /// 清单中的执行方式模式名。
@@ -236,13 +287,15 @@ public enum PluginExecutionMode: String, Sendable, Hashable, CaseIterable {
     case inProcess
     case process
     case declarative
+    case extensionHost
 }
 
-/// 插件执行方式：强类型区分三种执行边界。
+/// 插件执行方式：强类型区分四种执行边界。
 public enum PluginExecution: Sendable, Hashable {
     case inProcess(InProcessExecution)
     case process(ProcessExecution)
     case declarative(DeclarativeExecution)
+    case extensionHost(ExtensionHostExecution)
 
     /// 由 JSONValue 解码；path 指向 execution 对象。
     init(json: JSONValue, path: JSONPath) throws {
@@ -254,7 +307,7 @@ public enum PluginExecution: Sendable, Hashable {
         guard let mode = PluginExecutionMode(rawValue: modeRaw) else {
             throw ManifestValidationIssue(
                 path: path.appending(key: "mode"),
-                code: .invalidValue("mode 只允许 inProcess/process/declarative"),
+                code: .invalidValue("mode 只允许 inProcess/process/declarative/extensionHost"),
                 message: "未知执行方式 \(modeRaw)"
             )
         }
@@ -267,6 +320,8 @@ public enum PluginExecution: Sendable, Hashable {
             allowed = ["mode", "protocolVersion", "entrypoints"]
         case .declarative:
             allowed = ["mode", "workflowPath", "workflowInline"]
+        case .extensionHost:
+            allowed = ["mode", "entry", "webviewRoot"]
         }
         for key in object.keys where !allowed.contains(key) {
             throw ManifestValidationIssue(
@@ -282,6 +337,8 @@ public enum PluginExecution: Sendable, Hashable {
             self = .process(try ProcessExecution(json: json, path: path))
         case .declarative:
             self = .declarative(try DeclarativeExecution(json: json, path: path))
+        case .extensionHost:
+            self = .extensionHost(try ExtensionHostExecution(json: json, path: path))
         }
     }
 
@@ -291,6 +348,7 @@ public enum PluginExecution: Sendable, Hashable {
         case .inProcess(let execution): return execution.jsonRepresentation
         case .process(let execution): return execution.jsonRepresentation
         case .declarative(let execution): return execution.jsonRepresentation
+        case .extensionHost(let execution): return execution.jsonRepresentation
         }
     }
 }
@@ -346,11 +404,11 @@ extension ProcessExecution: Codable {
     }
 }
 
-extension DeclarativeExecution: Codable {
+extension ExtensionHostExecution: Codable {
     public init(from decoder: Decoder) throws {
         let json = try JSONValue(from: decoder)
         do {
-            self = try DeclarativeExecution(
+            self = try ExtensionHostExecution(
                 json: json, path: JSONPath(decoder.codingPath)
             )
         } catch let issue as ManifestValidationIssue {
