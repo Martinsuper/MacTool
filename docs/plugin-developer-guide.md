@@ -55,7 +55,7 @@ mactool-plugin new ./my-declarative-plugin --template declarative
 | 文件 | 用途 |
 | --- | --- |
 | `manifest.json` | 声明 `inProcess` 执行：模块名 `ExamplePluginModule`、入口符号 `mactool_example_entry`，命令 `com.example.swift-template.run`（标题「运行示例」），平台 `macos`、最低版本 `14.0`，激活事件 `onCommand:com.example.swift-template.run` |
-| `plugin.lock` | 版本锁定记录（四行字段来源见第 9 节） |
+| `plugin.lock` | 版本锁定记录（四行字段来源见第 10 节） |
 | `README.md` | 模板说明（校验、打包、核验的操作提示） |
 | `Sources/ExamplePlugin.swift` | 最小入口桩：`ExamplePluginModule` 枚举两常量与 `mactool_example_entry()` 函数，只返回模块名 |
 
@@ -66,7 +66,7 @@ mactool-plugin new ./my-declarative-plugin --template declarative
 | 文件 | 用途 |
 | --- | --- |
 | `manifest.json` | 声明 `declarative` 执行，`workflowPath` 为 `workflows/main.json`；贡献含工作流路径与两个命令 `com.example.declarative-template.prepare`（「准备文本」）、`com.example.declarative-template.render`（「渲染结果」） |
-| `plugin.lock` | 版本锁定记录（四行字段来源见第 9 节） |
+| `plugin.lock` | 版本锁定记录（四行字段来源见第 10 节） |
 | `README.md` | 模板说明（校验、打包、核验的操作提示） |
 | `workflows/main.json` | 工作流定义：节点 `fetch` 调用 `prepare` 命令（错误策略 `continue`、超时 `10000` 毫秒），节点 `render` 调用 `render` 命令、依赖 `fetch`，参数以 `${node.fetch.output}` 引用上游输出 |
 
@@ -75,6 +75,80 @@ mactool-plugin new ./my-declarative-plugin --template declarative
 ### 3.3 关于 `plugin.lock` 是否必需
 
 模板总是随附生成 `plugin.lock`，但当前工具只生成它、不解析它：`validate` 与 `package` 都不要求该文件存在，也不校验其内容；`package` 若在源目录中看到它，会像其他普通文件一样登记进完整性清单。因此删除它 `validate` 仍可通过，只是打包清单少一项。本指南随附示例保留了该文件，以保持与模板生成口径一致；你也可以从中删去后自行打包，行为差异仅在清单文件数。
+
+### 3.4 MCP 模式接入
+
+生成模板只是入口桩，不含下述 MCP 分支。若 Swift 进程插件还要以标准 MCP stdio 对外暴露工具，在自己的 `main` 里按启动参数分流即可；模式参数名由插件入口自行约定，下例沿用 Mark Review 的 `--mcp`。SDK 提供的入口与线缆语义见 [插件 SDK 接口与通信协议](plugin-sdk-protocol.md) 第 15 节，本节只讲接入顺序与代码骨架。MCP 模式与宿主的 `Content-Length` 帧协议是两条独立通道，同一进程同一时刻只走其中一种。
+
+分流顺序（以 `Plugins/MarkReview/Runner/MarkReviewMain.swift` 现行实现为准，两条捷径都在任何 AppKit 初始化之前）：
+
+1. 先判 `--mcp`：进入 MCP 转发器并阻塞到 stdin EOF，不得先初始化 AppKit，也不得向 stdout 写任何杂讯；
+2. 其次判 `--print-manifest`：经 `ExternalPluginMainModes.printManifestIfRequested` 短路，`.printed` 直接返回、`.failed` 以退出码 `2` 结束、`.notRequested` 继续正常启动；
+3. 其余才走 GUI / 宿主协议模式：先 `ignoreSIGPIPE()`，再做 `NSApplication.shared` 等 AppKit 初始化。
+
+```swift
+// main 分流节选（Plugins/MarkReview/Runner/MarkReviewMain.swift）
+if arguments.contains("--mcp") {
+    let done = DispatchSemaphore(value: 0)
+    Task.detached {
+        await MarkReviewMCP.run()
+        done.signal()
+    }
+    done.wait()
+    return
+}
+switch ExternalPluginMainModes.printManifestIfRequested(
+    arguments: arguments,
+    makeManifest: { try MarkReviewCatalog.manifest }
+) {
+case .printed:
+    return
+case .failed:
+    Darwin.exit(2)
+case .notRequested:
+    break
+}
+ExternalPluginMainModes.ignoreSIGPIPE()
+// 其后才是 NSApplication.shared 等 AppKit 初始化与宿主协议模式
+```
+
+MCP 一侧只需声明工具表、构造分发器并跑主循环（骨架源自 `Plugins/MarkReview/Runtime/MarkReviewMCP.swift`，工具表仅示一项、schema 仅示两项属性）：
+
+```swift
+static let tools: [ExternalMCPTool] = [
+    ExternalMCPTool(
+        name: "review_markdown",
+        description: "在 Mark Review 桌面应用中打开 Markdown 内容或 Markdown 文件（完整支持数学公式、Mermaid 与 PlantUML 渲染），供用户阅读、编辑，并选择「确认通过」或「提出修改」。",
+        inputSchema: .object([
+            "type": .string("object"),
+            "properties": .object([
+                "content": .object(["type": .string("string")]),
+                "file_path": .object(["type": .string("string")]),
+            ]),
+        ])
+    ),
+]
+
+static func run() async {
+    ExternalPluginMainModes.ignoreSIGPIPE()
+    ExternalPluginMCP.startParentWatchdog {
+        Darwin.exit(0) // 回调内自行注销并退出，避免成为孤儿进程
+    }
+    let dispatcher = ExternalMCPDispatcher(
+        serverName: "mark-review",
+        serverVersion: MarkReviewCatalog.version,
+        tools: tools
+    ) { name, _ in
+        // 骨架示意：正式接入应在此按 name 分发到真实业务并返回文本结果；
+        // Mark Review 的现行实现即完整的「先校验、确保 GUI 在线、HTTP 转发」逻辑，
+        // 抛 ExternalMCPToolError 会被映射为 isError 文本结果。
+        throw ExternalMCPToolError("业务尚未实现：\(name)")
+    }
+    await ExternalPluginMCP.run(dispatcher: dispatcher)
+}
+```
+
+输出与错误纪律：stdout 在 MCP 分支只允许逐行 MCP 消息，诊断必须走 stderr——这与第 11 节工具 CLI「成功走 stdout、失败走 stderr」的分发面纪律是同一原则在插件进程内的对应物，但 MCP 下 handler 抛错不是进程失败，而是返回 `isError` 文本结果；未知方法回 JSON-RPC `-32601`，通知不回包，细节见协议第 15 节。主循环顺序处理消息，长耗时调用期间后续请求排队，不要在 handler 里假设并发响应。打包本身不变：`package`/`verify` 仍按第 6、7 节口径校验清单与入口文件，MCP 分支只是入口程序在运行时多认一个启动参数。
 
 ## 4 校验：`validate`
 

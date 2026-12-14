@@ -15,6 +15,10 @@ MacTool-*-SHA256SUMS.txt
 # macOS
 .DS_Store
 
+# Python 字节码缓存
+__pycache__/
+*.pyc
+
 # Swift Package Manager
 .build/
 .swiftpm/

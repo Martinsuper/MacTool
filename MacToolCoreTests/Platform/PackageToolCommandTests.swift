@@ -113,6 +113,43 @@ final class PackageToolCommandTests: XCTestCase {
         return outputURL
     }
 
+    /// 未签名（开发口径）工具：signer 恒为 nil，verify 报告开发未签名。
+    private func makeUnsignedTool() -> PackageTool {
+        PackageTool(
+            hostArchitecture: hostArchitecture,
+            signer: { _ in nil },
+            signatureVerifier: T36FakeSignatureVerifier()
+        )
+    }
+
+    /// 以 ditto --keepParent 打 ZIP（与构建脚本同口径）。
+    private func makeZipArchive(
+        _ storage: TemporaryPluginStorage, packageRelativePath: String, zipRelativePath: String
+    ) throws -> URL {
+        let packageURL = rootURL(storage, packageRelativePath)
+        let zipURL = rootURL(storage, zipRelativePath)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-c", "-k", "--keepParent", packageURL.path, zipURL.path]
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        return zipURL
+    }
+
+    /// 每次新建存储实例读盘（避免同实例快照缓存掩盖 install 落盘结果）。
+    private func freshManagementStore(at dataDirectory: URL) -> PluginManagementStore {
+        PluginManagementStore(directory: dataDirectory, clock: SystemMonotonicOperationClock())
+    }
+
+    private func installDestination(dataDirectory: URL) throws -> URL {
+        try PluginPlatformPackageLayout.packageDirectory(
+            platformDirectory: dataDirectory,
+            pluginID: PluginID("com.example.text-tools"),
+            version: SemanticVersion(parsing: "1.0.0")
+        )
+    }
+
     private func assertThrowsToolError<T>(
         _ expectedCategory: String,
         file: StaticString = #filePath, line: UInt = #line,
@@ -231,6 +268,108 @@ final class PackageToolCommandTests: XCTestCase {
         }
 
         assertLockValues(in: try readText(storage, "tpl-declarative/plugin.lock"))
+    }
+
+    func testNewSwiftProcessTemplateExactFilesManifestAndLock() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer {
+            storage.cleanup()
+            assertNoLeaks(counter)
+        }
+        let tool = makeTool()
+        let output = rootURL(storage, "tpl-swift-process")
+        let executable = "ExampleProcessPlugin.app/Contents/MacOS/ExampleProcessPlugin"
+        let pluginID = "com.example.swift-process-template"
+
+        // CLI 解析：--template swift-process（空格与等号两种形态）。
+        XCTAssertEqual(
+            try PackageTool.parseArguments(["new", "out", "--template", "swift-process"]),
+            .create(template: .swiftProcess, outputDirectory: "out")
+        )
+        XCTAssertEqual(
+            try PackageTool.parseArguments(["new", "out", "--template=swift-process"]),
+            .create(template: .swiftProcess, outputDirectory: "out")
+        )
+
+        let result = try tool.createTemplate(at: output, template: .swiftProcess)
+
+        let expected = [
+            "README.md",
+            "Sources/Contracts/ExampleCatalog.swift",
+            "Sources/Runner/ExampleMain.swift",
+            "Sources/Runtime/ExampleInstance.swift",
+            "manifest.json",
+            "plugin.lock"
+        ].sorted()
+        XCTAssertEqual(result.files, expected)
+        XCTAssertEqual(try enumeratedPaths(at: output), expected)
+
+        let manifestText = try readText(storage, "tpl-swift-process/manifest.json")
+        XCTAssertTrue(
+            ManifestValidator.validateManifest(manifestText).isEmpty,
+            "Swift Process 模板 manifest 应被 ManifestValidator 接受"
+        )
+        let manifest = try decodeManifest(manifestText)
+        XCTAssertEqual(manifest.manifestVersion, ManifestSpecVersion.v1)
+        XCTAssertEqual(manifest.hostAPI, PackageToolVersionLock.hostAPI)
+        XCTAssertEqual(manifest.id.rawValue, pluginID)
+        XCTAssertEqual(manifest.version.description, "0.1.0")
+        XCTAssertTrue(
+            manifestText.contains("onCommand:\(pluginID).status"),
+            "激活事件应为 onCommand:<id>.status"
+        )
+        XCTAssertEqual(
+            manifest.contributions.commands.map(\.id.rawValue),
+            ["\(pluginID).status", "\(pluginID).open"]
+        )
+        XCTAssertEqual(manifest.contributions.menus.count, 1)
+        XCTAssertEqual(manifest.contributions.menus.first?.location, "native-example")
+        XCTAssertEqual(manifest.contributions.menus.first?.command.rawValue, "\(pluginID).open")
+        XCTAssertTrue(manifest.capabilities.isEmpty, "模板骨架不申请宿主能力")
+        if case .process(let execution) = manifest.execution {
+            XCTAssertEqual(execution.protocolVersion, ProtocolVersion.v1)
+            XCTAssertEqual(execution.entrypoints, [
+                "macos-arm64": executable,
+                "macos-x86_64": executable
+            ])
+        } else {
+            XCTFail("Swift Process 模板执行方式应为 process")
+        }
+
+        let catalogText = try readText(storage, "tpl-swift-process/Sources/Contracts/ExampleCatalog.swift")
+        XCTAssertTrue(catalogText.contains("public enum ExampleCatalog"))
+        XCTAssertTrue(catalogText.contains(pluginID))
+        XCTAssertTrue(catalogText.contains(executable))
+        XCTAssertTrue(catalogText.contains(#"onCommand:\(pluginID).status"#))
+        XCTAssertTrue(catalogText.contains("menuCommandIDs"))
+
+        let runnerText = try readText(storage, "tpl-swift-process/Sources/Runner/ExampleMain.swift")
+        XCTAssertTrue(runnerText.contains("\"--mcp\""))
+        XCTAssertTrue(runnerText.contains("DispatchSemaphore"))
+        XCTAssertTrue(runnerText.contains("Task.detached"))
+        XCTAssertTrue(runnerText.contains("printManifestIfRequested"))
+        XCTAssertTrue(runnerText.contains("ignoreSIGPIPE()"))
+        XCTAssertTrue(runnerText.contains("setActivationPolicy(.accessory)"))
+        XCTAssertTrue(runnerText.contains("runStandardIO"))
+        XCTAssertTrue(runnerText.contains("ExternalPluginMCP.run"))
+        XCTAssertTrue(runnerText.contains("name: \"echo\""), "MCP 须提供 echo 示例工具")
+
+        let instanceText = try readText(storage, "tpl-swift-process/Sources/Runtime/ExampleInstance.swift")
+        XCTAssertTrue(instanceText.contains("final class ExampleInstance: PluginModule, NativePlugin"))
+        XCTAssertTrue(instanceText.contains("\"status\""))
+        XCTAssertTrue(instanceText.contains("\"running\""))
+        XCTAssertTrue(instanceText.contains("窗口尚未实现（模板骨架）"), "open 须为明确的骨架桩错误")
+
+        assertLockValues(in: try readText(storage, "tpl-swift-process/plugin.lock"))
+
+        // 构建产物就位后（.app 入口文件存在）validatePackage 方可通过；
+        // 与 README 的 staging 流程一致。
+        try writeText(storage, "tpl-swift-process/\(executable)", "built-binary-placeholder")
+        let validated = try tool.validatePackage(at: output)
+        XCTAssertEqual(validated.pluginID, pluginID)
+        XCTAssertEqual(validated.executionMode, "process")
+        XCTAssertEqual(validated.entrypointPaths, [executable])
     }
 
     func testNewRejectsNonEmptyDirectory() throws {
@@ -537,6 +676,202 @@ final class PackageToolCommandTests: XCTestCase {
             )
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: output.path), "校验失败不得写出部分包")
+    }
+
+    // MARK: install（MECH-9）
+
+    func testInstallFromDirectoryCreatesLayoutRecordAndPreservesOtherRecords() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer { storage.cleanup(); assertNoLeaks(counter) }
+        let tool = makeTool()
+        let package = try packageStandard(storage, tool: tool, output: "pkg")
+        let dataDirectory = rootURL(storage, "data")
+
+        // 预置一条无关记录：install 后其全部字段须原样保留。
+        let otherID = try PluginID("com.example.other")
+        let storedOther = try freshManagementStore(at: dataDirectory).upsert(
+            try ManagedPluginRecord(
+                pluginID: otherID,
+                activeVersion: try SemanticVersion(parsing: "2.0.0"),
+                enabledIntent: true,
+                grantedCapabilities: [try CapabilityID("clipboard.read")],
+                configurationMetadata: .object(["label": .string("keep-me")]),
+                updatedAtMilliseconds: 0
+            )
+        )
+
+        let summary = try tool.run(arguments: ["install", package.path, "--data-dir", dataDirectory.path])
+        XCTAssertEqual(
+            summary, "install: ok com.example.text-tools@1.0.0 -> packages/com.example.text-tools/1.0.0"
+        )
+        XCTAssertFalse(summary.contains(storage.rootDirectoryURL.path), "成功输出不得夹带绝对路径：\(summary)")
+
+        let destination = try installDestination(dataDirectory: dataDirectory)
+        XCTAssertEqual(try enumeratedPaths(at: destination), [
+            "bin/macos-arm64/text-tools", "bin/macos-x86_64/text-tools",
+            "integrity.json", "manifest.json", "resources/readme.txt"
+        ])
+        // 目录输入经暂存复制安装，原包目录保持不动。
+        XCTAssertTrue(FileManager.default.fileExists(atPath: package.appendingPathComponent("manifest.json").path))
+        // 不创建 current 软链（由宿主启动/激活时对齐）。
+        let current = PluginPlatformPackageLayout.stablePackageDirectory(
+            platformDirectory: dataDirectory, pluginID: try PluginID("com.example.text-tools")
+        )
+        XCTAssertFalse(FileManager.default.fileExists(atPath: current.path))
+        XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: current.path))
+
+        let store = freshManagementStore(at: dataDirectory)
+        let record = try XCTUnwrap(try store.record(for: PluginID("com.example.text-tools")))
+        XCTAssertEqual(record.activeVersion.description, "1.0.0")
+        XCTAssertFalse(record.enabledIntent, "全新安装启用意图恒为 false")
+        XCTAssertTrue(record.grantedCapabilities.isEmpty)
+        XCTAssertEqual(record.configurationMetadata, .object([:]))
+        XCTAssertEqual(record.schemaVersion, ManagedPluginRecord.currentSchemaVersion)
+        XCTAssertGreaterThan(record.updatedAtMilliseconds, 0)
+        XCTAssertEqual(try XCTUnwrap(try store.record(for: otherID)), storedOther)
+        XCTAssertEqual(try store.allRecords().count, 2)
+    }
+
+    func testInstallFromZipCreatesLayoutAndRecord() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer { storage.cleanup(); assertNoLeaks(counter) }
+        let tool = makeTool()
+        _ = try packageStandard(storage, tool: tool, output: "pkg")
+        let zipURL = try makeZipArchive(storage, packageRelativePath: "pkg", zipRelativePath: "pkg.zip")
+        let dataDirectory = rootURL(storage, "data")
+
+        let result = try tool.installPackage(at: zipURL, dataDirectory: dataDirectory, trustDevelopment: false)
+        XCTAssertEqual(result.pluginID, "com.example.text-tools")
+        XCTAssertEqual(result.version, "1.0.0")
+        XCTAssertEqual(result.destinationRelativePath, "packages/com.example.text-tools/1.0.0")
+        XCTAssertEqual(result.signatureStatus, "已验证签名（\(T36FakeSigner.algorithm)）")
+
+        let destination = try installDestination(dataDirectory: dataDirectory)
+        XCTAssertEqual(try enumeratedPaths(at: destination), [
+            "bin/macos-arm64/text-tools", "bin/macos-x86_64/text-tools",
+            "integrity.json", "manifest.json", "resources/readme.txt"
+        ])
+        let record = try XCTUnwrap(
+            try freshManagementStore(at: dataDirectory).record(for: PluginID("com.example.text-tools"))
+        )
+        XCTAssertEqual(record.activeVersion.description, "1.0.0")
+        XCTAssertFalse(record.enabledIntent)
+    }
+
+    func testInstallDuplicateRejectedAndOriginalUntouched() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer { storage.cleanup(); assertNoLeaks(counter) }
+        let tool = makeTool()
+        let package = try packageStandard(storage, tool: tool, output: "pkg")
+        let dataDirectory = rootURL(storage, "data")
+        _ = try tool.installPackage(at: package, dataDirectory: dataDirectory, trustDevelopment: false)
+
+        let destination = try installDestination(dataDirectory: dataDirectory)
+        let manifestBefore = try Data(contentsOf: destination.appendingPathComponent("manifest.json"))
+        let recordBefore = try XCTUnwrap(
+            try freshManagementStore(at: dataDirectory).record(for: PluginID("com.example.text-tools"))
+        )
+
+        assertThrowsToolError("installDestinationExists") {
+            try tool.installPackage(at: package, dataDirectory: dataDirectory, trustDevelopment: false)
+        }
+        XCTAssertEqual(
+            try Data(contentsOf: destination.appendingPathComponent("manifest.json")), manifestBefore
+        )
+        let store = freshManagementStore(at: dataDirectory)
+        XCTAssertEqual(try store.allRecords().count, 1)
+        XCTAssertEqual(try XCTUnwrap(try store.record(for: PluginID("com.example.text-tools"))), recordBefore)
+    }
+
+    func testInstallTamperedPackageRejectedAndLeavesNoDestination() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer { storage.cleanup(); assertNoLeaks(counter) }
+        let tool = makeTool()
+        let package = try packageStandard(storage, tool: tool, output: "pkg")
+        // 打包后篡改一字节：install 须以 verify 同口径拒绝且不落任何文件。
+        try writeText(storage, "pkg/resources/readme.txt", "hello packagX")
+        let dataDirectory = rootURL(storage, "data")
+
+        assertThrowsToolError("verificationFailed") {
+            try tool.installPackage(at: package, dataDirectory: dataDirectory, trustDevelopment: false)
+        }
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: try installDestination(dataDirectory: dataDirectory).path)
+        )
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: dataDirectory.appendingPathComponent(FilePluginManagementBackend.fileName).path
+        ))
+    }
+
+    func testInstallDevelopmentWithoutTrustRejectedThenTrustedSucceeds() throws {
+        let counter = ResourceCounter()
+        let storage = try TemporaryPluginStorage(counter: counter)
+        defer { storage.cleanup(); assertNoLeaks(counter) }
+        let unsignedTool = makeUnsignedTool()
+        let package = try packageStandard(storage, tool: unsignedTool, output: "pkg")
+        let dataDirectory = rootURL(storage, "data")
+
+        assertThrowsToolError("installTrustRequired") {
+            try unsignedTool.installPackage(
+                at: package, dataDirectory: dataDirectory, trustDevelopment: false
+            )
+        }
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: try installDestination(dataDirectory: dataDirectory).path)
+        )
+        XCTAssertFalse(FileManager.default.fileExists(
+            atPath: dataDirectory.appendingPathComponent(FilePluginManagementBackend.fileName).path
+        ))
+
+        // 显式 --trust-development 后同一开发包可安装，签名状态如实报告未签名。
+        let result = try unsignedTool.installPackage(
+            at: package, dataDirectory: dataDirectory, trustDevelopment: true
+        )
+        XCTAssertEqual(result.signatureStatus, "开发模式未签名")
+        XCTAssertTrue(FileManager.default.fileExists(
+            atPath: try installDestination(dataDirectory: dataDirectory).path
+        ))
+        let record = try XCTUnwrap(
+            try freshManagementStore(at: dataDirectory).record(for: PluginID("com.example.text-tools"))
+        )
+        XCTAssertFalse(record.enabledIntent)
+    }
+
+    func testInstallArgumentParsingAndHelpText() throws {
+        XCTAssertEqual(
+            try PackageTool.parseArguments(["install", "pkg", "--data-dir", "data"]),
+            .install(package: "pkg", dataDirectory: "data", trustDevelopment: false)
+        )
+        XCTAssertEqual(
+            try PackageTool.parseArguments(["install", "pkg.zip", "--trust-development", "--data-dir=data"]),
+            .install(package: "pkg.zip", dataDirectory: "data", trustDevelopment: true)
+        )
+        XCTAssertEqual(try PackageTool.parseArguments(["install", "--help"]), .help)
+
+        let tool = makeTool()
+        let cases: [[String]] = [
+            ["install"],
+            ["install", "pkg"],
+            ["install", "pkg", "--data-dir"],
+            ["install", "pkg", "--data-dir", "d", "--data-dir", "e"],
+            ["install", "pkg", "--bogus", "--data-dir", "d"],
+            ["install", "a", "b", "--data-dir", "d"]
+        ]
+        for arguments in cases {
+            assertThrowsToolError("argumentError") {
+                try tool.run(arguments: arguments)
+            }
+        }
+
+        let help = try tool.run(arguments: ["--help"])
+        XCTAssertTrue(help.contains("install"), help)
+        XCTAssertTrue(help.contains("--data-dir"), help)
+        XCTAssertTrue(help.contains("--trust-development"), help)
+        XCTAssertTrue(help.contains("current"), "帮助须说明不创建 current 软链：\(help)")
     }
 
     // MARK: 参数错误与帮助

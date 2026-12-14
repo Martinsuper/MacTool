@@ -5,7 +5,7 @@
 
 **SDK 定义插件开发者怎样调用，通信协议定义同一次调用怎样跨进程。** 两者共享命令、服务、错误、取消及资源语义；原生插件直接调用 Swift 接口，外部插件通过执行器代理调用。
 
-本文是目标接口规范，示例签名、消息、额度和测试向量是实现依据，不代表已经存在对应 SDK。以下先给出整体映射，再细化接口与消息。
+本文是目标接口规范，示例签名、消息、额度和测试向量是实现依据，不代表已经存在对应 SDK；第 15 节所述 SDK MCP 入口除外，该入口已实现。以下先给出整体映射，再细化接口与消息。
 
 ## 1 总体接口映射
 
@@ -690,3 +690,47 @@ Tests --> Remote
 | 恢复   | 新连接不复用会话、代次、请求与资源；未知副作用不自动重放        |
 
 Swift SDK 与其他语言 SDK 共用规范消息和行为向量。合规测试既检查正常响应，也检查错误、资源归还和失效后的不可调用；通过语法校验不等于通过运行时协议测试。
+
+## 15 插件 MCP 模式（非宿主协议面）
+
+本节描述 SDK 已提供的标准 MCP stdio 入口（`MacTool/ExtensionTransport/ProcessEntry/ExternalPluginMCP.swift`、`MacTool/ExtensionTransport/ProcessEntry/ExternalPluginMainModes.swift`），语义对齐 MCP `2024-11-05` 的 `initialize`/`ping`/`tools` 子集。插件只需声明工具与调用回调，分发与传输由 SDK 统一实现，不再逐插件手写 JSON-RPC 循环。该模式与第 6 节宿主 `Content-Length` 帧协议、第 7 节 `plugin.initialize` 握手是两条独立通道：同一插件进程同一时刻只选择一种 stdio 模式，MCP 模式不使用宿主帧、会话、代次与能力协商，本节也不改变第 6 至 14 节的帧格式、方法目录、错误代码与额度。MCP 客户端连的是插件自己的 stdio 入口，不是宿主的进程执行器。
+
+stdout 是协议通道，只允许逐行输出 MCP 消息（每条一个 JSON 对象加换行）；日志、诊断与调试输出必须走 stderr，任何杂讯写入 stdout 都会污染消息流使客户端解析失败。`--print-manifest` 分支下 stdout 只允许清单字节，见本节末。
+
+公开构成如下：
+
+| 构成 | 契约 |
+| --- | --- |
+| `ExternalMCPTool` | 工具声明：`name`、`description`、`inputSchema`（`JSONValue`），在 `tools/list` 中原样透传给客户端 |
+| `ExternalMCPToolHandler` | 调用回调类型 `@Sendable (name: String, arguments: JSONValue) async throws -> String`，返回文本结果 |
+| `ExternalMCPToolError` | 结构化工具错误，`message` 原样成为 `isError` 文本结果 |
+| `ExternalMCPDispatcher` | 纯分发器（无 IO）：输入单条 JSON-RPC 消息，输出应答 `JSONValue`，通知返回 `nil`，可独立单元测试；构造参数为 `serverName`、`serverVersion`、`defaultProtocolVersion`（缺省 `2024-11-05`）、`tools` 与 `handler` |
+| `ExternalPluginMCP.run(dispatcher:input:output:)` | stdio 主循环：逐行读 stdin、顺序分发、逐行写 stdout，直到输入 EOF；`input`/`output` 缺省为标准输入/输出，测试可注入管道 |
+
+方法分发与错误映射：
+
+| 情形 | 处理 |
+| --- | --- |
+| `initialize` | 回显客户端 `params.protocolVersion`（字符串）；缺省或非字符串时回退 `defaultProtocolVersion`（默认 `2024-11-05`）；结果含 `capabilities.tools`（空对象）与 `serverInfo.name`/`.version`（取自分发器配置） |
+| `ping` | 返回空对象结果 |
+| `tools/list` | 按声明顺序输出工具的 `name`、`description`、`inputSchema` |
+| `tools/call` | `params.name` 缺省为 `""`，`params.arguments` 缺省视为空对象；成功返回 `content: [{type: "text", text: <handler 返回文本>}]` |
+| 工具 handler 抛错 | 不冒泡为协议错误，映射为结果 `content: [{type: "text", text: <错误文本>}]` 加 `isError: true`；文本依次取 `ExternalMCPToolError.message`、`LocalizedError.errorDescription`、错误描述字符串 |
+| 未知方法（有 `id`） | 返回 JSON-RPC 错误，`code` 为 `-32601`，消息为「未找到方法：<方法名>」 |
+| 通知或非对象消息（无 `id`） | 不回包，分发器返回 `nil` |
+| 空行、非法 UTF-8 或无法解析的行 | 主循环跳过该行、不回包、不退出循环 |
+
+线缆边界为 `ExternalPluginMCP.wireBounds`：单条消息最大 64 MiB（`64 * 1024 * 1024` 字节），最大深度 64、单字符串最长 16 MiB、容器元素最多 65536，使大文档往返不受严格 JSON 默认 1 MiB 限制；超界行解析失败，按上表跳过该行。第 6 节宿主帧的 1 MiB 正文上限不适用于本模式。
+
+主循环顺序处理消息：每行完成分发与写出后才处理下一行，长耗时工具调用期间后续消息只是排队，客户端不得依赖并发处理或乱序响应。输入 EOF 时残余的无换行行同样处理一次之后退出；读取失败则直接返回。
+
+父进程看门狗 `ExternalPluginMCP.startParentWatchdog(intervalSecs:onParentReplaced:)` 以给定间隔（缺省 5 秒）轮询父进程 ID，发现父进程已被替换时回调一次后停止轮询。回调内应做自身注销并退出，避免客户端整体退出后 MCP 进程成为孤儿常驻（消费示例 `Plugins/MarkReview/Runtime/MarkReviewMCP.swift` 在回调中调用 `Darwin.exit(0)`）。
+
+插件 `main` 的公共模式助手在 `ExternalPluginMainModes`（`MacTool/ExtensionTransport/ProcessEntry/ExternalPluginMainModes.swift`）：
+
+| 助手 | 契约 |
+| --- | --- |
+| `printManifestIfRequested(arguments:argument:makeManifest:write:)` | 参数含 `--print-manifest`（默认名，可改）时由清单构造器生成清单并一次性写入 stdout（缺省写真实 stdout）；三态返回 `PrintManifestOutcome`：`.notRequested` 正常继续启动、`.printed` 已输出、`.failed` 构造失败且不输出；助手不擅自退出进程，调用方按既有约定在 `.failed` 时以退出码 `2` 结束 |
+| `ignoreSIGPIPE()` | 忽略 SIGPIPE，使管道对端异常关闭时由写入方处理错误而不是被信号直接终止进程；宿主协议与 MCP 两种 stdio 模式共用 |
+
+接入示例（工具声明、分发顺序与输出纪律）见 [插件开发者指南](plugin-developer-guide.md) 第 3.4 节。

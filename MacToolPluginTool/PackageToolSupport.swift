@@ -6,6 +6,7 @@
 
 import CoreTypes
 import Foundation
+import PluginKernel
 import PluginSDK
 
 /// 已加载并校验的清单（内部传递类型）。
@@ -137,6 +138,208 @@ extension PackageTool {
         case .invalidParameterReference: return "invalidParameterReference"
         case .unknownNodeType: return "unknownNodeType"
         }
+    }
+
+    // MARK: install（MECH-9）
+
+    /// 安装插件包到数据目录：CLI 复刻宿主安装的非交互部分（校验 → 信任
+    /// 门槛 → 落位 → 管理记录），顺序与回滚镜像 ManagementPageHandler：
+    /// 目录输入先复制到临时暂存（原目录不动），ZIP 经 ditto 解压到暂存；
+    /// 核验通过后暂存目录整体移入 `packages/<id>/<version>/`，再经
+    /// PluginKernel 管理存储 upsert 记录（活动版本 = 本次版本、启用意图
+    /// 恒 false；同 ID 既有记录的授权快照与配置元数据保留，其余记录
+    /// 原样不动）；记录写入失败删除已落位目录回滚。不创建 `current`
+    /// 软链——它由宿主在启动扫描/激活前对齐到记录的活动版本。
+    public func installPackage(
+        at source: URL, dataDirectory: URL, trustDevelopment: Bool
+    ) throws -> PackageToolInstallResult {
+        let fileManager = FileManager.default
+        let sourceRoot = source.standardizedFileURL
+        guard Self.fileExists(sourceRoot) else {
+            throw PackageToolError.directoryNotFound
+        }
+        let sourceIsDirectory = Self.isDirectory(sourceRoot)
+        let sourceIsZip = !sourceIsDirectory && sourceRoot.pathExtension.lowercased() == "zip"
+        guard sourceIsDirectory || sourceIsZip else {
+            throw PackageToolError.notDirectory
+        }
+
+        let stagingRoot = fileManager.temporaryDirectory
+            .appendingPathComponent("mactool-plugin-install-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fileManager.removeItem(at: stagingRoot) }
+        let stagedPackage = try Self.stagedPackage(
+            sourceRoot, isZip: sourceIsZip, stagingRoot: stagingRoot
+        )
+
+        // 解压后安全扫描：拒绝指向包外的符号链接与超总量包（M7，镜像宿主受限解压器口径）。
+        try Self.validateStagedTree(stagedPackage)
+
+        // 清单 + 完整性与 verify 同口径；外部包不得声明 inProcess 代码加载
+        // （镜像 ManagementPageHandler 对外部包的拒绝）。
+        let manifest = try loadManifest(at: stagedPackage, requireEntryFiles: false).manifest
+        if case .inProcess = manifest.execution {
+            throw PackageToolError.invalidManifest("外部包不能向宿主加载进程内代码")
+        }
+        let report = try verifyPackage(at: stagedPackage)
+        if report.signatureStatus.isUnsignedDevelopment || report.mode == .development {
+            guard trustDevelopment else {
+                throw PackageToolError.installTrustRequired
+            }
+        }
+
+        let dataRoot = dataDirectory.standardizedFileURL
+        let destination = PluginPlatformPackageLayout.packageDirectory(
+            platformDirectory: dataRoot, pluginID: report.pluginID, version: report.packageVersion
+        )
+        guard !Self.fileExists(destination) else {
+            throw PackageToolError.installDestinationExists
+        }
+
+        // 管理记录基线先行读取：存储损坏/不可读在此失败，尚未落位任何文件。
+        let store = PluginManagementStore(directory: dataRoot, clock: SystemMonotonicOperationClock())
+        let previous: ManagedPluginRecord?
+        do {
+            previous = try store.record(for: report.pluginID)
+        } catch {
+            throw PackageToolError.ioFailed("plugin-management.json")
+        }
+
+        var didMove = false
+        do {
+            try fileManager.createDirectory(
+                at: destination.deletingLastPathComponent(), withIntermediateDirectories: true
+            )
+            try fileManager.moveItem(at: stagedPackage, to: destination)
+            didMove = true
+        } catch {
+            // 仅删除本调用落位的内容（并发安装先到者的目录不受影响，M8）。
+            if didMove {
+                try? fileManager.removeItem(at: destination)
+            }
+            throw PackageToolError.ioFailed(
+                "packages/\(report.pluginID.rawValue)/\(report.packageVersion.description)"
+            )
+        }
+
+        // 记录构造镜像 PluginInstallTransaction：启用意图恒 false，
+        // 授权快照与配置元数据保留既有记录值（新装为空集/空对象）；
+        // 时间戳由存储 upsert 刷新，本处只满足构造下界。
+        do {
+            let newRecord = try ManagedPluginRecord(
+                pluginID: report.pluginID,
+                activeVersion: report.packageVersion,
+                enabledIntent: false,
+                grantedCapabilities: previous?.grantedCapabilities ?? [],
+                configurationMetadata: previous?.configurationMetadata ?? .object([:]),
+                updatedAtMilliseconds: previous?.updatedAtMilliseconds ?? 0
+            )
+            _ = try store.upsert(newRecord)
+        } catch {
+            if didMove {
+                try? fileManager.removeItem(at: destination)
+            }
+            throw PackageToolError.ioFailed("plugin-management.json")
+        }
+
+        return PackageToolInstallResult(
+            pluginID: report.pluginID.rawValue,
+            version: report.packageVersion.description,
+            destinationRelativePath: "packages/\(report.pluginID.rawValue)/\(report.packageVersion.description)",
+            signatureStatus: report.signatureStatus.displayName
+        )
+    }
+
+    /// 暂存树安全扫描：符号链接不得逃逸包根，总大小（常规文件）≤256MiB。
+    private static func validateStagedTree(_ root: URL) throws {
+        let fileManager = FileManager.default
+        let resolvedRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        var totalBytes = 0
+        guard let enumerator = fileManager.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
+        ) else {
+            throw PackageToolError.installArchiveInvalid("无法枚举安装包内容")
+        }
+        for case let url as URL in enumerator {
+            let values = try? url.resourceValues(
+                forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
+            )
+            if values?.isSymbolicLink == true {
+                let resolved = url.resolvingSymlinksInPath().standardizedFileURL
+                if resolved.path != resolvedRoot.path && !resolved.path.hasPrefix(resolvedRoot.path + "/") {
+                    throw PackageToolError.installArchiveInvalid("安装包含指向包外的符号链接，已拒绝")
+                }
+                continue
+            }
+            if values?.isRegularFile == true {
+                totalBytes += values?.fileSize ?? 0
+                if totalBytes > 256 * 1024 * 1024 {
+                    throw PackageToolError.installArchiveInvalid("安装总大小超过 256MiB，已拒绝")
+                }
+            }
+        }
+    }
+
+    /// 暂存输入：ZIP 解压到暂存根并解析唯一包根；目录输入复制到暂存子目录
+    /// （镜像宿主「先复制到 staging 再校验」的顺序，原输入保持不动）。
+    private static func stagedPackage(_ source: URL, isZip: Bool, stagingRoot: URL) throws -> URL {
+        let fileManager = FileManager.default
+        do {
+            try fileManager.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+            if isZip {
+                try Self.extractZipArchive(source, to: stagingRoot)
+                return try Self.resolvedExtractedPackageRoot(stagingRoot)
+            }
+            let staged = stagingRoot.appendingPathComponent("package", isDirectory: true)
+            try fileManager.copyItem(at: source, to: staged)
+            return staged
+        } catch let error as PackageToolError {
+            throw error
+        } catch {
+            throw PackageToolError.ioFailed("staging")
+        }
+    }
+
+    /// 经 /usr/bin/ditto 解压 ZIP（与构建脚本同口径，如 ditto -x -k）。
+    private static func extractZipArchive(_ archive: URL, to destination: URL) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+        process.arguments = ["-x", "-k", archive.path, destination.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            throw PackageToolError.installArchiveInvalid("无法启动解压进程")
+        }
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            throw PackageToolError.installArchiveInvalid("ZIP 解压失败")
+        }
+    }
+
+    /// 解压根解析（镜像宿主 PluginArchiveInstaller 的根判定）：暂存根直接
+    /// 含 manifest.json 时即包根；否则唯一含 manifest.json 的非隐藏子目录
+    /// 为包根；__MACOSX 元数据目录不计入包内容。
+    private static func resolvedExtractedPackageRoot(_ stagingRoot: URL) throws -> URL {
+        let fileManager = FileManager.default
+        try? fileManager.removeItem(
+            at: stagingRoot.appendingPathComponent("__MACOSX", isDirectory: true)
+        )
+        if fileExists(stagingRoot.appendingPathComponent("manifest.json")) {
+            return stagingRoot
+        }
+        let candidates = ((try? fileManager.contentsOfDirectory(
+            at: stagingRoot, includingPropertiesForKeys: nil
+        )) ?? []).filter {
+            !$0.lastPathComponent.hasPrefix(".")
+                && fileExists($0.appendingPathComponent("manifest.json"))
+        }
+        guard candidates.count == 1, let root = candidates.first,
+            isInside(root: stagingRoot, url: root) else {
+            throw PackageToolError.installArchiveInvalid("压缩包中未找到唯一的完整插件目录")
+        }
+        return root
     }
 
     // MARK: 路径与目录辅助

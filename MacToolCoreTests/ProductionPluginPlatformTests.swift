@@ -407,6 +407,18 @@ final class ProductionPluginPlatformTests: XCTestCase {
         PluginPlatformPackageLayout.removeCurrentSymlink(platformDirectory: root, pluginID: id)
         XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: stable.path))
     }
+
+    /// MECH-8：无参调用预算——清单声明值原样生效、超上限夹紧、缺省回退 30 秒。
+    func testNoArgBudgetMsFollowsDeclaredTimeout() async {
+        let missing = await ProductionPluginActivator.noArgBudgetMs(declaredTimeoutMs: nil)
+        let declared = await ProductionPluginActivator.noArgBudgetMs(declaredTimeoutMs: 1_800_000)
+        let clamped = await ProductionPluginActivator.noArgBudgetMs(declaredTimeoutMs: 99_000_000)
+        let floored = await ProductionPluginActivator.noArgBudgetMs(declaredTimeoutMs: 0)
+        XCTAssertEqual(missing, 30_000)
+        XCTAssertEqual(declared, 1_800_000)
+        XCTAssertEqual(clamped, 3_600_000)
+        XCTAssertEqual(floored, 1)
+    }
 }
 
 private struct TestDiagnostics: PluginPlatformDiagnosticsSink {

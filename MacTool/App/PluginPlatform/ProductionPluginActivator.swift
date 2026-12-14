@@ -130,7 +130,18 @@ final class ProductionPluginActivator: PluginPlatformActivator, @unchecked Senda
 
     func executeCommand(pluginID: PluginID, commandID: CommandID) async throws {
         _ = try await executeCommand(pluginID: pluginID, commandID: commandID,
-            input: .object([:]), options: CallOptions(requestedTotalBudgetMs: 30_000))
+            input: .object([:]),
+            options: CallOptions(requestedTotalBudgetMs: Self.noArgBudgetMs(
+                declaredTimeoutMs: catalog.command(for: commandID)?.contribution.timeoutMs)))
+    }
+
+    /// 无参调用预算（MECH-8）：清单声明了 timeoutMs 时以其为准并夹紧到
+    /// 1...ProtocolDeadlines.maxTotalBudgetMs，使人工等待类长命令经默认
+    /// 无参入口也能跑满声明期限；未声明则维持默认 30 秒。
+    /// 路由器仍以该申请与清单值取较小值（声明值本身即上限）。
+    static func noArgBudgetMs(declaredTimeoutMs: Int?) -> Int64 {
+        guard let declaredTimeoutMs else { return ProtocolDeadlines.commandMs }
+        return min(max(Int64(declaredTimeoutMs), 1), ProtocolDeadlines.maxTotalBudgetMs)
     }
 
     func executeCommand(

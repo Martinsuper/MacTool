@@ -7,6 +7,8 @@ bundle id、MacToolFeatureID、目标名应不同；其余（编译设置、依�
 同步。任一漂移即失败，提示同步修改全部复制块。
 运行：python3 Scripts/check-plugin-target-parity.py
 退出码：0 一致；1 不一致（打印首个差异行）。
+未登记在 TARGETS 的 *Plugin 目标（process 插件形态天然不同构）只打印
+WARN 提醒检查面缺口，不判失败——新增插件目标时应同时评估是否加入注册表。
 """
 import re
 import sys
@@ -107,6 +109,17 @@ def main():
             else:
                 print(f"  行数不同: {len(ref_lines)} vs {len(got_lines)}")
             return 1
+
+    unregistered = sorted(
+        name for name in blocks
+        if name.endswith("Plugin") and name not in TARGETS and name != "MacToolPluginTool"
+    )
+    if unregistered:
+        print(
+            f"WARN: 以下插件目标未登记在 parity 注册表"
+            f"（结构漂移不会被本检查发现）: {unregistered}",
+            file=sys.stderr,
+        )
 
     print(f"PASS: {len(TARGETS)} 个插件目标结构一致，插件版本同步为 {versions[reference_name]}")
     return 0

@@ -620,6 +620,40 @@ targets:
     - target: PluginSDK
     - target: ServiceContracts
     - target: CoreTypes
+  MacToolMarkReviewPlugin:
+    type: application
+    platform: macOS
+    info:
+      path: Plugins/MarkReview/Generated/MacToolMarkReviewPlugin-Info.plist
+      properties:
+        CFBundleName: MacToolMarkReviewPlugin
+        CFBundleDisplayName: Markdown 审阅
+        LSUIElement: true
+        NSPrincipalClass: NSApplication
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+    settings:
+      base:
+        SWIFT_VERSION: '6'
+        PRODUCT_BUNDLE_IDENTIFIER: com.mactool.feature.markreview
+        MARKETING_VERSION: 1.0.2
+        CURRENT_PROJECT_VERSION: '1'
+    sources:
+    - path: Plugins/MarkReview/Runner
+    - path: Plugins/MarkReview/Runtime
+    - path: Plugins/MarkReview/Contracts
+    # 前端构建产物（Scripts/build-markreview-plugin.sh 先行在
+    # Plugins/MarkReview/Web/dist 生成）；干净检出中不存在该产物，
+    # optional 使宿主构建的 xcodegen 生成不失败（与 PassVault 的 pwb 资源同例）。
+    - path: Plugins/MarkReview/Web/dist
+      type: folder
+      buildPhase: resources
+      optional: true
+    dependencies:
+    - target: ExtensionTransport
+    - target: PluginSDK
+    - target: ServiceContracts
+    - target: CoreTypes
   MacToolNativeFeatureTestHost:
     type: application
     platform: macOS
@@ -752,6 +786,10 @@ schemes:
     test:
       targets:
       - VoiceInputPlatformTests
+  MacToolMarkReviewPlugin:
+    build:
+      targets:
+        MacToolMarkReviewPlugin: all
   MacToolNativeFeatureTestHost:
     build:
       targets:

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <title>Mark Review</title>
+  </head>
+  <body>
+    <header class="mr-toolbar">
+      <div class="mr-doc-info">
+        <img class="mr-app-icon" src="/logo-44.png" alt="Mark Review" width="22" height="22" />
+        <span class="mr-doc-divider" aria-hidden="true"></span>
+        <svg class="mr-icon mr-doc-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="8" y1="13" x2="16" y2="13" />
+          <line x1="8" y1="17" x2="13" y2="17" />
+        </svg>
+        <span id="doc-title" class="mr-doc-title">未命名.md</span>
+        <span id="doc-dirty" class="mr-doc-dirty" title="有未保存的更改" role="img" aria-label="有未保存的更改" hidden>●</span>
+        <span id="review-badge" class="mr-review-badge" hidden>
+          <svg class="mr-icon mr-icon-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
+          </svg>
+          <span id="review-badge-text">待你审阅</span>
+        </span>
+        <span id="pin-slot-chip" class="mr-slot-chip" hidden></span>
+      </div>
+      <div class="mr-toolbar-actions">
+        <button id="btn-pin" class="mr-icon-btn" type="button" title="钉住到边角槽位 (⌘⇧P)" aria-label="钉住到边角槽位" aria-haspopup="true" aria-expanded="false" aria-controls="pin-popover">
+          <svg class="mr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 17v5" />
+            <path d="M9 3h6l-.8 6.2L17 12H7l2.8-2.8z" />
+          </svg>
+        </button>
+        <button id="btn-open" class="mr-icon-btn" type="button" title="打开文件 (⌘O)" aria-label="打开文件">
+          <svg class="mr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z" />
+          </svg>
+        </button>
+        <button id="btn-save" class="mr-icon-btn" type="button" title="保存文件 (⌘S)" aria-label="保存文件">
+          <svg class="mr-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+            <polyline points="17 21 17 13 7 13 7 21" />
+            <polyline points="7 3 7 8 15 8" />
+          </svg>
+        </button>
+        <button id="btn-fullscreen" class="mr-icon-btn" type="button" title="切换全屏" aria-label="切换全屏" aria-pressed="false">
+          <svg class="mr-icon mr-icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 3 21 3 21 9" />
+            <polyline points="9 21 3 21 3 15" />
+            <line x1="21" y1="3" x2="14" y2="10" />
+            <line x1="3" y1="21" x2="10" y2="14" />
+          </svg>
+          <svg class="mr-icon mr-icon-compress" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="4 14 10 14 10 20" />
+            <polyline points="20 10 14 10 14 4" />
+            <line x1="14" y1="10" x2="21" y2="3" />
+            <line x1="3" y1="21" x2="10" y2="14" />
+          </svg>
+        </button>
+      </div>
+    </header>
+    <div id="pin-popover" class="mr-pin-popover" hidden>
+      <h2 class="mr-pin-title">钉到边角槽位</h2>
+      <p class="mr-pin-sub">选择位置后窗口将收为紧凑尺寸并恒置于最上方。</p>
+      <div id="pin-slot-grid" class="mr-slot-grid"></div>
+      <div class="mr-pin-foot">
+        <span>快捷键 <span class="mr-kbd">⌘⇧P</span> 自动钉到首个空闲槽；双击工具栏空白区或 <span class="mr-kbd">⌘⇧E</span> 展开/收起</span>
+        <button id="btn-unpin" class="mr-unpin-btn" type="button" hidden>取消钉住</button>
+      </div>
+    </div>
+    <div id="editor"></div>
+    <div id="review-dock" class="mr-review-dock" hidden>
+      <div class="mr-review-dock-head">
+        <span id="review-dock-title">AI 审阅请求</span>
+      </div>
+      <div class="mr-review-dock-body">
+        <textarea
+          id="review-comment"
+          class="mr-comment-input"
+          rows="1"
+          placeholder="可选审阅批注..."
+        ></textarea>
+        <div class="mr-review-dock-actions">
+          <button id="btn-reject" class="mr-btn mr-btn-warn" type="button">
+            <svg class="mr-icon mr-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+            </svg>
+            <span>提出修改</span>
+          </button>
+          <button id="btn-approve" class="mr-btn mr-btn-primary" type="button">
+            <svg class="mr-icon mr-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+            <span>确认通过</span>
+          </button>
+        </div>
+      </div>
+      <div
+        id="review-hint"
+        class="mr-review-dock-hint"
+        data-tone="approve"
+        role="status"
+        aria-live="polite"
+        title="批注为空时提交为「确认通过」；填写批注后提交为「提出修改」"
+      >
+        <span class="mr-kbd" aria-hidden="true">⌘ + Enter</span>
+        <svg class="mr-hint-icon" data-icon="approve" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="20 6 9 17 4 12" />
+        </svg>
+        <svg class="mr-hint-icon" data-icon="changes" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 20h9" />
+          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+        </svg>
+        <svg class="mr-hint-icon mr-hint-spinner" data-icon="busy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" stroke-opacity="0.2" />
+          <path d="M21 12a9 9 0 0 0-9-9" />
+        </svg>
+        <svg class="mr-hint-icon" data-icon="error" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <line x1="12" y1="7.5" x2="12" y2="13" />
+          <line x1="12" y1="16.5" x2="12.01" y2="16.5" />
+        </svg>
+        <span id="review-hint-text">提交 · 结果：确认通过（批注为空）</span>
+      </div>
+    </div>
+    <div id="review-toast" class="mr-toast" role="status" aria-live="polite" hidden>
+      <span class="mr-toast-dot" aria-hidden="true"></span>
+      <span id="review-toast-text"></span>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

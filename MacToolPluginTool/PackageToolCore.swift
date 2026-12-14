@@ -12,6 +12,9 @@
 //   （不跟随符号链接、排除 integrity.json 本体与嵌套输出目录自身）；
 // - verify：以 T30 验证器核验（签名存在则发布口径验签，缺失明确报告
 //   开发未签名），枚举视图排除 integrity.json 本体；
+// - install（MECH-9）：以 verify 同口径核验暂存包，开发未签名须显式
+//   --trust-development；落位 packages/<id>/<version>/ 并经 PluginKernel
+//   管理存储写记录（启用意图恒 false），不创建 current 软链（宿主对齐）；
 // - new：模板版本锁定全部派生自 SDK 单一来源常量（PackageToolVersionLock）。
 // 全部错误为 PackageToolError（相对路径 + 类别文案），绝不回显源目录
 // 绝对路径、文件正文与令牌样例；成功输出仅结论与相对路径摘要。
@@ -42,7 +45,8 @@ public struct PackageTool: Sendable {
       validate <dir>                            校验插件清单与执行入口
       package <srcDir> <outDir> [--arch <a|macos-universal>]    校验并打包（输出目录须不存在或为空）
       verify <dir>                              按完整性清单核验包
-      new <outDir> --template swift|declarative 生成模板（输出目录须不存在或为空）
+      install <pkg|zip> --data-dir <dir> [--trust-development]    安装插件包到数据目录（不创建 current 软链，由宿主启动时对齐；开发未签名包需 --trust-development）
+      new <outDir> --template swift|declarative|swift-process 生成模板（输出目录须不存在或为空）
       dev <dir>                                 开发调试会话（监听变更重载，SIGINT/SIGTERM 停会话退出）
       test [--mode native|external|all]         合规测试（缺省 all；原生与外部同语义）
       --help | help                             显示本帮助
@@ -109,6 +113,8 @@ public struct PackageTool: Sendable {
                 throw PackageToolError.argumentError("dev 需要恰好一个目录参数")
             }
             return .dev(directory: rest[0])
+        case "install":
+            return try parseInstallArguments(rest)
         case "package":
             return try parsePackageArguments(rest)
         case "new":
@@ -163,6 +169,60 @@ public struct PackageTool: Sendable {
             sourceDirectory: positionals[0],
             outputDirectory: positionals[1],
             architecture: architecture
+        )
+    }
+
+    private static func parseInstallArguments(_ rest: [String]) throws -> PackageToolCommand {
+        if rest.count == 1, rest[0] == "--help" || rest[0] == "help" || rest[0] == "-h" {
+            return .help
+        }
+        var positionals: [String] = []
+        var dataDirectory: String?
+        var trustDevelopment = false
+        var index = 0
+        while index < rest.count {
+            let argument = rest[index]
+            if argument == "--data-dir" {
+                guard dataDirectory == nil else {
+                    throw PackageToolError.argumentError("--data-dir 参数重复")
+                }
+                guard index + 1 < rest.count, !rest[index + 1].isEmpty,
+                    !rest[index + 1].hasPrefix("-") else {
+                    throw PackageToolError.argumentError("--data-dir 缺少参数值")
+                }
+                dataDirectory = rest[index + 1]
+                index += 2
+            } else if argument.hasPrefix("--data-dir=") {
+                guard dataDirectory == nil else {
+                    throw PackageToolError.argumentError("--data-dir 参数重复")
+                }
+                let value = String(argument.dropFirst("--data-dir=".count))
+                guard !value.isEmpty, !value.hasPrefix("-") else {
+                    throw PackageToolError.argumentError("--data-dir 参数值非法")
+                }
+                dataDirectory = value
+                index += 1
+            } else if argument == "--trust-development" {
+                guard !trustDevelopment else {
+                    throw PackageToolError.argumentError("--trust-development 参数重复")
+                }
+                trustDevelopment = true
+                index += 1
+            } else if argument.hasPrefix("-") {
+                throw PackageToolError.argumentError("install 含未知参数")
+            } else {
+                positionals.append(argument)
+                index += 1
+            }
+        }
+        guard positionals.count == 1, !positionals[0].isEmpty else {
+            throw PackageToolError.argumentError("install 需要恰好一个包目录或 ZIP 参数")
+        }
+        guard let dataDirectory else {
+            throw PackageToolError.argumentError("install 缺少 --data-dir 参数")
+        }
+        return .install(
+            package: positionals[0], dataDirectory: dataDirectory, trustDevelopment: trustDevelopment
         )
     }
 
@@ -277,6 +337,13 @@ public struct PackageTool: Sendable {
             let report = try verifyPackage(at: Self.absoluteURL(for: directory))
             return "verify: ok \(report.pluginID.rawValue)@\(report.packageVersion.description) "
                 + "files=\(report.fileCount) signature=\(report.signatureStatus.displayName)"
+        case .install(let package, let dataDirectory, let trustDevelopment):
+            let result = try installPackage(
+                at: Self.absoluteURL(for: package),
+                dataDirectory: Self.absoluteURL(for: dataDirectory),
+                trustDevelopment: trustDevelopment
+            )
+            return "install: ok \(result.pluginID)@\(result.version) -> \(result.destinationRelativePath)"
         case .create(let template, let output):
             let result = try createTemplate(at: Self.absoluteURL(for: output), template: template)
             return "new: ok template=\(result.template.rawValue) files=\(result.files.joined(separator: ","))"

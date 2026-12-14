@@ -65,6 +65,12 @@ public enum PackageToolError: Error, Equatable, Sendable, CustomStringConvertibl
     case verificationFailed(String)
     /// 读写失败（载荷为相对路径或固定类别文案）。
     case ioFailed(String)
+    /// install 目标已存在（同 ID 同版本），拒绝重复安装。
+    case installDestinationExists
+    /// install 开发未签名包缺少显式信任（--trust-development）。
+    case installTrustRequired
+    /// install ZIP 包无效（载荷为固定类别文案，不回显路径）。
+    case installArchiveInvalid(String)
 
     /// 机器可判定类别名（与大小写敏感的 case 名一致）。
     public var category: String {
@@ -82,6 +88,9 @@ public enum PackageToolError: Error, Equatable, Sendable, CustomStringConvertibl
         case .integrityInvalid: return "integrityInvalid"
         case .verificationFailed: return "verificationFailed"
         case .ioFailed: return "ioFailed"
+        case .installDestinationExists: return "installDestinationExists"
+        case .installTrustRequired: return "installTrustRequired"
+        case .installArchiveInvalid: return "installArchiveInvalid"
         }
     }
 
@@ -113,6 +122,12 @@ public enum PackageToolError: Error, Equatable, Sendable, CustomStringConvertibl
             return "[\(category)] 完整性验证失败：\(detail)"
         case .ioFailed(let detail):
             return "[\(category)] 读写失败：\(detail)"
+        case .installDestinationExists:
+            return "[\(category)] 安装目标已存在（同 ID 同版本），拒绝重复安装"
+        case .installTrustRequired:
+            return "[\(category)] 开发未签名包需要显式信任：请添加 --trust-development"
+        case .installArchiveInvalid(let detail):
+            return "[\(category)] ZIP 包无效：\(detail)"
         }
     }
 }
@@ -125,6 +140,8 @@ public enum PackageToolTemplate: String, Sendable, CaseIterable {
     case swift
     /// 声明式模板：manifest + 工作流定义文件。
     case declarative
+    /// Swift 进程模板：process 模式独立 App 骨架（Runner/Contracts/Runtime）。
+    case swiftProcess = "swift-process"
 }
 
 /// 解析后的子命令（参数解析纯函数，全部可由测试直接调用）。
@@ -137,7 +154,9 @@ public enum PackageToolCommand: Equatable, Sendable {
     case package(sourceDirectory: String, outputDirectory: String, architecture: String?)
     /// `verify <dir>`。
     case verify(directory: String)
-    /// `new <outDir> --template swift|declarative`。
+    /// `install <packageDir|zip> --data-dir <dir> [--trust-development]`（MECH-9）。
+    case install(package: String, dataDirectory: String, trustDevelopment: Bool)
+    /// `new <outDir> --template swift|declarative|swift-process`。
     case create(template: PackageToolTemplate, outputDirectory: String)
     /// `dev <dir>`（T37 开发调试会话：监听变更重载，信号退出）。
     case dev(directory: String)
@@ -187,6 +206,25 @@ public struct PackageToolPackageResult: Sendable, Equatable {
         self.architecture = architecture
         self.files = files
         self.signatureAlgorithm = signatureAlgorithm
+    }
+}
+
+/// install 成功结论（目标为相对数据目录的布局路径，不含绝对路径）。
+public struct PackageToolInstallResult: Sendable, Equatable {
+    /// 插件 ID。
+    public let pluginID: String
+    /// 插件版本。
+    public let version: String
+    /// 安装目标布局相对路径（`packages/<id>/<version>`，相对 --data-dir）。
+    public let destinationRelativePath: String
+    /// 签名状态文案（与 verify 同口径，如开发模式未签名）。
+    public let signatureStatus: String
+
+    public init(pluginID: String, version: String, destinationRelativePath: String, signatureStatus: String) {
+        self.pluginID = pluginID
+        self.version = version
+        self.destinationRelativePath = destinationRelativePath
+        self.signatureStatus = signatureStatus
     }
 }
 

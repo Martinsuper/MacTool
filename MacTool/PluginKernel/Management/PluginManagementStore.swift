@@ -17,6 +17,7 @@
 //   内存快照（与损坏状态）保持不变。
 //
 
+import Darwin
 import Foundation
 import PluginSDK
 
@@ -34,6 +35,9 @@ public final class PluginManagementStore: @unchecked Sendable {
     /// 变更锁：串行化加载与写入（持有期间不持有状态锁执行 IO），
     /// 避免并发变更以同一基线互相覆盖（丢失更新）。
     private let mutationLock = NSLock()
+    /// 跨进程文件锁 URL（仅目录构造时设置）：与 CLI 安装工具共用同一把
+    /// 文件锁串行化 plugin-management.json 的读改写临界区（M9）。
+    private var fileLockURL: URL?
 
     /// 加载状态：未加载 / 已加载快照 / 已损坏（携带诊断）。
     private enum LoadState {
@@ -56,6 +60,7 @@ public final class PluginManagementStore: @unchecked Sendable {
             backend: FilePluginManagementBackend(directory: directory),
             clock: clock
         )
+        fileLockURL = directory.appendingPathComponent("plugin-management.lock")
     }
 
     /// 当前损坏诊断；非损坏状态（未加载/已加载）返回 nil。
@@ -305,12 +310,38 @@ public final class PluginManagementStore: @unchecked Sendable {
     ) throws -> [PluginID: ManagedPluginRecord] {
         mutationLock.lock()
         defer { mutationLock.unlock() }
+        // 跨进程文件锁覆盖基线读取→变换→落盘的完整临界区（M9）：宿主与
+        // PluginTool 两个写入进程由此串行，后写者不会以旧基线整表覆盖先写者。
+        let fileLockFD = Self.acquireFileLock(at: fileLockURL)
+        defer {
+            if let fileLockFD {
+                Darwin.lockf(fileLockFD, F_ULOCK, 0)
+                Darwin.close(fileLockFD)
+            }
+        }
         var working = try ensuredBaseline(replacingCorrupt: replacingCorrupt)
         try transform(&working)
         let data = Self.encodeSnapshot(working)
         try backend.writeManagementData(data)
         publish(.loaded(working))
         return working
+    }
+
+    /// 取得跨进程文件锁（无锁 URL 时返回 nil 跳过；打开/加锁失败同样跳过，
+    /// 退回进程内锁语义）。
+    private static func acquireFileLock(at url: URL?) -> Int32? {
+        guard let url else { return nil }
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        let fd = Darwin.open(url.path, O_CREAT | O_RDWR | O_CLOEXEC, 0o644)
+        guard fd >= 0 else { return nil }
+        if Darwin.lockf(fd, F_LOCK, 0) != 0 {
+            Darwin.close(fd)
+            return nil
+        }
+        return fd
     }
 
     // MARK: - 序列化
