@@ -39,6 +39,8 @@ public actor SharedExtensionHostSupervisor: ExtensionHostTransportClient {
         public let idleTimeoutSeconds: TimeInterval
         /// 出站请求期限毫秒数（默认 ProtocolDeadlines.commandMs）。
         public let requestTimeoutMilliseconds: Int64
+        /// 额外注入 Extension Host 子进程的环境变量（空表示沿用最小环境）。
+        public let additionalEnvironment: [String: String]
 
         public init(
             nodeExecutableURL: URL? = nil,
@@ -46,7 +48,8 @@ public actor SharedExtensionHostSupervisor: ExtensionHostTransportClient {
             hostScriptPath: String,
             hostSessionID: SessionID,
             idleTimeoutSeconds: TimeInterval = 60,
-            requestTimeoutMilliseconds: Int64 = ProtocolDeadlines.commandMs
+            requestTimeoutMilliseconds: Int64 = ProtocolDeadlines.commandMs,
+            additionalEnvironment: [String: String] = [:]
         ) {
             self.nodeExecutableURL = nodeExecutableURL
             self.bundledNodePath = bundledNodePath
@@ -54,6 +57,7 @@ public actor SharedExtensionHostSupervisor: ExtensionHostTransportClient {
             self.hostSessionID = hostSessionID
             self.idleTimeoutSeconds = idleTimeoutSeconds
             self.requestTimeoutMilliseconds = requestTimeoutMilliseconds
+            self.additionalEnvironment = additionalEnvironment
         }
     }
 
@@ -108,6 +112,7 @@ public actor SharedExtensionHostSupervisor: ExtensionHostTransportClient {
         hostScriptPath: String,
         hostSessionID: SessionID,
         idleTimeoutSeconds: TimeInterval = 60,
+        additionalEnvironment: [String: String] = [:],
         launcher: any ExternalProcessLauncher = FoundationProcessLauncher()
     ) throws {
         try self.init(
@@ -116,7 +121,8 @@ public actor SharedExtensionHostSupervisor: ExtensionHostTransportClient {
                 bundledNodePath: bundledNodePath,
                 hostScriptPath: hostScriptPath,
                 hostSessionID: hostSessionID,
-                idleTimeoutSeconds: idleTimeoutSeconds
+                idleTimeoutSeconds: idleTimeoutSeconds,
+                additionalEnvironment: additionalEnvironment
             ),
             launcher: launcher
         )
@@ -223,9 +229,15 @@ public actor SharedExtensionHostSupervisor: ExtensionHostTransportClient {
         }
         let spec: ExternalProcessSpec
         do {
+            let environment: [String: String]? = configuration.additionalEnvironment.isEmpty ? nil : {
+                var merged = ExternalProcessSpec.makeMinimalEnvironment()
+                for (key, value) in configuration.additionalEnvironment where !key.isEmpty { merged[key] = value }
+                return merged
+            }()
             spec = try ExternalProcessSpec(
                 executableURL: nodeURL,
-                arguments: [configuration.hostScriptPath]
+                arguments: [configuration.hostScriptPath],
+                environment: environment
             )
         } catch {
             clearPendingConnection(id: id)

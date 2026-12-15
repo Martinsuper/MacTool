@@ -312,6 +312,28 @@ final class ProductionPluginPlatform {
         startBackgroundServices: Bool = false,
         presentsPanels: Bool = true
     ) -> ProductionPluginPlatform? {
+        makeIfAvailable(
+            baseDirectory: baseDirectory,
+            extensionHostOptions: ExtensionHostComposition.Options(
+                hostScriptPath: hostScriptPath,
+                nodeExecutableURL: nodeExecutableURL,
+                clipboardAdapter: clipboardAdapter,
+                permissionPolicy: permissionPolicy,
+                mcpSocketPath: mcpSocketPath,
+                presentsPanels: presentsPanels
+            ),
+            startBackgroundServices: startBackgroundServices
+        )
+    }
+
+    /// 更清晰的重载：Extension Host 装配选项整体传入（仅 3 参数），
+    /// 行为与既有 8 参数重载一致（该重载组装 Options 后委托至此）。
+    @MainActor
+    static func makeIfAvailable(
+        baseDirectory: URL? = nil,
+        extensionHostOptions: ExtensionHostComposition.Options,
+        startBackgroundServices: Bool = false
+    ) -> ProductionPluginPlatform? {
         do {
             let baseDirectory = try baseDirectory ?? FileManager.default.url(
                 for: .applicationSupportDirectory,
@@ -336,14 +358,7 @@ final class ProductionPluginPlatform {
                 platformDirectory: platformDirectory,
                 operationClock: clock,
                 managementStore: store,
-                extensionHostOptions: ExtensionHostComposition.Options(
-                    hostScriptPath: hostScriptPath,
-                    nodeExecutableURL: nodeExecutableURL,
-                    clipboardAdapter: clipboardAdapter,
-                    permissionPolicy: permissionPolicy,
-                    mcpSocketPath: mcpSocketPath,
-                    presentsPanels: presentsPanels
-                )
+                extensionHostOptions: extensionHostOptions
             )
             let signatureVerifier = Self.makeSignatureVerifier()
             let signingEnforced = signatureVerifier is Ed25519PackageSignatureVerifier
