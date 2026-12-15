@@ -105,9 +105,9 @@ struct PluginManagementPageView: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .frame(maxWidth: 260, alignment: .leading)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(Color(nsColor: .separatorColor).opacity(0.4), lineWidth: 0.5)
                 }
                 Picker("", selection: $filterMode) {
@@ -162,7 +162,8 @@ struct PluginManagementPageView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .overlay {
             if isDropTargeted {
-                RoundedRectangle(cornerRadius: 12).stroke(.tint, style: StrokeStyle(lineWidth: 2, dash: [8]))
+                RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius)
+                    .stroke(.tint, style: StrokeStyle(lineWidth: 2, dash: [8]))
                     .padding(6).allowsHitTesting(false)
             }
         }
@@ -198,12 +199,15 @@ struct PluginManagementPageView: View {
         }
         .font(.caption)
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, SettingsDesignMetrics.cardPaddingHorizontal)
+        .padding(.vertical, SettingsDesignMetrics.cardPaddingVertical)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(
+            Color(nsColor: .controlBackgroundColor).opacity(0.6),
+            in: RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
+        )
         .overlay {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
                 .stroke(Color(nsColor: .separatorColor).opacity(0.5), style: StrokeStyle(lineWidth: 0.7, dash: [5, 4]))
         }
     }
@@ -256,7 +260,7 @@ struct PluginManagementPageView: View {
                 .padding(.vertical, 4)
             }
             .background(
-                Color(nsColor: .controlBackgroundColor).opacity(0.85),
+                Color(nsColor: .controlBackgroundColor),
                 in: RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
             )
             .overlay {

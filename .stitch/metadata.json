@@ -1,0 +1,45 @@
+{
+  "designSystem": {
+    "displayName": "MacTool Palladium",
+    "localFile": ".stitch/DESIGN.md",
+    "primary": "#0071E3",
+    "backgroundLight": "#F5F5F7",
+    "surfaceLight": "#FFFFFF",
+    "backgroundDark": "#1C1C1E",
+    "surfaceDark": "#2C2C2E",
+    "fonts": "SF Pro / SF Mono",
+    "roundness": "ROUND_EIGHT",
+    "projects": [
+      {
+        "projectId": "116166187894954124",
+        "title": "MacTool UI Redesign",
+        "url": "https://stitch.withgoogle.com/projects/116166187894954124",
+        "assetId": "e3be505e6e9f416fbdd6d1500e52b940",
+        "persistedScreens": [
+          { "slug": "host-settings-plugin", "title": "MacTool Settings — 密码库（TS）详情", "screenId": "34fd7eec311640bead770e815de250ea" },
+          { "slug": "command-palette", "title": "MacTool Command Palette", "screenId": "9fd6e83f48be4663a040f7191dd9efac" },
+          { "slug": "passvault-vault", "title": "MacTool 密码库 — 保险库工作区", "screenId": "03b767608de549f3818ccc062c2b31de" },
+          { "slug": "passvault-sync", "title": "MacTool 密码库 — 同步", "screenId": "12225e6013624a97aaa6362b84acf0c5" },
+          { "slug": "markreview-editor", "title": "MacTool MarkReview — Markdown 编辑器与 AI 审阅", "screenId": "ae0838051fe54e4bb6fa48a4ec697534" }
+        ]
+      },
+      {
+        "projectId": "2341132104941943501",
+        "title": "MacTool UI Redesign — Panels & Plugins",
+        "url": "https://stitch.withgoogle.com/projects/2341132104941943501",
+        "assetId": "1e17ab600f3045aeacc64b4765a65658",
+        "persistedScreens": [],
+        "note": "同一 DESIGN.md 已建设计系统；7 个界面的生成调用均返回成功稿，但 Stitch 侧未落库为画布实例（疑似账号 5 屏上限），需在网页端用 Palladium 设计系统续生成或额度恢复后重试。"
+      }
+    ]
+  },
+  "generatedButNotPersisted": [
+    "plugin-management",
+    "status-menu-settings",
+    "menubar-menu",
+    "passvault-onboarding",
+    "passvault-settings-audit",
+    "passvault-quick-search",
+    "markreview-inbox"
+  ]
+}

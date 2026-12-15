@@ -14,19 +14,19 @@ import SwiftUI
 /// 紧凑档：横向比纵向略宽，行高由控件本身决定，页面只收外围留白。
 public enum SettingsDesignMetrics {
     /// 详情页四周内边距。
-    public static let pagePadding: CGFloat = 16
+    public static let pagePadding: CGFloat = 20
     /// 分组卡片之间的垂直间距。
-    public static let sectionSpacing: CGFloat = 12
+    public static let sectionSpacing: CGFloat = 14
     /// 卡片圆角半径。
-    public static let cardRadius: CGFloat = 10
+    public static let cardRadius: CGFloat = 12
     /// 卡片横向内边距。
-    public static let cardPaddingHorizontal: CGFloat = 12
+    public static let cardPaddingHorizontal: CGFloat = 14
     /// 卡片纵向内边距。
-    public static let cardPaddingVertical: CGFloat = 8
+    public static let cardPaddingVertical: CGFloat = 10
     /// 卡片内行间距。
-    public static let rowSpacing: CGFloat = 6
+    public static let rowSpacing: CGFloat = 8
     /// 页头图标瓦片尺寸。
-    public static let headerIconSize: CGFloat = 28
+    public static let headerIconSize: CGFloat = 32
     /// 表单标签列宽：左对齐固定宽，使各行控件左边缘对齐。
     public static let labelColumnWidth: CGFloat = 168
 
@@ -51,7 +51,7 @@ public struct SettingsDesignSectionLabel: View {
     }
 }
 
-/// 统一分组卡片：标题在卡外上方、内容在半透明控制背景卡内、脚注在卡外下方，
+/// 统一分组卡片：标题在卡外上方、内容在控制背景卡内、脚注在卡外下方，
 /// 与插件侧历史外观（MTSettingsSection）同构，此处为收敛后的单一实现。
 /// 危险变体（isDanger）：破坏性操作分区专用——浅红底 + 红色描边，与普通操作卡
 /// 拉开距离防误点；是否进入危险区由动作的 destructive 标志通用决定，不按插件区分。
@@ -89,7 +89,7 @@ public struct SettingsDesignSectionCard<Content: View>: View {
             .background(
                 isDanger
                     ? Color(nsColor: .systemRed).opacity(0.05)
-                    : Color(nsColor: .controlBackgroundColor).opacity(0.85),
+                    : Color(nsColor: .controlBackgroundColor),
                 in: RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
             )
             .overlay {
@@ -123,7 +123,7 @@ public struct SettingsDesignCardModifier: ViewModifier {
             .padding(.vertical, SettingsDesignMetrics.cardPaddingVertical)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                Color(nsColor: .controlBackgroundColor).opacity(0.85),
+                Color(nsColor: .controlBackgroundColor),
                 in: RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
             )
             .overlay {
@@ -169,15 +169,15 @@ public struct SettingsDesignPageHeader<Actions: View>: View {
                 .frame(width: SettingsDesignMetrics.headerIconSize, height: SettingsDesignMetrics.headerIconSize)
                 .background(
                     Color(nsColor: .controlBackgroundColor),
-                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
                 .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .strokeBorder(SettingsDesignMetrics.cardBorderColor(colorScheme), lineWidth: 0.5)
                 }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                 if let subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .font(.caption)
@@ -282,7 +282,7 @@ public struct SettingsDesignStatCard: View {
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            Color(nsColor: .controlBackgroundColor).opacity(0.85),
+            Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
         )
         .overlay {
@@ -361,9 +361,9 @@ public struct SettingsDesignStatusBadge: View {
 
     public var body: some View {
         Text(text)
-            .font(.caption2.weight(.semibold))
+            .font(.caption.weight(.semibold))
             .foregroundStyle(tone.color)
-            .padding(.horizontal, 7)
+            .padding(.horizontal, 8)
             .padding(.vertical, 2)
             .background(tone.color.opacity(0.13), in: Capsule())
             .lineLimit(1)
@@ -445,11 +445,11 @@ public struct SettingsDesignQuotaCard: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, SettingsDesignMetrics.cardPaddingHorizontal)
+        .padding(.vertical, SettingsDesignMetrics.cardPaddingVertical)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            Color(nsColor: .controlBackgroundColor).opacity(0.85),
+            Color(nsColor: .controlBackgroundColor),
             in: RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
         )
         .overlay {

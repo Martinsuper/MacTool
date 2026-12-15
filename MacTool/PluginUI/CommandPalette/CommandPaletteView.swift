@@ -38,6 +38,7 @@ public struct CommandPaletteView: View {
         }
         .frame(width: 680, height: 440)
         .background(Color(nsColor: .windowBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .onAppear {
             isSearchFocused = true
         }
@@ -168,6 +169,12 @@ public struct CommandPaletteView: View {
                     : Color.clear
             )
             .cornerRadius(6)
+            .overlay {
+                if index == model.selectedIndex {
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(Color(nsColor: .selectedContentBackgroundColor), lineWidth: 1)
+                }
+            }
         }
         .buttonStyle(.plain)
     }

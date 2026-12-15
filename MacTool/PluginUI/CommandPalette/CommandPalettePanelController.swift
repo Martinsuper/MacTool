@@ -194,6 +194,7 @@ public final class CommandPalettePanelController {
         newPanel.level = .floating
         newPanel.isFloatingPanel = true
         newPanel.hasShadow = true
+        newPanel.backgroundColor = .clear
         newPanel.isMovableByWindowBackground = false
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         newPanel.hidesOnDeactivate = false
@@ -210,6 +211,10 @@ public final class CommandPalettePanelController {
         }
         let hostingView = NSHostingView(rootView: rootView)
         hostingView.frame = NSRect(origin: .zero, size: Self.panelSize)
+        hostingView.wantsLayer = true
+        hostingView.layer?.cornerRadius = 14
+        hostingView.layer?.cornerCurve = .continuous
+        hostingView.layer?.masksToBounds = true
         newPanel.contentView = hostingView
         panel = newPanel
         return newPanel
