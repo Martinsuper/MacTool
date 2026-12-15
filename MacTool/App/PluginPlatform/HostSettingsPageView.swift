@@ -38,6 +38,10 @@ private struct HostSettingsEntry: Identifiable {
     let contributions: [SettingsContribution]
     /// 设置命令 ID（清单声明了「<插件ID>.settings」时非 nil）。
     let settingsCommandID: CommandID?
+    /// 打开主界面命令 ID（清单声明了「<插件ID>.open」时非 nil）。
+    let openCommandID: CommandID?
+    /// 打开主界面命令展示标题（取该命令的 title）。
+    let openCommandTitle: String?
     /// 宿主管理命令 ID（清单声明了「<插件ID>.manage」时非 nil）。
     let managementCommandID: CommandID?
     /// 清单声明的全局热键列表。
@@ -77,16 +81,20 @@ private struct HostSettingsEntry: Identifiable {
             .compactMap { manifest in
                 let commandID = manifest.contributions.commands
                     .first { $0.id.rawValue == manifest.id.rawValue + ".settings" }?.id
+                let openCommand = manifest.contributions.commands
+                    .first { $0.id.rawValue == manifest.id.rawValue + ".open" }
                 let managementCommandID = manifest.contributions.commands
                     .first { $0.id.rawValue == manifest.id.rawValue + ".manage" }?.id
                 guard !manifest.contributions.settings.isEmpty || commandID != nil
-                        || managementCommandID != nil
+                        || managementCommandID != nil || openCommand != nil
                         || !manifest.contributions.hotkeys.isEmpty else { return nil }
                 return HostSettingsEntry(
                     pluginID: manifest.id,
                     displayName: manifest.name,
                     contributions: manifest.contributions.settings,
                     settingsCommandID: commandID,
+                    openCommandID: openCommand?.id,
+                    openCommandTitle: openCommand?.title,
                     managementCommandID: managementCommandID,
                     hotkeys: manifest.contributions.hotkeys,
                     commandTitles: Dictionary(
@@ -139,6 +147,9 @@ struct HostSettingsPageView: View {
     @State private var activatedPluginIDs: Set<PluginID> = []
     /// 页头启用开关切换中插件（防重复提交）。
     @State private var togglingPluginID: PluginID?
+    /// 启停失败插件与类别化错误文案（详情区页头下方呈现，不静默失败）。
+    @State private var toggleErrorPluginID: PluginID?
+    @State private var toggleErrorMessage: String?
 
     private var selection: HostSettingsSelection? { selectionModel.selection }
     /// 可调起设置命令的插件集合（已激活 ∪ 启用意图，与管理页同口径）。
@@ -361,6 +372,13 @@ struct HostSettingsPageView: View {
                     .padding(.horizontal, SettingsDesignMetrics.pagePadding)
                     .padding(.bottom, 8)
             }
+            if toggleErrorPluginID == entry.pluginID, let toggleErrorMessage {
+                Label(toggleErrorMessage, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(.red)
+                    .padding(.horizontal, SettingsDesignMetrics.pagePadding)
+                    .padding(.bottom, 8)
+            }
             Divider()
             ScrollView {
                 detailColumns(entry: entry)
@@ -400,7 +418,8 @@ struct HostSettingsPageView: View {
                     )
                     .id("hotkeys-\(entry.pluginID.rawValue)")
                 }
-                if !hasManagement && !hasForm && entry.settingsCommandID != nil {
+                if !hasManagement && !hasForm
+                    && (entry.settingsCommandID != nil || entry.openCommandID != nil) {
                     settingsOnlyGuidance(entry: entry)
                 }
             }
@@ -428,16 +447,38 @@ struct HostSettingsPageView: View {
     /// 而非空白（此前此类条目详情为空）。
     @ViewBuilder
     private func settingsOnlyGuidance(entry: HostSettingsEntry) -> some View {
+        let hasOpen = entry.openCommandID != nil
         SettingsDesignSectionCard {
             SettingsDesignEmptyState(
                 symbol: HostSettingsEntry.symbolName(for: entry.pluginID),
-                title: "设置在插件自己的窗口中",
-                message: "此插件未提供宿主内设置，打开其设置窗口即可配置。"
+                title: hasOpen ? "独立窗口界面" : "设置在插件自己的窗口中",
+                message: hasOpen
+                    ? "打开主界面即可使用全部功能，或直接前往插件设置。"
+                    : "此插件未提供宿主内设置，打开其设置窗口即可配置。"
             ) {
-                if let commandID = entry.settingsCommandID {
-                    Button("打开插件设置…") { openSettingsCommand(entry: entry, commandID: commandID) }
+                HStack(spacing: 8) {
+                    if let openID = entry.openCommandID {
+                        Button(entry.openCommandTitle ?? "打开") {
+                            openSettingsCommand(entry: entry, commandID: openID)
+                        }
                         .buttonStyle(.borderedProminent)
                         .controlSize(.small)
+                    }
+                    if let commandID = entry.settingsCommandID {
+                        if hasOpen {
+                            Button("打开插件设置…") {
+                                openSettingsCommand(entry: entry, commandID: commandID)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                        } else {
+                            Button("打开插件设置…") {
+                                openSettingsCommand(entry: entry, commandID: commandID)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
                 }
             }
         }
@@ -485,10 +526,23 @@ struct HostSettingsPageView: View {
         guard let managementPresenter, togglingPluginID == nil else { return }
         togglingPluginID = entry.pluginID
         Task {
-            if enabled {
-                _ = await managementPresenter.enable(pluginID: entry.pluginID)
-            } else {
-                _ = await managementPresenter.disable(pluginID: entry.pluginID)
+            // 条目陈旧/缺失先刷新 Presenter：否则 isAvailable 在空数组查无此项
+            // 直接返回 false，启用静默失败（外部 CLI 安装同理无感知）。
+            let cached = managementPresenter.entries
+                .first(where: { $0.pluginID == entry.pluginID })
+            if cached == nil || cached?.enabledIntent != entry.isEnabledIntent {
+                await managementPresenter.load()
+            }
+            toggleErrorPluginID = nil
+            toggleErrorMessage = nil
+            let succeeded = enabled
+                ? await managementPresenter.enable(pluginID: entry.pluginID)
+                : await managementPresenter.disable(pluginID: entry.pluginID)
+            if !succeeded {
+                let category = managementPresenter.actionErrorCategory ?? .unknown
+                toggleErrorPluginID = entry.pluginID
+                toggleErrorMessage = "\(enabled ? "启用" : "停用")失败："
+                    + "\(category.explanation)（\(category.rawValue)）"
             }
             togglingPluginID = nil
             await load()
@@ -530,7 +584,24 @@ struct HostSettingsPageView: View {
                 .accessibilityIdentifier("host-settings-enable-switch")
                 .disabled(togglingPluginID == entry.pluginID)
                 .help(entry.isEnabledIntent ? "停用此插件" : "启用此插件")
-                if let commandID = entry.settingsCommandID {
+                if let openID = entry.openCommandID {
+                    Button(entry.openCommandTitle ?? "打开") {
+                        openSettingsCommand(entry: entry, commandID: openID)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(!isAvailable)
+                    .help(isAvailable ? "打开插件主界面" : "先启用此插件")
+                    if let commandID = entry.settingsCommandID {
+                        Button("打开插件设置…") {
+                            openSettingsCommand(entry: entry, commandID: commandID)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(!isAvailable)
+                        .help(isAvailable ? "打开插件自有设置窗口" : "先启用此插件")
+                    }
+                } else if let commandID = entry.settingsCommandID {
                     Button("打开插件设置…") {
                         openSettingsCommand(entry: entry, commandID: commandID)
                     }
@@ -574,6 +645,11 @@ struct HostSettingsPageView: View {
                     handler: platform.makePluginManagementPageHandler()
                 )
             }
+        }
+        // 条目为空先预加载：否则未访问「插件管理」tab 时页头开关的
+        // enable/disable 在空数组中查无此项，静默失败。
+        if let managementPresenter, managementPresenter.entries.isEmpty {
+            await managementPresenter.load()
         }
         isLoaded = true
     }

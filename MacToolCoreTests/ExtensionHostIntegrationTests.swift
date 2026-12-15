@@ -16,6 +16,7 @@ import Foundation
 import PlatformServices
 import PluginKernel
 import PluginSDK
+import PluginUI
 import XCTest
 
 /// 极简 Unix Socket 行客户端：发送一行 JSON、读取一行响应（5 秒超时）。
@@ -109,6 +110,51 @@ private final class EHUnixSocketLineClient: @unchecked Sendable {
     func close() {
         Darwin.close(fd)
     }
+}
+
+/// 管理页处理替身：单条停用记录，enable 后条目翻为启用意图（供 Presenter
+/// 未加载/已加载两态对比，零真实存储与进程）。
+private final class EHManagementFakeHandler: PluginManagementPageHandling,
+    @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedEnabledIntent = false
+    private let targetPluginID: PluginID
+
+    init(pluginID: PluginID) {
+        targetPluginID = pluginID
+    }
+
+    func loadEntries() async throws -> [PluginManagementEntry] {
+        let version = try SemanticVersion(parsing: "1.0.0")
+        let enabledIntent = lock.withLock { storedEnabledIntent }
+        return [PluginManagementEntry(
+            pluginID: targetPluginID, displayName: "Fresh Enable",
+            hasManagementRecord: true, activeVersion: version,
+            enabledIntent: enabledIntent, isActivated: false,
+            grantedCapabilities: [], healthLabel: .healthy, trustLabel: .unknown,
+            hasRetainedData: false, updateAvailable: false
+        )]
+    }
+
+    func enable(pluginID: PluginID) async throws {
+        lock.withLock { storedEnabledIntent = true }
+    }
+
+    func disable(pluginID: PluginID) async throws {
+        lock.withLock { storedEnabledIntent = false }
+    }
+
+    func activate(pluginID: PluginID) async throws {}
+
+    func update(pluginID: PluginID) async throws {}
+
+    func uninstall(
+        pluginID: PluginID, disposition: PluginManagementUninstallDisposition
+    ) async throws {}
+
+    func restoreRetainedData(pluginID: PluginID) async throws {}
+
+    func installPlaceholder() async throws {}
 }
 
 @MainActor
@@ -560,7 +606,75 @@ final class ExtensionHostIntegrationTests: XCTestCase {
         try? FileManager.default.removeItem(at: tempRoot)
     }
 
-    // MARK: 用例 8：NodeRuntimeLocator 内置路径优先
+    // MARK: 用例 8：WebView invoke 结构化错误信封与未知命令
+
+    /// 命令执行器抛 PluginError 时回 `__mactoolBridgeError` 可读信封（不回
+    /// 反射串）；未知命令同样回信封而非 nil。
+    func testWebViewInvokeEncodesStructuredBridgeError() async throws {
+        let webPluginID = try PluginID("com.example.webview-bridge")
+        let manifest = try contributionManifest(
+            id: webPluginID.rawValue, name: "WebView 桥接",
+            commandIDs: ["com.example.webview-bridge.open"]
+        )
+        let (composition, _, tempRoot) = try makeHeadlessComposition(manifest: manifest)
+        do {
+            composition.commandExecutor = { _, _, _ in
+                throw PluginError.businessFailure("口令库未解锁")
+            }
+            let responder = composition.uiResponder
+            let unknown = await responder.invokeFromWebView(
+                host: composition, pluginID: webPluginID,
+                commandID: "com.example.webview-bridge.missing", argsJSON: nil
+            )
+            let unknownText = try XCTUnwrap(unknown)
+            XCTAssertTrue(
+                unknownText.contains("\"__mactoolBridgeError\""),
+                "未知命令应回结构化错误信封：\(unknownText)"
+            )
+            let failed = await responder.invokeFromWebView(
+                host: composition, pluginID: webPluginID,
+                commandID: "com.example.webview-bridge.open", argsJSON: nil
+            )
+            let failedText = try XCTUnwrap(failed)
+            XCTAssertTrue(
+                failedText.contains("\"__mactoolBridgeError\":\"口令库未解锁\""),
+                "业务错误应回可读文案信封：\(failedText)"
+            )
+            XCTAssertFalse(failedText.contains("PluginError("), "不应回反射错误串：\(failedText)")
+        } catch {
+            await composition.shutdown()
+            try? FileManager.default.removeItem(at: tempRoot)
+            throw error
+        }
+        await composition.shutdown()
+        try? FileManager.default.removeItem(at: tempRoot)
+    }
+
+    // MARK: 用例 9：Presenter 未加载时启用拒绝、加载后启用成功
+
+    /// 新鲜停用记录：load 前 enable 因空条目不可用返回 false 且类别
+    /// invalidState；load 后 enable 成功且刷新后条目启用意图为真。
+    func testManagementPresenterEnableWorksAfterLoadOnFreshRecord() async throws {
+        let targetID = try PluginID("com.example.fresh-enable")
+        let presenter = PluginManagementPagePresenter(
+            handler: EHManagementFakeHandler(pluginID: targetID)
+        )
+        let beforeLoad = await presenter.enable(pluginID: targetID)
+        XCTAssertFalse(beforeLoad, "未加载条目时启用应被可用性门禁拒绝")
+        XCTAssertEqual(presenter.actionErrorCategory, .invalidState)
+        await presenter.load()
+        XCTAssertEqual(
+            presenter.entries.first(where: { $0.pluginID == targetID })?.enabledIntent, false
+        )
+        let afterLoad = await presenter.enable(pluginID: targetID)
+        XCTAssertTrue(afterLoad, "加载后启用应成功")
+        XCTAssertEqual(
+            presenter.entries.first(where: { $0.pluginID == targetID })?.enabledIntent, true,
+            "启用成功并自动刷新后条目应可见且启用意图为真"
+        )
+    }
+
+    // MARK: 用例 10：NodeRuntimeLocator 内置路径优先
 
     func testNodeRuntimeLocatorPrefersBundledPathOverEnvironmentAndHomebrew() throws {
         let tempRoot = FileManager.default.temporaryDirectory

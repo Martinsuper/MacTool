@@ -562,7 +562,10 @@ final class ExtensionHostUIResponder {
     private var approvalContinuations: [String: CheckedContinuation<ApprovalDecision, Never>] = [:]
 
     /// 渲染/更新活跃视图：登记归属并推入/替换命令面板视图栈。
-    func applyView(_ view: InteractiveUIView, sessionID: String, pluginID: PluginID?) {
+    func applyView(
+        _ view: InteractiveUIView, sessionID: String, pluginID: PluginID?,
+        presentsPanelIfEnabled: Bool = false
+    ) {
         let isUpdate = activeViews[sessionID] != nil
         activeViews[sessionID] = view
         if let pluginID { activeViewOrigins[sessionID] = pluginID }
@@ -571,6 +574,9 @@ final class ExtensionHostUIResponder {
             model.replaceTopView(view)
         } else {
             model.pushView(view)
+        }
+        if presentsPanelIfEnabled, host?.presentsPanels == true {
+            host?.commandPaletteController.show()
         }
     }
 
@@ -660,7 +666,7 @@ final class ExtensionHostUIResponder {
         }
         let view = try decodedView(viewJSON)
         let sessionID = stringField(object, "viewSessionID") ?? view.id
-        applyView(view, sessionID: sessionID, pluginID: caller)
+        applyView(view, sessionID: sessionID, pluginID: caller, presentsPanelIfEnabled: true)
         return .object(["viewSessionID": .string(sessionID)])
     }
 
@@ -754,12 +760,21 @@ final class ExtensionHostUIResponder {
         return .object(["windowID": .string(windowID)])
     }
 
+    /// WebView 结构化错误信封（插件侧桥接层据此还原可读错误文案）。
+    private static func encodedWebViewError(_ message: String) -> String {
+        StrictJSON.encodeString(.object(["__mactoolBridgeError": .string(message)]))
+    }
+
     /// WebView invoke 转发：解析命令 ID（全量或后缀）后经宿主执行器执行并编码结果。
-    private func invokeFromWebView(
+    internal func invokeFromWebView(
         host: ExtensionHostComposition, pluginID: PluginID, commandID: String, argsJSON: String?
     ) async -> String? {
-        guard let resolved = resolveWebViewCommand(pluginID: pluginID, raw: commandID),
-            let executor = host.commandExecutor else { return nil }
+        guard let resolved = resolveWebViewCommand(pluginID: pluginID, raw: commandID) else {
+            return Self.encodedWebViewError("未知或无权限的插件命令：\(commandID)")
+        }
+        guard let executor = host.commandExecutor else {
+            return Self.encodedWebViewError("宿主命令执行器尚未就绪")
+        }
         let input: JSONValue
         if let argsJSON, !argsJSON.isEmpty,
             let parsed = try? StrictJSON.parse(Data(argsJSON.utf8)) {
@@ -771,7 +786,10 @@ final class ExtensionHostUIResponder {
             let output = try await executor(pluginID, resolved, input)
             return StrictJSON.encodeString(output)
         } catch {
-            return StrictJSON.encodeString(.object(["error": .string("\(error)")]))
+            let raw = (error as? PluginError)?.message ?? error.localizedDescription
+            let message = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "命令执行失败" : raw
+            return Self.encodedWebViewError(message)
         }
     }
 

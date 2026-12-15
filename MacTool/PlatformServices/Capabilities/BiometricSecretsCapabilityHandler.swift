@@ -78,7 +78,7 @@ public struct KeychainPluginSecretStore: PluginSecretStore, Sendable {
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data,
             let value = String(data: data, encoding: .utf8) else {
-            throw PluginError.permissionDenied("钥匙串读取失败或无访问权限")
+            throw PluginError.permissionDenied("钥匙串读取失败或无访问权限（OSStatus \(status)）")
         }
         return value
     }
@@ -91,13 +91,14 @@ public struct KeychainPluginSecretStore: PluginSecretStore, Sendable {
         )
         if updated == errSecSuccess { return }
         guard updated == errSecItemNotFound else {
-            throw PluginError.permissionDenied("钥匙串写入失败或无访问权限")
+            throw PluginError.permissionDenied("钥匙串写入失败或无访问权限（OSStatus \(updated)）")
         }
         var item = lookup
         item[kSecValueData as String] = payload
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        guard SecItemAdd(item as CFDictionary, nil) == errSecSuccess else {
-            throw PluginError.permissionDenied("钥匙串写入失败或无访问权限")
+        let addStatus = SecItemAdd(item as CFDictionary, nil)
+        guard addStatus == errSecSuccess else {
+            throw PluginError.permissionDenied("钥匙串写入失败或无访问权限（OSStatus \(addStatus)）")
         }
     }
 
@@ -108,7 +109,7 @@ public struct KeychainPluginSecretStore: PluginSecretStore, Sendable {
         )
         if status == errSecSuccess { return true }
         if status == errSecItemNotFound { return false }
-        throw PluginError.permissionDenied("钥匙串删除失败或无访问权限")
+        throw PluginError.permissionDenied("钥匙串删除失败或无访问权限（OSStatus \(status)）")
     }
 
     private static func baseQuery(service: String, account: String) -> [String: Any] {
