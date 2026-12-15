@@ -70,6 +70,15 @@ xcodebuild -project MacTool.xcodeproj -scheme MacTool -destination 'platform=mac
 
 插件开发者入口见 [插件开发者指南](docs/plugin-developer-guide.md)，版本、契约与退出码对照见 [兼容矩阵](docs/compatibility-matrix.md)。声明式示例包位于 `docs/examples/`，可直接用工具的 `validate` 命令校验。
 
+### 统一 TypeScript 插件平台与 MCP 网关
+
+统一 TypeScript 插件（`extensionHost` 模式，单共享 Node Extension Host + `@mactool/sdk`，`noarch` 打包）与存量 `process` / `inProcess` / `declarative` 插件并存；已启用插件清单声明的 MCP 工具统一经宿主 MCP 网关（`~/Library/Application Support/MacTool-Data/mcp.sock`，客户端用 `MacToolPluginTool mcp` stdio 代理转发）暴露。完整操作手册见 [TypeScript 插件开发指南](docs/ts-plugin-developer-guide.md)，协议冻结原文见 [架构与契约设计](docs/unified-ts-plugin-platform-design.md)。
+
+```bash
+./Scripts/build-ts-plugins.sh            # 构建并打包全部 TS 插件
+./Scripts/verify-ts-plugin-platform.sh   # 平台全链路端到端验证
+```
+
 ## 打包与发布
 
 `./make-dmg.sh --ad-hoc` 生成免证书版 DMG、ZIP 和 SHA-256 清单，文件名明确带 `ad-hoc`，包内附首次打开说明。无需 Developer ID 或公证密钥。标签发布默认使用此路径，测试核心功能、构建 Apple Silicon / Intel 通用二进制并验证临时签名后创建 GitHub Release 草稿；预发布标签自动标记为 prerelease。

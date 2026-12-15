@@ -1,6 +1,6 @@
 # MacTool 统一 TypeScript 插件平台架构与契约设计（方案 A）
 
-> 状态：W0 契约冻结（2026-12-14） · 本文档为 W1/W2 各并行轨道的唯一协议真源。
+> 状态：W0–W4 已落地基线（W0 契约冻结于 2026-12-14，W1–W4 实现与验证已落地） · 本文档仍为唯一协议真源；插件作者操作手册见 [TypeScript 插件开发指南](ts-plugin-developer-guide.md)。
 
 ## 1. 架构总览
 
@@ -256,3 +256,25 @@
 | **Track D** | `MacTool/PlatformServices/Capabilities/**`, `MacTool/PluginKernel/Capabilities/ExternalCapabilityBridge.swift`, `MacToolCoreTests/Platform/CapabilityBackendsTests.swift` | `project.yml`, `MacTool/App/**` |
 | **Track E** | `MacTool/PluginUI/{CommandPalette,InteractiveUI,ManagedWebView,Approval}/**`, `MacToolCoreTests/Platform/HostUIContainersTests.swift` | `project.yml`, `MacTool/App/**` |
 | **Track F** | `MacTool/PluginKernel/MCP/**`, `MacToolPluginTool/{MCPProxyCLI,TSPluginCLI,PackageToolCore,PackageToolTemplates,PackageToolTypes}.swift`, `MacToolCoreTests/Platform/{MCPGatewayTests,TSPluginToolTests}.swift` | `project.yml`, `MacTool/App/**` |
+
+---
+
+## 8. W0–W4 交付索引与验证入口
+
+W0 冻结契约（本文第 1–7 节，原文保留）已由 W1–W4 落地。交付物索引：
+
+| 交付物 | 路径 | 说明 |
+| --- | --- | --- |
+| TypeScript SDK（`@mactool/sdk` 与 `@mactool/sdk/web`） | [SDK/TypeScript/](../SDK/TypeScript/) | 能力门面、声明式 UI DSL、托管 WebView 前端桥、官方模板骨架（`templates/ts`、`templates/ts-webview`） |
+| 单共享 Node Extension Host | [Runtime/ExtensionHost/](../Runtime/ExtensionHost/) | Content-Length JSON-RPC 2.0 多插件运行时、`pluginToken` 作用域 API |
+| 标杆示例插件 | [Examples/TSPlugins/](../Examples/TSPlugins/) | `json-toolbox`（纯 TS 无 WebView）、`mini-review`（TS + 托管 WebView + 审批 + MCP） |
+| 落地插件 | [TSPlugins/](../TSPlugins/) | `markreview`（纯 TS + 双页托管 WebView）、`passvault`（薄 TS 外壳 + `pwbd.sock` Rust 守护进程） |
+| 构建、验证与运行时脚本 | [Scripts/](../Scripts/) | `build-ts-plugins.sh`、`verify-ts-plugin-platform.sh`、`bundle-node-runtime.sh`（及签名密钥生成脚本） |
+| 开发者操作手册 | [docs/ts-plugin-developer-guide.md](ts-plugin-developer-guide.md) | 快速上手、清单规范、SDK/API 速查、MCP 网关接入、打包发布与迁移决策 |
+
+验证入口（仓库根目录执行）：
+
+```sh
+./Scripts/build-ts-plugins.sh            # 构建并打包 TSPlugins/* 全部插件（--install-dev 可覆盖安装）
+./Scripts/verify-ts-plugin-platform.sh   # 全链路端到端验证（SDK/Host 测试、标杆打包 noarch、真实 Host 闭环、MCP 代理往返）
+```
