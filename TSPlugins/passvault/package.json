@@ -1,0 +1,24 @@
+{
+  "name": "com.mactool.ts.passvault",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "密码库 100% TypeScript extensionHost 插件：薄守护进程（pwb/pwbd.sock）之上提供快速搜索、审批披露、托管 WebView 主界面与统一 MCP 网关工具。",
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.mjs && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@mactool/sdk": "file:../../SDK/TypeScript/sdk"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.5.0",
+    "vite": "^6.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
