@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Markdown 审阅</title>
+  </head>
+  <body>
+    <header class="mr-toolbar">
+      <div class="mr-doc-info">
+        <span id="doc-title" class="mr-doc-title">未命名.md</span>
+        <span id="doc-dirty" class="mr-doc-dirty" title="有未保存的更改" role="img" aria-label="有未保存的更改" hidden>●</span>
+        <span id="review-badge" class="mr-review-badge" hidden>
+          <span id="review-badge-text">待你审阅</span>
+        </span>
+        <span id="pin-slot-chip" class="mr-slot-chip" hidden></span>
+      </div>
+      <div class="mr-toolbar-actions">
+        <button id="btn-pin" class="mr-icon-btn" type="button" title="钉住到边角槽位 (⌘⇧P)" aria-label="钉位" aria-haspopup="true" aria-expanded="false" aria-controls="pin-popover">钉位</button>
+        <button id="btn-open" class="mr-icon-btn" type="button" title="打开文件 (⌘O)" aria-label="打开文件">打开</button>
+        <button id="btn-save" class="mr-icon-btn" type="button" title="保存文件 (⌘S)" aria-label="保存文件">保存</button>
+        <button id="btn-expand-window" class="mr-icon-btn" type="button" title="展开/收起窗口 (⌘⇧E)" aria-label="展开或收起窗口">展开</button>
+        <button id="btn-close-window" class="mr-icon-btn" type="button" title="关闭窗口" aria-label="关闭窗口">关闭</button>
+      </div>
+    </header>
+
+    <div id="pin-popover" class="mr-pin-popover" hidden>
+      <p class="mr-pin-title">钉到边角槽位</p>
+      <p class="mr-pin-sub">选择位置后窗口将恒置于最上方。</p>
+      <div id="pin-slot-grid" class="mr-slot-grid"></div>
+      <div class="mr-pin-foot">
+        <button id="btn-pin-next" class="mr-btn" type="button">自动钉位 (⌘⇧P)</button>
+        <button id="btn-unpin" class="mr-unpin-btn" type="button" hidden>取消钉住</button>
+      </div>
+    </div>
+
+    <main class="mr-split">
+      <section class="mr-pane" aria-label="编辑">
+        <div class="mr-pane-head">编辑</div>
+        <textarea id="editor-input" class="mr-editor-input" spellcheck="false" aria-label="Markdown 编辑器"></textarea>
+      </section>
+      <section class="mr-pane" aria-label="预览">
+        <div class="mr-pane-head">预览</div>
+        <div id="preview" class="mr-preview"></div>
+      </section>
+    </main>
+
+    <footer class="mr-statusbar">
+      <span id="status-bar-text">正在连接宿主…</span>
+    </footer>
+
+    <div id="review-dock" class="mr-review-dock" hidden>
+      <div class="mr-review-dock-head">
+        <span id="review-dock-title">AI 审阅请求</span>
+      </div>
+      <div class="mr-review-dock-body">
+        <textarea
+          id="review-comment"
+          class="mr-comment-input"
+          rows="2"
+          placeholder="可选审阅批注（填写后提交将视为提出修改）..."
+        ></textarea>
+        <div class="mr-review-dock-actions">
+          <button id="btn-reject" class="mr-btn mr-btn-warn" type="button">提出修改</button>
+          <button id="btn-approve" class="mr-btn mr-btn-primary" type="button">确认通过</button>
+        </div>
+      </div>
+      <p id="review-hint" class="mr-review-dock-hint" role="status" aria-live="polite">
+        <span class="mr-kbd">⌘ + Enter</span>
+        <span id="review-hint-text">提交 · 结果：确认通过（批注为空）</span>
+      </p>
+    </div>
+
+    <div id="review-toast" class="mr-toast" role="status" aria-live="polite" hidden>
+      <span class="mr-toast-dot" aria-hidden="true"></span>
+      <span id="review-toast-text"></span>
+    </div>
+
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
