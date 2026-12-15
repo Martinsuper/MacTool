@@ -1,10 +1,16 @@
 // 密码库托管 WebView 前端（经 @mactool/sdk/web 使用宿主桥）。
 //
-// - 四个页签：保险库（搜索/列表/详情/复制/新增/编辑/字段/锁定）、审计、同步、设置；
-// - 顶部待批准横幅轮询 pending-list，就地用确认口令 approve-headless；
-// - 字段复制只调 resolve 拿投放回执（approval=popup 先经宿主审批），
-//   本页面永远不会收到或渲染口令明文；
-// - 非宿主环境（普通浏览器）渲染静态降级示例并提示去 MacTool 面板中打开。
+// 三态主控（由 status 命令驱动）：
+//   - needsSetup：首次引导（旧版迁移 / 新建库 / 配对码入网），隐藏工作区；
+//   - locked：锁定卡片，DOM 中的列表/详情缓存被清空；
+//   - 已初始化且已解锁：保险库 / 审计 / 同步 / 设置四页签工作区。
+//
+// 安全约定：
+//   - 字段复制只调 resolve 拿投放回执（caller=.../web 不传 approval，
+//     由 WebView 本身直接隐秘投放剪贴板），页面永远不渲染口令明文；
+//   - 创建条目 / 设置字段 / 备份 / 无头口令等密码框在提交瞬间立即清空；
+//   - 配对码仅内存持有，隐藏/锁定/加入成功后立即清空；
+//   - 非宿主环境（普通浏览器）渲染静态降级示例并提示去 MacTool 面板打开。
 
 import {
   MacToolWebBridgeUnavailableError,
@@ -14,6 +20,27 @@ import {
   on,
 } from "@mactool/sdk/web";
 import "./style.css";
+
+// ---------------------------------------------------------------------------
+// 类型（与后端命令返回对齐，字段名为后端原样）
+// ---------------------------------------------------------------------------
+
+interface PublicSettings {
+  autoLockMinutes?: number;
+  clipboardTtlSeconds?: number;
+  requireBiometricOnUnlock?: boolean;
+  hasHeadlessPassphrase?: boolean;
+}
+
+interface VaultStatus {
+  needsSetup?: boolean;
+  locked?: boolean;
+  vaultId?: string;
+  itemCount?: number;
+  dataDir?: string;
+  vaultPath?: string;
+  settings?: PublicSettings;
+}
 
 interface ItemMeta {
   id: number | string;
@@ -51,14 +78,58 @@ interface PendingRequest {
   attempts?: number;
 }
 
+interface RelayPublic {
+  index?: number;
+  kind?: string;
+  path?: string;
+  endpoint?: string;
+  region?: string;
+  bucket?: string;
+  prefix?: string;
+  virtual_host_style?: boolean;
+}
+
 interface SyncPeer {
   device_id: string;
   name?: string;
   fingerprint?: string;
   is_self?: boolean;
+  added_at?: number;
+}
+
+interface SyncStatus {
+  enabled?: boolean;
+  configured?: boolean;
+  vault_id?: string;
+  device_id?: string;
+  device_name?: string;
+  relay_kind?: string;
+  relays?: RelayPublic[];
+  poll_secs?: number;
+  meta_version?: number;
+  queued_ops?: number;
+  last_sync_at?: number;
+  peers?: SyncPeer[];
+  relay_lag_objects?: number[];
+  error?: string;
+  error_kind?: string;
+  error_friendly?: string;
+}
+
+interface LegacyProbe {
+  legacyDir?: string;
+  vaultDbExists?: boolean;
+  syncConfigExists?: boolean;
+  syncRelaysPublic?: RelayPublic[];
+  daemonReachable?: boolean;
+  legacyLocked?: boolean;
+  legacyItemCount?: number;
+  message?: string;
 }
 
 type TabName = "vault" | "audit" | "sync" | "settings";
+type RelayKind = "fs" | "s3";
+type RelayEditorMode = { type: "add" } | { type: "edit"; index: number } | null;
 
 const FALLBACK_ITEMS: ItemMeta[] = [
   { id: "fallback-1", title: "（浏览器降级模式示例条目）", tags: [] },
@@ -68,6 +139,21 @@ let selectedID: string | undefined;
 let currentDetail: ItemDetail | undefined;
 let currentItems: ItemMeta[] = [];
 let pendingTimer: number | undefined;
+let activeTab: TabName = "vault";
+let vaultReady = false; // 已初始化且已解锁（工作区可见）
+let lastStatus: VaultStatus | undefined;
+let lastSyncStatus: SyncStatus | undefined;
+let syncNoticeKey = "";
+let syncNoticeDismissed = false;
+let syncNoticeExpanded = false;
+let relayEditorMode: RelayEditorMode = null;
+let generatedPairingCode: string | undefined;
+let backupImportPath: string | undefined;
+let setupProbeInFlight = false;
+
+// ---------------------------------------------------------------------------
+// 基础工具
+// ---------------------------------------------------------------------------
 
 function el<T extends HTMLElement>(selector: string): T {
   const node = document.querySelector<T>(selector);
@@ -75,8 +161,13 @@ function el<T extends HTMLElement>(selector: string): T {
   return node;
 }
 
+function qs<T extends HTMLElement>(selector: string): T | null {
+  return document.querySelector<T>(selector);
+}
+
 function setStatus(text: string): void {
-  el<HTMLParagraphElement>("#status").textContent = text;
+  const node = qs<HTMLParagraphElement>("#status");
+  if (node) node.textContent = text;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -85,6 +176,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function asString(value: unknown): string {
   return typeof value === "string" ? value : "";
+}
+
+function asNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 function parseTags(text: string): string[] {
@@ -119,6 +214,271 @@ async function guard(action: () => Promise<unknown>): Promise<void> {
   }
 }
 
+function formatTimestamp(ts: number): string {
+  if (!ts) return "—";
+  const ms = ts < 10_000_000_000 ? ts * 1000 : ts;
+  const date = new Date(ms);
+  return Number.isNaN(date.getTime()) ? String(ts) : date.toLocaleString();
+}
+
+function displayValue(value: unknown): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "string") return value.length > 0 ? value : "—";
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function renderKeyValues(container: HTMLElement, entries: Array<[string, string]>): void {
+  container.replaceChildren(
+    ...entries.flatMap(([label, value]) => {
+      const dt = document.createElement("dt");
+      dt.textContent = label;
+      const dd = document.createElement("dd");
+      dd.textContent = value;
+      return [dt, dd];
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 三态主控：status -> 引导 / 锁定 / 工作区
+// ---------------------------------------------------------------------------
+
+function setVaultBadge(state: "setup" | "locked" | "unlocked" | "unknown"): void {
+  const badge = qs<HTMLSpanElement>("#vault-state");
+  if (!badge) return;
+  if (state === "setup") {
+    badge.textContent = "未初始化";
+    badge.className = "state-badge setup";
+  } else if (state === "locked") {
+    badge.textContent = "已锁定";
+    badge.className = "state-badge locked";
+  } else if (state === "unlocked") {
+    badge.textContent = "已解锁";
+    badge.className = "state-badge unlocked";
+  } else {
+    badge.textContent = "状态未知";
+    badge.className = "state-badge";
+  }
+}
+
+/** 锁定/未初始化时清掉 DOM 中的列表、详情与一切敏感输入缓存。 */
+function clearSensitiveDom(): void {
+  selectedID = undefined;
+  currentDetail = undefined;
+  currentItems = [];
+  generatedPairingCode = undefined;
+  backupImportPath = undefined;
+  relayEditorMode = null;
+  const list = qs<HTMLUListElement>("#items");
+  if (list) list.replaceChildren();
+  const detailEmpty = qs<HTMLElement>("#detail-empty");
+  const detailView = qs<HTMLElement>("#detail-view");
+  if (detailEmpty) detailEmpty.hidden = false;
+  if (detailView) detailView.hidden = true;
+  const joinCode = qs<HTMLTextAreaElement>("#setup-join-code");
+  if (joinCode) joinCode.value = "";
+  const pairingText = qs<HTMLTextAreaElement>("#pairing-code-text");
+  if (pairingText) pairingText.value = "";
+  qs<HTMLElement>("#pairing-code-box")?.toggleAttribute("hidden", true);
+  qs<HTMLElement>("#pairing-generate-row")?.removeAttribute("hidden");
+  for (const selector of [
+    "#add-password",
+    "#set-field-value",
+    "#pref-headless",
+    "#backup-export-pass",
+    "#backup-import-pass",
+  ]) {
+    const input = qs<HTMLInputElement>(selector);
+    if (input) input.value = "";
+  }
+  const banner = qs<HTMLElement>("#pending-banner");
+  if (banner) banner.hidden = true;
+}
+
+function applyStatus(raw: unknown): VaultStatus | undefined {
+  const status: VaultStatus = isRecord(raw) ? (raw as VaultStatus) : {};
+  lastStatus = status;
+  const setupView = qs<HTMLElement>("#setup-view");
+  const lockedView = qs<HTMLElement>("#locked-view");
+  const workspace = qs<HTMLElement>("#workspace");
+  const needsSetup = status.needsSetup === true;
+  const locked = !needsSetup && status.locked === true;
+  vaultReady = !needsSetup && !locked;
+
+  if (setupView) setupView.hidden = !needsSetup;
+  if (lockedView) lockedView.hidden = !locked;
+  if (workspace) workspace.hidden = !vaultReady;
+
+  const lockBtn = qs<HTMLButtonElement>("#btn-lock");
+  const unlockBtn = qs<HTMLButtonElement>("#btn-unlock");
+  if (lockBtn) lockBtn.hidden = !vaultReady;
+  if (unlockBtn) unlockBtn.hidden = !locked;
+
+  if (needsSetup) setVaultBadge("setup");
+  else if (locked) setVaultBadge("locked");
+  else setVaultBadge("unlocked");
+
+  if (!vaultReady) clearSensitiveDom();
+  return status;
+}
+
+async function refreshStatus(options: { probeIfSetup?: boolean } = {}): Promise<VaultStatus | undefined> {
+  const raw = await invoke<unknown>("status", {});
+  const status = applyStatus(raw);
+  if (status?.needsSetup && options.probeIfSetup) {
+    void probeLegacyAll();
+  }
+  if (vaultReady) {
+    renderSettingsStatus();
+    if (activeTab === "vault") {
+      await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
+    } else if (activeTab === "audit") {
+      await refreshAudit();
+    } else if (activeTab === "sync") {
+      await refreshSync();
+    }
+    await refreshPending();
+  }
+  return status;
+}
+
+// ---------------------------------------------------------------------------
+// 页签
+// ---------------------------------------------------------------------------
+
+function switchTab(tab: TabName): void {
+  activeTab = tab;
+  for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>("[data-tab]"))) {
+    button.classList.toggle("active", button.dataset.tab === tab);
+  }
+  for (const panel of Array.from(document.querySelectorAll<HTMLElement>(".tab-panel"))) {
+    panel.hidden = panel.id !== `tab-${tab}`;
+  }
+  if (!vaultReady) return;
+  if (tab === "audit") void guard(() => refreshAudit());
+  if (tab === "sync") void guard(() => refreshSync());
+  if (tab === "settings") {
+    renderSettingsStatus();
+    void probeLegacyAll();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 旧版探测与一键迁移（页面与结果绝不显示口令/密钥）
+// ---------------------------------------------------------------------------
+
+function relaySummaryText(relay: RelayPublic): string {
+  if (relay.kind === "fs") return `fs · ${relay.path || "（无路径）"}`;
+  if (relay.kind === "s3") {
+    return `s3 · ${relay.endpoint || "—"} / ${relay.bucket || "—"}${relay.prefix ? ` / ${relay.prefix}` : ""}`;
+  }
+  return displayValue(relay.kind);
+}
+
+function renderProbe(container: HTMLElement, probe: LegacyProbe): void {
+  const relays = Array.isArray(probe.syncRelaysPublic) ? probe.syncRelaysPublic : [];
+  const rows: Array<[string, string]> = [
+    ["旧版 vault.db", probe.vaultDbExists ? "存在" : "不存在"],
+    ["守护进程可达", probe.daemonReachable ? "可达" : "不可达"],
+    ["旧版状态", probe.legacyLocked ? "已锁定（请先在旧版窗口解锁）" : probe.daemonReachable ? "已解锁" : "未运行"],
+  ];
+  if (typeof probe.legacyItemCount === "number") {
+    rows.push(["旧版条目数", String(probe.legacyItemCount)]);
+  }
+  rows.push([
+    "检测到的同步中继",
+    relays.length > 0 ? relays.map(relaySummaryText).join("；") : "无（或未配置同步）",
+  ]);
+  if (probe.legacyDir) rows.push(["旧版数据目录", probe.legacyDir]);
+  rows.push(["说明", probe.message || "—"]);
+  renderKeyValues(container, rows);
+}
+
+function renderProbeLoading(container: HTMLElement): void {
+  renderKeyValues(container, [["探测结果", "正在探测旧版…"]]);
+}
+
+async function probeLegacyAll(): Promise<void> {
+  if (setupProbeInFlight) return;
+  setupProbeInFlight = true;
+  const setupBox = qs<HTMLElement>("#setup-probe-result");
+  const settingsBox = qs<HTMLElement>("#settings-probe-result");
+  if (setupBox) renderProbeLoading(setupBox);
+  if (settingsBox) renderProbeLoading(settingsBox);
+  try {
+    const raw = await invoke<unknown>("legacy-probe", {});
+    const probe: LegacyProbe = isRecord(raw) ? (raw as LegacyProbe) : {};
+    if (setupBox) renderProbe(setupBox, probe);
+    if (settingsBox) renderProbe(settingsBox, probe);
+  } catch (error) {
+    const failed: LegacyProbe = {
+      daemonReachable: false,
+      legacyLocked: false,
+      message: `探测失败：${errorText(error)}`,
+    };
+    if (setupBox) renderProbe(setupBox, failed);
+    if (settingsBox) renderProbe(settingsBox, failed);
+  } finally {
+    setupProbeInFlight = false;
+  }
+}
+
+function renderMigrateResult(box: HTMLElement, raw: unknown): void {
+  box.hidden = false;
+  box.replaceChildren();
+  if (!isRecord(raw)) {
+    box.textContent = "迁移完成（无详细统计）。";
+    return;
+  }
+  const summary = document.createElement("div");
+  summary.textContent = [
+    `迁移条目：${displayValue(raw.migratedItems)}`,
+    `跳过条目：${displayValue(raw.skippedItems)}`,
+    `迁移字段：${displayValue(raw.migratedFields)}`,
+    `失败字段：${displayValue(raw.failedFields)}`,
+    `同步配置已迁入：${raw.syncMigrated === true ? "是" : "否"}`,
+    `中继数量：${displayValue(raw.relayCount)}`,
+  ].join("；");
+  box.append(summary);
+  const warnings = Array.isArray(raw.warnings)
+    ? raw.warnings.filter((w): w is string => typeof w === "string")
+    : [];
+  if (warnings.length > 0) {
+    const ul = document.createElement("ul");
+    for (const warning of warnings) {
+      const li = document.createElement("li");
+      li.textContent = warning;
+      ul.append(li);
+    }
+    box.append(ul);
+  }
+}
+
+async function doMigrateLegacy(source: "setup" | "settings"): Promise<void> {
+  const prefix = source === "setup" ? "#setup" : "#settings";
+  const includeSync = qs<HTMLInputElement>(`${prefix}-include-sync`)?.checked === true;
+  const conflict = qs<HTMLSelectElement>(`${prefix}-conflict`)?.value === "overwrite" ? "overwrite" : "skip";
+  const resultBox = qs<HTMLElement>(`${prefix}-migrate-result`);
+  const raw = await invoke<unknown>("migrate-legacy", {
+    includeSyncRelays: includeSync,
+    includeSecrets: true,
+    conflictPolicy: conflict,
+  });
+  if (resultBox) renderMigrateResult(resultBox, raw);
+  setStatus("旧版数据迁移完成。");
+  await refreshStatus({ probeIfSetup: false });
+  await probeLegacyAll();
+}
+
+// ---------------------------------------------------------------------------
+// 条目列表与详情
+// ---------------------------------------------------------------------------
+
 function normalizeItems(raw: unknown): ItemMeta[] {
   const list = Array.isArray(raw)
     ? raw
@@ -145,55 +505,12 @@ function normalizeItems(raw: unknown): ItemMeta[] {
   return out;
 }
 
-function setVaultState(locked: boolean | undefined): void {
-  const badge = el<HTMLSpanElement>("#vault-state");
-  if (locked === undefined) {
-    badge.textContent = "状态未知";
-    badge.className = "state-badge";
-  } else if (locked) {
-    badge.textContent = "已锁定";
-    badge.className = "state-badge locked";
-  } else {
-    badge.textContent = "已解锁";
-    badge.className = "state-badge unlocked";
-  }
-}
-
-/** 拉取守护进程状态并更新徽标；返回状态对象（不可达时抛错由调用方处理）。 */
-async function refreshStatus(): Promise<Record<string, unknown> | undefined> {
-  const raw = await invoke<unknown>("status", {});
-  if (isRecord(raw)) {
-    setVaultState(raw.locked === true ? true : raw.locked === false ? false : undefined);
-    return raw;
-  }
-  setVaultState(undefined);
-  return undefined;
-}
-
-// ---------------------------------------------------------------------------
-// 页签
-// ---------------------------------------------------------------------------
-
-function switchTab(tab: TabName): void {
-  for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>("[data-tab]"))) {
-    button.classList.toggle("active", button.dataset.tab === tab);
-  }
-  for (const panel of Array.from(document.querySelectorAll<HTMLElement>(".tab-panel"))) {
-    panel.hidden = panel.id !== `tab-${tab}`;
-  }
-  if (tab === "audit") void guard(() => refreshAudit());
-  if (tab === "sync") void guard(() => refreshSync());
-}
-
-// ---------------------------------------------------------------------------
-// 条目列表与详情
-// ---------------------------------------------------------------------------
-
 function renderItems(items: ItemMeta[]): void {
-  const list = el<HTMLUListElement>("#items");
+  const list = qs<HTMLUListElement>("#items");
+  if (!list) return;
   if (items.length === 0) {
     const li = document.createElement("li");
-    li.textContent = "没有匹配的条目（或保险库已锁定，请先解锁）。";
+    li.textContent = vaultReady ? "没有匹配的条目。" : "（保险库未解锁或尚未初始化）";
     list.replaceChildren(li);
     return;
   }
@@ -202,13 +519,11 @@ function renderItems(items: ItemMeta[]): void {
       const li = document.createElement("li");
       li.dataset.id = String(item.id);
       if (String(item.id) === selectedID) li.className = "selected";
-
       const title = document.createElement("div");
       title.className = "item-title";
       title.textContent = item.title;
-
-      const subtitleParts = [item.username ?? "", item.url ?? ""].filter((part) => part.length > 0);
       li.append(title);
+      const subtitleParts = [item.username ?? "", item.url ?? ""].filter((part) => part.length > 0);
       if (subtitleParts.length > 0) {
         const subtitle = document.createElement("div");
         subtitle.className = "item-subtitle";
@@ -236,99 +551,97 @@ function renderItems(items: ItemMeta[]): void {
 
 function renderDetail(detail: ItemDetail): void {
   currentDetail = detail;
-  el<HTMLElement>("#detail-empty").hidden = true;
-  el<HTMLElement>("#detail-view").hidden = false;
-  el<HTMLHeadingElement>("#detail-title").textContent = detail.title;
+  const empty = qs<HTMLElement>("#detail-empty");
+  const view = qs<HTMLElement>("#detail-view");
+  if (empty) empty.hidden = true;
+  if (view) view.hidden = false;
+  const titleEl = qs<HTMLHeadingElement>("#detail-title");
+  if (titleEl) titleEl.textContent = detail.title;
 
-  const meta = el<HTMLElement>("#detail-meta");
-  const rows: Array<[string, string]> = [
-    ["ID", String(detail.id)],
-    ["标题", detail.title],
-  ];
-  if (detail.username) rows.push(["用户名", detail.username]);
-  if (detail.url) rows.push(["URL", detail.url]);
-  if (detail.tags && detail.tags.length > 0) rows.push(["标签", detail.tags.join("、")]);
-  meta.replaceChildren(
-    ...rows.flatMap(([label, value]) => {
-      const dt = document.createElement("dt");
-      dt.textContent = label;
-      const dd = document.createElement("dd");
-      dd.textContent = value;
-      return [dt, dd];
-    }),
-  );
+  const meta = qs<HTMLElement>("#detail-meta");
+  if (meta) {
+    const rows: Array<[string, string]> = [
+      ["ID", String(detail.id)],
+      ["标题", detail.title],
+    ];
+    if (detail.username) rows.push(["用户名", detail.username]);
+    if (detail.url) rows.push(["URL", detail.url]);
+    if (detail.tags && detail.tags.length > 0) rows.push(["标签", detail.tags.join("、")]);
+    renderKeyValues(meta, rows);
+  }
 
-  const notesEl = el<HTMLDivElement>("#detail-notes");
-  notesEl.textContent = detail.notes ?? "";
+  const notesEl = qs<HTMLDivElement>("#detail-notes");
+  if (notesEl) notesEl.textContent = detail.notes ?? "";
 
-  const fieldsEl = el<HTMLUListElement>("#detail-fields");
+  const fieldsEl = qs<HTMLUListElement>("#detail-fields");
+  if (!fieldsEl) return;
   const fields = Array.isArray(detail.fields) ? detail.fields : [];
   if (fields.length === 0) {
     const li = document.createElement("li");
     li.textContent = "（无字段）";
     fieldsEl.replaceChildren(li);
-  } else {
-    fieldsEl.replaceChildren(
-      ...fields.map((field) => {
-        const li = document.createElement("li");
-        const name = document.createElement("span");
-        name.textContent = field.name;
-        li.append(name);
-        if (field.sensitive === true) {
-          const badge = document.createElement("span");
-          badge.className = "sensitive-badge";
-          badge.textContent = "敏感";
-          li.append(badge);
-        }
-        const copyBtn = document.createElement("button");
-        copyBtn.type = "button";
-        copyBtn.textContent = "复制";
-        copyBtn.addEventListener("click", () => {
-          void guard(async () => {
-            const receipt = await invoke<unknown>("resolve", {
-              ref: `pv://${String(detail.id)}#${field.name}`,
-              destination: "clipboard",
-              ttl: 30,
-              approval: "popup",
-              caller: "com.mactool.ts.passvault/web",
-            });
-            // 只看回执字段，绝不渲染任何可能的明文值。
-            const delivered = isRecord(receipt) ? receipt.delivered : undefined;
-            const reason = isRecord(receipt) ? asString(receipt.reason) : "";
-            setStatus(
-              delivered === false
-                ? `未投放：${reason || "已拒绝审批"}`
-                : `已复制字段 ${field.name}，30 秒后自动清除。`,
-            );
-          });
-        });
-        const removeBtn = document.createElement("button");
-        removeBtn.type = "button";
-        removeBtn.textContent = "删除字段";
-        removeBtn.className = "danger";
-        removeBtn.addEventListener("click", () => {
-          void guard(async () => {
-            if (!window.confirm(`确定删除字段「${field.name}」吗？`)) return;
-            await invoke("item-remove-field", {
-              id_or_title: String(detail.id),
-              name: field.name,
-            });
-            setStatus(`已删除字段 ${field.name}。`);
-            await selectItem(String(detail.id));
-          });
-        });
-        li.append(copyBtn, removeBtn);
-        return li;
-      }),
-    );
+    return;
   }
+  fieldsEl.replaceChildren(
+    ...fields.map((field) => {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.textContent = field.name;
+      li.append(name);
+      if (field.sensitive === true) {
+        const badge = document.createElement("span");
+        badge.className = "sensitive-badge";
+        badge.textContent = "敏感";
+        li.append(badge);
+      }
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.textContent = "复制";
+      copyBtn.addEventListener("click", () => {
+        void guard(async () => {
+          // WebView 直接隐秘投放：不传 approval，让界面本身完成投放（后端默认 TTL）。
+          const receipt = await invoke<unknown>("resolve", {
+            ref: `pv://${String(detail.id)}#${field.name}`,
+            destination: "clipboard",
+            caller: "com.mactool.ts.passvault/web",
+          });
+          const delivered = isRecord(receipt) ? receipt.delivered : undefined;
+          const reason = isRecord(receipt) ? asString(receipt.reason) : "";
+          setStatus(
+            delivered === false
+              ? `未投放：${reason || "已拒绝审批"}`
+              : `已复制字段 ${field.name} 到剪贴板，将按设置自动清除。`,
+          );
+        });
+      });
+      const removeBtn = document.createElement("button");
+      removeBtn.type = "button";
+      removeBtn.textContent = "删除字段";
+      removeBtn.className = "danger";
+      removeBtn.addEventListener("click", () => {
+        void guard(async () => {
+          if (!window.confirm(`确定删除字段「${field.name}」吗？`)) return;
+          await invoke("item-remove-field", {
+            id_or_title: String(detail.id),
+            name: field.name,
+          });
+          setStatus(`已删除字段 ${field.name}。`);
+          await selectItem(String(detail.id));
+        });
+      });
+      li.append(copyBtn, removeBtn);
+      return li;
+    }),
+  );
 }
 
 function clearDetail(): void {
   currentDetail = undefined;
   selectedID = undefined;
-  el<HTMLElement>("#detail-empty").hidden = false;
-  el<HTMLElement>("#detail-view").hidden = true;
+  const empty = qs<HTMLElement>("#detail-empty");
+  const view = qs<HTMLElement>("#detail-view");
+  if (empty) empty.hidden = false;
+  if (view) view.hidden = true;
 }
 
 async function selectItem(id: string): Promise<void> {
@@ -364,6 +677,7 @@ async function selectItem(id: string): Promise<void> {
 }
 
 async function refreshItems(query = ""): Promise<void> {
+  if (!vaultReady) return;
   const raw = query.trim()
     ? await invoke<unknown>("search", { query: query.trim() })
     : await invoke<unknown>("item-list", { query: "" });
@@ -388,24 +702,29 @@ function normalizePending(raw: unknown): PendingRequest[] {
       id: entry.id,
       caller: asString(entry.caller) || undefined,
       reason: asString(entry.reason) || undefined,
-      age_secs: typeof entry.age_secs === "number" ? entry.age_secs : undefined,
-      expires_secs: typeof entry.expires_secs === "number" ? entry.expires_secs : undefined,
-      attempts: typeof entry.attempts === "number" ? entry.attempts : undefined,
+      age_secs: asNumber(entry.age_secs),
+      expires_secs: asNumber(entry.expires_secs),
+      attempts: asNumber(entry.attempts),
     });
   }
   return out;
 }
 
 async function refreshPending(): Promise<void> {
+  const banner = qs<HTMLElement>("#pending-banner");
+  const list = qs<HTMLUListElement>("#pending-list");
+  if (!banner || !list) return;
+  if (!vaultReady) {
+    banner.hidden = true;
+    return;
+  }
   let requests: PendingRequest[];
   try {
     requests = normalizePending(await invoke<unknown>("pending-list", {}));
   } catch {
-    el<HTMLElement>("#pending-banner").hidden = true;
+    banner.hidden = true;
     return;
   }
-  const banner = el<HTMLElement>("#pending-banner");
-  const list = el<HTMLUListElement>("#pending-list");
   banner.hidden = requests.length === 0;
   list.replaceChildren(
     ...requests.map((request) => {
@@ -446,154 +765,314 @@ async function refreshPending(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// 审计 / 同步 / 设置
+// 审计
 // ---------------------------------------------------------------------------
 
-function formatTimestamp(ts: number): string {
-  const ms = ts < 10_000_000_000 ? ts * 1000 : ts;
-  const date = new Date(ms);
-  return Number.isNaN(date.getTime()) ? String(ts) : date.toLocaleString();
-}
-
 async function refreshAudit(): Promise<void> {
-  const raw = await invoke<unknown>("audit-tail", { limit: 100 });
-  const rows = (Array.isArray(raw) ? raw : []).flatMap((entry): AuditRow[] => {
-    if (!isRecord(entry)) return [];
-    return [
-      {
-        ts: typeof entry.ts === "number" ? entry.ts : 0,
-        actor: asString(entry.actor),
-        action: asString(entry.action),
-        subject: asString(entry.subject),
-        detail: asString(entry.detail),
-      },
-    ];
-  });
-  const tbody = el<HTMLTableSectionElement>("#audit-rows");
-  if (rows.length === 0) {
-    const tr = document.createElement("tr");
-    const td = document.createElement("td");
-    td.colSpan = 5;
-    td.textContent = "暂无审计日志。";
-    tr.append(td);
-    tbody.replaceChildren(tr);
-    return;
-  }
-  tbody.replaceChildren(
-    ...rows.map((row) => {
-      const tr = document.createElement("tr");
-      for (const text of [
-        row.ts ? formatTimestamp(row.ts) : "—",
-        row.actor || "—",
-        row.action || "—",
-        row.subject || "—",
-        row.detail || "—",
-      ]) {
-        const td = document.createElement("td");
-        td.textContent = text;
-        tr.append(td);
-      }
-      return tr;
-    }),
-  );
-}
-
-function renderKeyValues(container: HTMLElement, entries: Array<[string, string]>): void {
-  container.replaceChildren(
-    ...entries.flatMap(([label, value]) => {
-      const dt = document.createElement("dt");
-      dt.textContent = label;
-      const dd = document.createElement("dd");
-      dd.textContent = value;
-      return [dt, dd];
-    }),
-  );
-}
-
-function displayValue(value: unknown): string {
-  if (value === null || value === undefined) return "—";
-  if (typeof value === "string") return value.length > 0 ? value : "—";
-  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (!vaultReady) return;
+  const btn = qs<HTMLButtonElement>("#btn-audit-refresh");
+  if (btn) btn.disabled = true;
   try {
-    return JSON.stringify(value);
-  } catch {
-    return String(value);
-  }
-}
-
-async function refreshSync(): Promise<void> {
-  const raw = await invoke<unknown>("sync-status", {});
-  const status: Record<string, unknown> = isRecord(raw) ? raw : {};
-  const keys = [
-    "enabled",
-    "configured",
-    "error_kind",
-    "error_friendly",
-    "relay_kind",
-    "vault_id",
-    "device_id",
-    "device_name",
-  ];
-  renderKeyValues(
-    el<HTMLElement>("#sync-status"),
-    keys
-      .filter((key) => key in status)
-      .map((key): [string, string] => [key, displayValue(status[key])]),
-  );
-
-  const list = el<HTMLUListElement>("#sync-devices");
-  let peers: SyncPeer[] = [];
-  if (isRecord(raw) && Array.isArray(raw.peers)) {
-    peers = raw.peers.flatMap((entry) => {
-      if (!isRecord(entry) || typeof entry.device_id !== "string") return [];
+    const raw = await invoke<unknown>("audit-tail", { limit: 100 });
+    const rows = (Array.isArray(raw) ? raw : []).flatMap((entry): AuditRow[] => {
+      if (!isRecord(entry)) return [];
       return [
         {
-          device_id: entry.device_id,
-          name: asString(entry.name) || undefined,
-          fingerprint: asString(entry.fingerprint) || undefined,
-          is_self: entry.is_self === true,
+          ts: asNumber(entry.ts) ?? 0,
+          actor: asString(entry.actor),
+          action: asString(entry.action),
+          subject: asString(entry.subject),
+          detail: asString(entry.detail),
         },
       ];
     });
-  } else if (status.enabled !== false) {
-    try {
-      const devicesRaw = await invoke<unknown>("sync-devices", {});
-      if (isRecord(devicesRaw) && Array.isArray(devicesRaw.peers)) {
-        peers = devicesRaw.peers.flatMap((entry) => {
-          if (!isRecord(entry) || typeof entry.device_id !== "string") return [];
-          return [
-            {
-              device_id: entry.device_id,
-              name: asString(entry.name) || undefined,
-              fingerprint: asString(entry.fingerprint) || undefined,
-              is_self: entry.is_self === true,
-            },
-          ];
-        });
-      }
-    } catch {
-      peers = [];
+    const meta = qs<HTMLElement>("#audit-meta");
+    if (meta) {
+      meta.textContent = rows.length > 0
+        ? `共 ${rows.length} 条 · 更新于 ${new Date().toLocaleTimeString()}`
+        : `暂无记录 · 更新于 ${new Date().toLocaleTimeString()}`;
     }
+    const tbody = qs<HTMLTableSectionElement>("#audit-rows");
+    if (!tbody) return;
+    if (rows.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 5;
+      td.textContent = "暂无审计日志。";
+      tr.append(td);
+      tbody.replaceChildren(tr);
+      return;
+    }
+    tbody.replaceChildren(
+      ...rows.map((row) => {
+        const tr = document.createElement("tr");
+        for (const text of [
+          row.ts ? formatTimestamp(row.ts) : "—",
+          row.actor || "—",
+          row.action || "—",
+          row.subject || "—",
+          row.detail || "—",
+        ]) {
+          const td = document.createElement("td");
+          td.textContent = text;
+          tr.append(td);
+        }
+        return tr;
+      }),
+    );
+  } finally {
+    if (btn) btn.disabled = false;
   }
+}
 
+// ---------------------------------------------------------------------------
+// 中继表单构建（主/第二/编辑器共用同一套字段生成）
+// ---------------------------------------------------------------------------
+
+type RelayFormValues = Record<string, unknown> & { kind: RelayKind };
+
+function buildRelayFields(containerSelector: string, prefix: string): void {
+  const container = qs<HTMLElement>(containerSelector);
+  if (!container) return;
+  container.replaceChildren();
+
+  const kindLabel = document.createElement("label");
+  kindLabel.textContent = "中继类型";
+  const kindSelect = document.createElement("select");
+  kindSelect.id = `${prefix}-kind`;
+  for (const [value, label] of [["fs", "文件夹 (fs)"], ["s3", "S3 对象存储 (s3)"]] as const) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    kindSelect.append(option);
+  }
+  kindSelect.addEventListener("change", () => updateRelayKindUI(prefix));
+  kindLabel.append(kindSelect);
+  container.append(kindLabel);
+
+  // fs 字段组
+  const fsWrap = document.createElement("div");
+  fsWrap.id = `${prefix}-fs-fields`;
+  const fsLabel = document.createElement("label");
+  fsLabel.textContent = "文件夹路径";
+  const fsInput = document.createElement("input");
+  fsInput.id = `${prefix}-path`;
+  fsInput.type = "text";
+  fsInput.placeholder = "/path/to/relay";
+  fsInput.autocomplete = "off";
+  fsLabel.append(fsInput);
+  const pickBtn = document.createElement("button");
+  pickBtn.type = "button";
+  pickBtn.id = `${prefix}-pick`;
+  pickBtn.textContent = "选择文件夹";
+  pickBtn.addEventListener("click", () => {
+    void guard(async () => {
+      const result = await mactool.dialog.open({
+        title: "选择同步文件夹",
+        canChooseFiles: false,
+        canChooseDirectories: true,
+      });
+      if (!result.cancelled && result.paths[0]) {
+        fsInput.value = result.paths[0];
+      }
+    });
+  });
+  fsWrap.append(fsLabel, pickBtn);
+  container.append(fsWrap);
+
+  // s3 字段组
+  const s3Wrap = document.createElement("div");
+  s3Wrap.id = `${prefix}-s3-fields`;
+  const s3Fields: Array<[string, string, string, string]> = [
+    ["endpoint", "Endpoint", "https://s3.example.com", "text"],
+    ["region", "Region", "region", "text"],
+    ["bucket", "Bucket", "bucket", "text"],
+    ["prefix", "Prefix（可空）", "prefix", "text"],
+    ["accesskey", "Access Key", "access key", "text"],
+    ["secretkey", "Secret Key", "secret key", "password"],
+  ];
+  for (const [key, labelText, placeholder, type] of s3Fields) {
+    const label = document.createElement("label");
+    label.textContent = labelText;
+    const input = document.createElement("input");
+    input.id = `${prefix}-${key}`;
+    input.type = type;
+    input.placeholder = placeholder;
+    input.autocomplete = "off";
+    label.append(input);
+    s3Wrap.append(label);
+  }
+  const vhostLabel = document.createElement("label");
+  vhostLabel.className = "inline-check";
+  const vhostInput = document.createElement("input");
+  vhostInput.id = `${prefix}-vhost`;
+  vhostInput.type = "checkbox";
+  const vhostText = document.createElement("span");
+  vhostText.textContent = "虚拟主机寻址（virtual-host-style；阿里云 OSS 等三级域名端点必需）";
+  vhostLabel.append(vhostInput, vhostText);
+  s3Wrap.append(vhostLabel);
+  container.append(s3Wrap);
+}
+
+function updateRelayKindUI(prefix: string): void {
+  const kind = (qs<HTMLSelectElement>(`#${prefix}-kind`)?.value as RelayKind | undefined) ?? "fs";
+  const fsWrap = qs<HTMLElement>(`#${prefix}-fs-fields`);
+  const s3Wrap = qs<HTMLElement>(`#${prefix}-s3-fields`);
+  if (fsWrap) fsWrap.hidden = kind !== "fs";
+  if (s3Wrap) s3Wrap.hidden = kind !== "s3";
+}
+
+/** 读取中继表单并立即清空 Secret Key 输入；返回后端中继对象。 */
+function captureRelay(prefix: string): RelayFormValues {
+  const kind = (qs<HTMLSelectElement>(`#${prefix}-kind`)?.value as RelayKind | undefined) ?? "fs";
+  if (kind === "fs") {
+    return { kind: "fs", path: (qs<HTMLInputElement>(`#${prefix}-path`)?.value ?? "").trim() };
+  }
+  const secretInput = qs<HTMLInputElement>(`#${prefix}-secretkey`);
+  const secretKey = secretInput?.value ?? "";
+  if (secretInput) secretInput.value = "";
+  return {
+    kind: "s3",
+    endpoint: (qs<HTMLInputElement>(`#${prefix}-endpoint`)?.value ?? "").trim(),
+    region: (qs<HTMLInputElement>(`#${prefix}-region`)?.value ?? "").trim(),
+    bucket: (qs<HTMLInputElement>(`#${prefix}-bucket`)?.value ?? "").trim(),
+    prefix: (qs<HTMLInputElement>(`#${prefix}-prefix`)?.value ?? "").trim(),
+    access_key: (qs<HTMLInputElement>(`#${prefix}-accesskey`)?.value ?? "").trim(),
+    secret_key: secretKey,
+    virtual_host_style: qs<HTMLInputElement>(`#${prefix}-vhost`)?.checked === true,
+  };
+}
+
+function validateRelay(relay: RelayFormValues): string | undefined {
+  if (relay.kind === "fs") {
+    return asString(relay.path).trim() ? undefined : "请填写中继文件夹路径";
+  }
+  for (const key of ["endpoint", "region", "bucket", "access_key", "secret_key"] as const) {
+    if (!asString(relay[key]).trim()) return `S3 中继缺少必填字段：${key}`;
+  }
+  return undefined;
+}
+
+function fillRelayForm(prefix: string, relay: RelayPublic | undefined): void {
+  const kindSelect = qs<HTMLSelectElement>(`#${prefix}-kind`);
+  const set = (id: string, value: string) => {
+    const input = qs<HTMLInputElement>(`#${prefix}-${id}`);
+    if (input) input.value = value;
+  };
+  if (!kindSelect) return;
+  if (!relay) {
+    kindSelect.value = "s3";
+    set("path", "");
+    set("endpoint", "");
+    set("region", "");
+    set("bucket", "");
+    set("prefix", "passvault");
+    set("accesskey", "");
+    set("secretkey", "");
+    const vhost = qs<HTMLInputElement>(`#${prefix}-vhost`);
+    if (vhost) vhost.checked = false;
+  } else {
+    kindSelect.value = relay.kind === "s3" ? "s3" : "fs";
+    set("path", relay.path ?? "");
+    set("endpoint", relay.endpoint ?? "");
+    set("region", relay.region ?? "");
+    set("bucket", relay.bucket ?? "");
+    set("prefix", relay.prefix ?? "");
+    set("accesskey", "");
+    set("secretkey", "");
+    const vhost = qs<HTMLInputElement>(`#${prefix}-vhost`);
+    if (vhost) vhost.checked = relay.virtual_host_style === true;
+  }
+  updateRelayKindUI(prefix);
+}
+
+// ---------------------------------------------------------------------------
+// 同步页签
+// ---------------------------------------------------------------------------
+
+function renderSyncNotice(status: SyncStatus): void {
+  const box = qs<HTMLElement>("#sync-notice");
+  if (!box) return;
+  const friendly = asString(status.error_friendly) || asString(status.error);
+  if (!friendly) {
+    box.hidden = true;
+    syncNoticeKey = "";
+    syncNoticeDismissed = false;
+    syncNoticeExpanded = false;
+    return;
+  }
+  const kind = asString(status.error_kind) || "other";
+  const raw = asString(status.error);
+  const key = `${kind}|${friendly}|${raw}`;
+  if (key !== syncNoticeKey) {
+    syncNoticeKey = key;
+    syncNoticeDismissed = false;
+    syncNoticeExpanded = false;
+  }
+  if (syncNoticeDismissed) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  box.className = `sync-notice ${kind === "network" ? "network" : "error"}`;
+  const textEl = qs<HTMLElement>("#sync-notice-text");
+  if (textEl) textEl.textContent = friendly;
+  const detailWrap = qs<HTMLElement>("#sync-notice-detail-wrap");
+  const detailEl = qs<HTMLElement>("#sync-notice-detail");
+  const toggleBtn = qs<HTMLButtonElement>("#btn-sync-notice-toggle");
+  const hasDetail = raw.length > 0 && raw !== friendly;
+  if (detailWrap) detailWrap.hidden = !hasDetail;
+  if (detailEl) {
+    detailEl.hidden = !syncNoticeExpanded;
+    detailEl.textContent = raw;
+  }
+  if (toggleBtn) toggleBtn.textContent = syncNoticeExpanded ? "收起详情" : "展开详情";
+}
+
+function normalizePeers(raw: unknown): SyncPeer[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SyncPeer[] = [];
+  for (const entry of raw) {
+    if (!isRecord(entry) || typeof entry.device_id !== "string") continue;
+    out.push({
+      device_id: entry.device_id,
+      name: asString(entry.name) || undefined,
+      fingerprint: asString(entry.fingerprint) || undefined,
+      is_self: entry.is_self === true,
+      added_at: asNumber(entry.added_at),
+    });
+  }
+  return out;
+}
+
+function renderSyncDevices(peers: SyncPeer[]): void {
+  const list = qs<HTMLUListElement>("#sync-devices");
+  if (!list) return;
   if (peers.length === 0) {
     const li = document.createElement("li");
-    li.textContent = "暂无同步设备（同步未启用或设备列表不可用）。";
+    li.className = "no-click";
+    li.textContent = "暂无设备信息。";
     list.replaceChildren(li);
     return;
   }
   list.replaceChildren(
     ...peers.map((peer) => {
       const li = document.createElement("li");
+      li.className = "no-click";
       const title = document.createElement("div");
       title.className = "item-title";
       title.textContent = peer.name || peer.device_id;
+      if (peer.is_self) {
+        const badge = document.createElement("span");
+        badge.className = "self-badge";
+        badge.textContent = "本机";
+        title.append(badge);
+      }
       const subtitle = document.createElement("div");
-      subtitle.className = "item-subtitle";
+      subtitle.className = "item-subtitle fingerprint";
       subtitle.textContent = [
         peer.device_id,
         peer.fingerprint ? `指纹 ${peer.fingerprint}` : "",
-        peer.is_self ? "（本机）" : "",
       ]
         .filter((part) => part.length > 0)
         .join(" · ");
@@ -618,197 +1097,659 @@ async function refreshSync(): Promise<void> {
   );
 }
 
-async function probeDaemon(): Promise<void> {
-  const out = el<HTMLPreElement>("#probe-result");
-  const daemonState = el<HTMLElement>("#settings-daemon-state");
-  try {
-    const raw = await invoke<unknown>("status", { probePwb: true });
-    daemonState.textContent = "守护进程可达";
-    out.hidden = false;
-    out.textContent = JSON.stringify(raw, null, 2);
-    setStatus("守护进程探测完成。");
-  } catch (error) {
-    daemonState.textContent = `不可达：${errorText(error)}`;
-    out.hidden = false;
-    out.textContent = errorText(error);
-    setStatus(`守护进程不可达：${errorText(error)}`);
+function renderSyncRelays(status: SyncStatus): void {
+  const list = qs<HTMLUListElement>("#sync-relays");
+  const addBtn = qs<HTMLButtonElement>("#btn-relay-add");
+  if (!list) return;
+  const relays = Array.isArray(status.relays) ? status.relays : [];
+  const lags = Array.isArray(status.relay_lag_objects) ? status.relay_lag_objects : [];
+  if (addBtn) addBtn.hidden = relays.length >= 2;
+  if (relays.length === 0) {
+    const li = document.createElement("li");
+    li.className = "no-click";
+    li.textContent = `中继类型：${displayValue(status.relay_kind)}`;
+    list.replaceChildren(li);
+    return;
+  }
+  list.replaceChildren(
+    ...relays.map((relay) => {
+      const index = typeof relay.index === "number" ? relay.index : 0;
+      const li = document.createElement("li");
+      li.className = "no-click";
+      const row = document.createElement("div");
+      row.className = "relay-row";
+      const grow = document.createElement("div");
+      grow.className = "grow";
+      const title = document.createElement("div");
+      title.className = "item-title";
+      title.textContent = index === 0 ? "主中继" : "副中继";
+      const subtitle = document.createElement("div");
+      subtitle.className = "item-subtitle";
+      subtitle.textContent = relaySummaryText(relay);
+      grow.append(title, subtitle);
+      row.append(grow);
+      const lag = lags[index];
+      if (typeof lag === "number" && lag > 0) {
+        const lagEl = document.createElement("span");
+        lagEl.className = "lag-badge";
+        lagEl.textContent = `滞后 ${lag} 对象`;
+        row.append(lagEl);
+      }
+      const kindEl = document.createElement("span");
+      kindEl.className = "fingerprint";
+      kindEl.textContent = relay.kind ?? "—";
+      row.append(kindEl);
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.textContent = "编辑替换";
+      editBtn.addEventListener("click", () => openRelayEditor({ type: "edit", index }));
+      row.append(editBtn);
+      if (index > 0) {
+        const removeBtn = document.createElement("button");
+        removeBtn.type = "button";
+        removeBtn.textContent = "移除副中继";
+        removeBtn.className = "danger";
+        removeBtn.addEventListener("click", () => {
+          void guard(async () => {
+            if (!window.confirm("确定移除副中继吗？主中继不受影响。")) return;
+            await invoke("sync-relay-update", { kind: "remove", index });
+            setStatus("副中继已移除。");
+            await refreshSync();
+          });
+        });
+        row.append(removeBtn);
+      }
+      li.append(row);
+      return li;
+    }),
+  );
+}
+
+function openRelayEditor(mode: Exclude<RelayEditorMode, null>): void {
+  relayEditorMode = mode;
+  const editor = qs<HTMLElement>("#relay-editor");
+  const title = qs<HTMLElement>("#relay-editor-title");
+  const hint = qs<HTMLElement>("#relay-editor-hint");
+  if (!editor) return;
+  editor.hidden = false;
+  if (mode.type === "add") {
+    if (title) title.textContent = "添加第二中继";
+    if (hint) hint.hidden = true;
+    fillRelayForm("re", undefined);
+  } else {
+    if (title) title.textContent = mode.index === 0 ? "编辑替换主中继" : "编辑替换副中继";
+    if (hint) hint.hidden = false;
+    const relays = lastSyncStatus?.relays ?? [];
+    fillRelayForm("re", relays.find((r) => (r.index ?? 0) === mode.index) ?? relays[mode.index]);
+  }
+}
+
+function closeRelayEditor(): void {
+  relayEditorMode = null;
+  const editor = qs<HTMLElement>("#relay-editor");
+  if (editor) editor.hidden = true;
+}
+
+async function refreshSync(): Promise<void> {
+  if (!vaultReady) return;
+  const raw = await invoke<unknown>("sync-status", {});
+  const status: SyncStatus = isRecord(raw) ? (raw as SyncStatus) : {};
+  lastSyncStatus = status;
+  renderSyncNotice(status);
+
+  const enabled = status.enabled === true;
+  const enableForm = qs<HTMLElement>("#sync-enable-form");
+  const enabledView = qs<HTMLElement>("#sync-enabled-view");
+  if (enableForm) enableForm.hidden = enabled;
+  if (enabledView) enabledView.hidden = !enabled;
+  if (!enabled) return;
+
+  const relays = Array.isArray(status.relays) ? status.relays : [];
+  const lags = Array.isArray(status.relay_lag_objects) ? status.relay_lag_objects : [];
+  const lagText = lags.some((n) => typeof n === "number" && n > 0)
+    ? lags.map((n, i) => (typeof n === "number" && n > 0 ? `中继${i}：${n}` : undefined))
+        .filter((part): part is string => part !== undefined)
+        .join("，")
+    : "0";
+  const overview = qs<HTMLElement>("#sync-overview");
+  if (overview) {
+    renderKeyValues(overview, [
+      ["保险库 ID", displayValue(status.vault_id)],
+      ["设备名称", displayValue(status.device_name)],
+      ["设备 ID", displayValue(status.device_id)],
+      ["中继类型", displayValue(status.relay_kind)],
+      ["中继数量", String(relays.length > 0 ? relays.length : 1)],
+      ["轮询间隔（秒）", displayValue(status.poll_secs)],
+      ["元数据版本", displayValue(status.meta_version)],
+      ["待推送操作", displayValue(status.queued_ops)],
+      ["最近同步", status.last_sync_at ? formatTimestamp(status.last_sync_at) : "—"],
+      ["滞后对象", lagText],
+    ]);
+  }
+  renderSyncRelays(status);
+
+  let peers = normalizePeers(status.peers);
+  if (peers.length === 0) {
+    try {
+      const devicesRaw = await invoke<unknown>("sync-devices", {});
+      if (isRecord(devicesRaw)) peers = normalizePeers(devicesRaw.peers);
+    } catch {
+      peers = [];
+    }
+  }
+  renderSyncDevices(peers);
+}
+
+// ---------------------------------------------------------------------------
+// 设置页签
+// ---------------------------------------------------------------------------
+
+function setInputValueIfNotFocused(selector: string, value: string): void {
+  const input = qs<HTMLInputElement>(selector);
+  if (input && document.activeElement !== input) input.value = value;
+}
+
+function renderSettingsStatus(): void {
+  const status = lastStatus;
+  if (!status) return;
+  const setText = (selector: string, text: string) => {
+    const node = qs<HTMLElement>(selector);
+    if (node) node.textContent = text;
+  };
+  setText("#settings-engine", "纯 TypeScript 独立引擎（AES-256-GCM + 钥匙串 DEK）");
+  setText("#settings-datadir", status.dataDir || "—");
+  setText("#settings-vaultpath", status.vaultPath || "—");
+  setText("#settings-vaultid", status.vaultId || "—");
+  setText("#settings-itemcount", typeof status.itemCount === "number" ? String(status.itemCount) : "—");
+  setText(
+    "#settings-headless-state",
+    status.settings?.hasHeadlessPassphrase ? "已设置" : "未设置",
+  );
+  const settings = status.settings;
+  if (settings) {
+    if (typeof settings.autoLockMinutes === "number") {
+      setInputValueIfNotFocused("#pref-autolock", String(settings.autoLockMinutes));
+    }
+    if (typeof settings.clipboardTtlSeconds === "number") {
+      setInputValueIfNotFocused("#pref-clipboard-ttl", String(settings.clipboardTtlSeconds));
+    }
+    const biometric = qs<HTMLInputElement>("#pref-biometric");
+    if (biometric && document.activeElement !== biometric) {
+      biometric.checked = settings.requireBiometricOnUnlock === true;
+    }
   }
 }
 
 // ---------------------------------------------------------------------------
-// 事件接线与启动
+// 解锁 / 锁定 / 初始化 / 入网
+// ---------------------------------------------------------------------------
+
+async function unlockVault(): Promise<void> {
+  await invoke("unlock", { caller: "com.mactool.ts.passvault/web" });
+  generatedPairingCode = undefined;
+  await refreshStatus();
+  setStatus("保险库已解锁。");
+  if (vaultReady && currentItems.length > 0 && !currentDetail) {
+    await selectItem(String(currentItems[0].id));
+  }
+}
+
+async function lockVault(): Promise<void> {
+  await invoke("lock", { caller: "com.mactool.ts.passvault/web" });
+  applyStatus({ needsSetup: false, locked: true, ...lastStatus });
+  clearSensitiveDom();
+  setStatus("保险库已锁定。");
+}
+
+// ---------------------------------------------------------------------------
+// 事件接线
 // ---------------------------------------------------------------------------
 
 function wireEvents(): void {
+  buildRelayFields("#relay-primary-fields", "rp");
+  buildRelayFields("#relay-secondary-fields", "rs");
+  buildRelayFields("#relay-editor-fields", "re");
+  for (const prefix of ["rp", "rs", "re"]) updateRelayKindUI(prefix);
+
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>("[data-tab]"))) {
     button.addEventListener("click", () => switchTab(button.dataset.tab as TabName));
   }
 
-  el<HTMLButtonElement>("#btn-close").addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-close")?.addEventListener("click", () => {
     void guard(() => mactool.close());
   });
-  el<HTMLButtonElement>("#btn-refresh").addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-refresh")?.addEventListener("click", () => {
     void guard(async () => {
       await refreshStatus();
-      await refreshItems(el<HTMLInputElement>("#search-input").value);
-      await refreshPending();
       setStatus("已刷新。");
     });
   });
-  el<HTMLButtonElement>("#btn-lock").addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-lock")?.addEventListener("click", () => {
+    void guard(() => lockVault());
+  });
+  qs<HTMLButtonElement>("#btn-unlock")?.addEventListener("click", () => {
+    void guard(() => unlockVault());
+  });
+  qs<HTMLButtonElement>("#btn-locked-unlock")?.addEventListener("click", () => {
+    void guard(() => unlockVault());
+  });
+
+  // 首次引导
+  qs<HTMLButtonElement>("#btn-setup-probe")?.addEventListener("click", () => {
+    void guard(() => probeLegacyAll());
+  });
+  qs<HTMLButtonElement>("#btn-setup-migrate")?.addEventListener("click", () => {
     void guard(async () => {
-      await invoke("lock", { caller: "com.mactool.ts.passvault/web" });
-      clearDetail();
-      currentItems = [];
-      renderItems([]);
-      await refreshStatus();
-      setStatus("保险库已锁定。");
+      if (!window.confirm("确定从旧版密码库迁移全部数据吗？旧版数据不会被删除或修改。")) return;
+      await doMigrateLegacy("setup");
     });
   });
-  el<HTMLButtonElement>("#btn-unlock").addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-vault-init")?.addEventListener("click", () => {
     void guard(async () => {
-      await invoke("unlock", { caller: "com.mactool.ts.passvault/web" });
+      await invoke("vault-init", { caller: "com.mactool.ts.passvault/web" });
       await refreshStatus();
-      await refreshItems(el<HTMLInputElement>("#search-input").value);
-      if (selectedID) await selectItem(selectedID);
-      setStatus("保险库已解锁。");
+      setStatus("全新纯 TS 密码库已创建并解锁。");
+    });
+  });
+  qs<HTMLButtonElement>("#btn-sync-join")?.addEventListener("click", () => {
+    void guard(async () => {
+      const codeInput = qs<HTMLTextAreaElement>("#setup-join-code");
+      const code = codeInput?.value ?? "";
+      if (codeInput) codeInput.value = ""; // 提交瞬间清空，DOM 不留配对码。
+      const deviceName = qs<HTMLInputElement>("#setup-join-device")?.value.trim() ?? "";
+      const resultBox = qs<HTMLElement>("#setup-join-result");
+      try {
+        const raw = await invoke<unknown>("sync-join", {
+          code: code.trim(),
+          device_name: deviceName || undefined,
+        });
+        if (resultBox) {
+          resultBox.hidden = false;
+          const joined = isRecord(raw) ? raw : {};
+          resultBox.textContent = `已加入同步网格：保险库 ${displayValue(joined.vault_id)}，共 ${displayValue(joined.item_count)} 个条目。`;
+        }
+        if (codeInput) codeInput.value = "";
+        await refreshStatus();
+        setStatus("已通过配对码加入同步网格。");
+      } catch (error) {
+        if (resultBox) {
+          resultBox.hidden = false;
+          resultBox.textContent = `加入失败：${errorText(error)}（配对码输入已清空，请重新粘贴）。`;
+        }
+        throw error;
+      }
     });
   });
 
-  el<HTMLFormElement>("#search-form").addEventListener("submit", (event) => {
+  // 保险库
+  qs<HTMLFormElement>("#search-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     void guard(async () => {
       clearDetail();
-      await refreshItems(el<HTMLInputElement>("#search-input").value);
+      await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
       setStatus(`已加载 ${currentItems.length} 个条目。`);
     });
   });
-
-  el<HTMLButtonElement>("#btn-add-toggle").addEventListener("click", () => {
-    const form = el<HTMLFormElement>("#add-form");
-    form.hidden = !form.hidden;
+  qs<HTMLButtonElement>("#btn-add-toggle")?.addEventListener("click", () => {
+    const form = qs<HTMLFormElement>("#add-form");
+    if (form) form.hidden = !form.hidden;
   });
-
-  el<HTMLFormElement>("#add-form").addEventListener("submit", (event) => {
+  qs<HTMLFormElement>("#add-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     void guard(async () => {
-      const passwordInput = el<HTMLInputElement>("#add-password");
-      const password = passwordInput.value;
-      passwordInput.value = ""; // 先清口令输入，再发请求。
+      const passwordInput = qs<HTMLInputElement>("#add-password");
+      const password = passwordInput?.value ?? "";
+      if (passwordInput) passwordInput.value = ""; // 先清口令输入，再发请求。
       const created = await invoke<unknown>("item-add", {
-        title: el<HTMLInputElement>("#add-title").value.trim(),
-        username: optionalOrNull(el<HTMLInputElement>("#add-username").value),
-        url: optionalOrNull(el<HTMLInputElement>("#add-url").value),
-        notes: optionalOrNull(el<HTMLTextAreaElement>("#add-notes").value),
-        tags: parseTags(el<HTMLInputElement>("#add-tags").value),
-        fields: password ? [{ name: "password", value: password }] : [],
+        title: qs<HTMLInputElement>("#add-title")?.value.trim() ?? "",
+        username: optionalOrNull(qs<HTMLInputElement>("#add-username")?.value ?? ""),
+        url: optionalOrNull(qs<HTMLInputElement>("#add-url")?.value ?? ""),
+        notes: optionalOrNull(qs<HTMLTextAreaElement>("#add-notes")?.value ?? ""),
+        tags: parseTags(qs<HTMLInputElement>("#add-tags")?.value ?? ""),
+        fields: password ? [{ name: "password", value: password, sensitive: true }] : [],
       });
-      el<HTMLFormElement>("#add-form").hidden = true;
+      const form = qs<HTMLFormElement>("#add-form");
+      form?.reset();
+      if (form) form.hidden = true;
       setStatus("已新增条目。");
-      await refreshItems(el<HTMLInputElement>("#search-input").value);
+      await refreshStatus();
+      await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
       const newID = isRecord(created) ? created.id : undefined;
       if (typeof newID === "number" || typeof newID === "string") {
         await selectItem(String(newID));
       }
     });
   });
-
-  el<HTMLButtonElement>("#btn-edit-toggle").addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-edit-toggle")?.addEventListener("click", () => {
     if (!currentDetail) return;
-    el<HTMLInputElement>("#edit-title").value = currentDetail.title;
-    el<HTMLInputElement>("#edit-username").value = currentDetail.username ?? "";
-    el<HTMLInputElement>("#edit-url").value = currentDetail.url ?? "";
-    el<HTMLInputElement>("#edit-tags").value = (currentDetail.tags ?? []).join(", ");
-    el<HTMLTextAreaElement>("#edit-notes").value = currentDetail.notes ?? "";
-    const form = el<HTMLFormElement>("#edit-form");
-    form.hidden = !form.hidden;
+    const setVal = (selector: string, value: string) => {
+      const input = qs<HTMLInputElement | HTMLTextAreaElement>(selector);
+      if (input) input.value = value;
+    };
+    setVal("#edit-title", currentDetail.title);
+    setVal("#edit-username", currentDetail.username ?? "");
+    setVal("#edit-url", currentDetail.url ?? "");
+    setVal("#edit-tags", (currentDetail.tags ?? []).join(", "));
+    setVal("#edit-notes", currentDetail.notes ?? "");
+    const form = qs<HTMLFormElement>("#edit-form");
+    if (form) form.hidden = !form.hidden;
   });
-
-  el<HTMLFormElement>("#edit-form").addEventListener("submit", (event) => {
+  qs<HTMLFormElement>("#edit-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     void guard(async () => {
       if (!currentDetail) throw new Error("尚未选中条目");
       await invoke("item-update", {
         id_or_title: String(currentDetail.id),
-        title: el<HTMLInputElement>("#edit-title").value.trim(),
-        url: optionalOrNull(el<HTMLInputElement>("#edit-url").value),
-        username: optionalOrNull(el<HTMLInputElement>("#edit-username").value),
-        notes: optionalOrNull(el<HTMLTextAreaElement>("#edit-notes").value),
-        tags: parseTags(el<HTMLInputElement>("#edit-tags").value),
+        title: qs<HTMLInputElement>("#edit-title")?.value.trim() ?? "",
+        url: optionalOrNull(qs<HTMLInputElement>("#edit-url")?.value ?? ""),
+        username: optionalOrNull(qs<HTMLInputElement>("#edit-username")?.value ?? ""),
+        notes: optionalOrNull(qs<HTMLTextAreaElement>("#edit-notes")?.value ?? ""),
+        tags: parseTags(qs<HTMLInputElement>("#edit-tags")?.value ?? ""),
       });
-      el<HTMLFormElement>("#edit-form").hidden = true;
+      const form = qs<HTMLFormElement>("#edit-form");
+      if (form) form.hidden = true;
       setStatus("已保存修改。");
-      await refreshItems(el<HTMLInputElement>("#search-input").value);
+      await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
       await selectItem(String(currentDetail.id));
     });
   });
-
-  el<HTMLFormElement>("#set-field-form").addEventListener("submit", (event) => {
+  qs<HTMLFormElement>("#set-field-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     void guard(async () => {
       if (!currentDetail) throw new Error("尚未选中条目");
-      const valueInput = el<HTMLInputElement>("#set-field-value");
-      const value = valueInput.value;
-      valueInput.value = "";
-      const name = el<HTMLInputElement>("#set-field-name").value.trim();
+      const valueInput = qs<HTMLInputElement>("#set-field-value");
+      const value = valueInput?.value ?? "";
+      if (valueInput) valueInput.value = ""; // 提交瞬间清空字段值。
+      const name = qs<HTMLInputElement>("#set-field-name")?.value.trim() ?? "";
       if (!name) throw new Error("请填写字段名");
+      if (!value) throw new Error("请填写字段值");
       await invoke("item-set-field", {
         id_or_title: String(currentDetail.id),
         name,
         value,
+        sensitive: qs<HTMLInputElement>("#set-field-sensitive")?.checked === true,
       });
       setStatus(`已更新字段 ${name}。`);
       await selectItem(String(currentDetail.id));
     });
   });
-
-  el<HTMLButtonElement>("#btn-remove-item").addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-remove-item")?.addEventListener("click", () => {
     void guard(async () => {
       if (!currentDetail) throw new Error("尚未选中条目");
       if (!window.confirm(`确定删除条目「${currentDetail.title}」吗？`)) return;
       await invoke("item-remove", { id_or_title: String(currentDetail.id) });
       clearDetail();
-      await refreshItems(el<HTMLInputElement>("#search-input").value);
+      await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
       setStatus("已删除条目。");
     });
   });
 
-  el<HTMLButtonElement>("#btn-audit-refresh").addEventListener("click", () => {
+  // 审计
+  qs<HTMLButtonElement>("#btn-audit-refresh")?.addEventListener("click", () => {
     void guard(() => refreshAudit());
   });
-  el<HTMLButtonElement>("#btn-sync-refresh").addEventListener("click", () => {
+
+  // 同步：错误条
+  qs<HTMLButtonElement>("#btn-sync-notice-hide")?.addEventListener("click", () => {
+    syncNoticeDismissed = true;
+    const box = qs<HTMLElement>("#sync-notice");
+    if (box) box.hidden = true;
+  });
+  qs<HTMLButtonElement>("#btn-sync-notice-toggle")?.addEventListener("click", () => {
+    syncNoticeExpanded = !syncNoticeExpanded;
+    if (lastSyncStatus) renderSyncNotice(lastSyncStatus);
+  });
+
+  // 同步：启用表单
+  qs<HTMLInputElement>("#sync-add-secondary")?.addEventListener("change", (event) => {
+    const wrap = qs<HTMLElement>("#sync-secondary-wrap");
+    if (wrap) wrap.hidden = !(event.target as HTMLInputElement).checked;
+  });
+  qs<HTMLFormElement>("#sync-enable-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void guard(async () => {
+      const deviceName = qs<HTMLInputElement>("#sync-device-name")?.value.trim() ?? "";
+      if (!deviceName) throw new Error("请填写设备名称");
+      const primary = captureRelay("rp");
+      const primaryError = validateRelay(primary);
+      if (primaryError) throw new Error(primaryError);
+      const relays: RelayFormValues[] = [primary];
+      if (qs<HTMLInputElement>("#sync-add-secondary")?.checked === true) {
+        const secondary = captureRelay("rs");
+        const secondaryError = validateRelay(secondary);
+        if (secondaryError) throw new Error(`第二中继：${secondaryError}`);
+        relays.push(secondary);
+      }
+      const pollSecs = Math.max(5, Math.round(Number(qs<HTMLInputElement>("#sync-poll-secs")?.value) || 300));
+      await invoke("sync-enable", {
+        device_name: deviceName,
+        relays,
+        poll_secs: pollSecs,
+      });
+      setStatus("同步已启用。");
+      await refreshSync();
+    });
+  });
+
+  // 同步：中继管理
+  qs<HTMLButtonElement>("#btn-relay-add")?.addEventListener("click", () => {
+    openRelayEditor({ type: "add" });
+  });
+  qs<HTMLButtonElement>("#btn-relay-editor-cancel")?.addEventListener("click", () => {
+    closeRelayEditor();
+    // 取消编辑时一并清掉可能已填的 Secret Key。
+    const secret = qs<HTMLInputElement>("#re-secretkey");
+    if (secret) secret.value = "";
+  });
+  qs<HTMLButtonElement>("#btn-relay-editor-save")?.addEventListener("click", () => {
+    void guard(async () => {
+      if (!relayEditorMode) throw new Error("尚未打开中继编辑器");
+      const relay = captureRelay("re");
+      const relayError = validateRelay(relay);
+      if (relayError) throw new Error(relayError);
+      if (relayEditorMode.type === "add") {
+        await invoke("sync-relay-update", { kind: "add", relay });
+        setStatus("第二中继已添加并完成回填。");
+      } else {
+        await invoke("sync-relay-update", {
+          kind: "replace",
+          index: relayEditorMode.index,
+          relay,
+        });
+        setStatus("中继已替换。");
+      }
+      closeRelayEditor();
+      await refreshSync();
+    });
+  });
+
+  // 同步：配对码
+  qs<HTMLButtonElement>("#btn-pairing-generate")?.addEventListener("click", () => {
+    void guard(async () => {
+      const raw = await invoke<unknown>("sync-code", {});
+      const code = isRecord(raw) ? asString(raw.code) : "";
+      if (!code) throw new Error("生成配对码失败：后端未返回配对码");
+      generatedPairingCode = code;
+      const text = qs<HTMLTextAreaElement>("#pairing-code-text");
+      if (text) text.value = code;
+      qs<HTMLElement>("#pairing-code-box")?.removeAttribute("hidden");
+      qs<HTMLElement>("#pairing-generate-row")?.toggleAttribute("hidden", true);
+      setStatus("配对码已生成。请通过安全渠道发给新设备，并妥善保管（等同密码）。");
+    });
+  });
+  qs<HTMLButtonElement>("#btn-pairing-copy")?.addEventListener("click", () => {
+    void guard(async () => {
+      const code = generatedPairingCode;
+      if (!code) throw new Error("配对码已隐藏，请重新生成");
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(code);
+      } else {
+        const text = qs<HTMLTextAreaElement>("#pairing-code-text");
+        text?.select();
+        document.execCommand("copy");
+      }
+      setStatus("配对码已复制到剪贴板，请尽快通过安全渠道发送给新设备。");
+    });
+  });
+  qs<HTMLButtonElement>("#btn-pairing-hide")?.addEventListener("click", () => {
+    generatedPairingCode = undefined;
+    const text = qs<HTMLTextAreaElement>("#pairing-code-text");
+    if (text) text.value = "";
+    qs<HTMLElement>("#pairing-code-box")?.toggleAttribute("hidden", true);
+    qs<HTMLElement>("#pairing-generate-row")?.removeAttribute("hidden");
+  });
+
+  // 同步：通用操作
+  qs<HTMLButtonElement>("#btn-sync-refresh")?.addEventListener("click", () => {
     void guard(() => refreshSync());
   });
-  el<HTMLButtonElement>("#btn-sync-now").addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-sync-now")?.addEventListener("click", () => {
     void guard(async () => {
       const raw = await invoke<unknown>("sync-now", {});
       const summary = isRecord(raw)
-        ? `同步完成：拉取 ${displayValue(raw.pulled_ops)}，推送 ${displayValue(raw.pushed_ops)}，应用 ${displayValue(raw.applied)}`
+        ? `同步完成：拉取 ${displayValue(raw.pulled_ops)}，推送 ${displayValue(raw.pushed_ops)}，应用 ${displayValue(raw.applied)}，冲突重命名 ${displayValue(raw.renamed_conflicts)}`
         : "同步完成。";
       setStatus(summary);
       await refreshSync();
     });
   });
-  el<HTMLButtonElement>("#btn-sync-disable").addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-sync-disable")?.addEventListener("click", () => {
     void guard(async () => {
-      if (!window.confirm("确定停用同步吗？本地数据不受影响。")) return;
+      if (!window.confirm("确定停用同步吗？本地数据不受影响，远端对象保留。")) return;
       await invoke("sync-disable", {});
+      generatedPairingCode = undefined;
       setStatus("同步已停用。");
       await refreshSync();
     });
   });
-  el<HTMLButtonElement>("#btn-probe").addEventListener("click", () => {
-    void guard(() => probeDaemon());
+
+  // 设置：安全偏好
+  qs<HTMLFormElement>("#prefs-form")?.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void guard(async () => {
+      const headlessInput = qs<HTMLInputElement>("#pref-headless");
+      const headlessValue = headlessInput?.value ?? "";
+      if (headlessInput) headlessInput.value = ""; // 提交瞬间清空口令输入。
+      const clearHeadless = qs<HTMLInputElement>("#pref-headless-clear")?.checked === true;
+      const patch: Record<string, unknown> = {
+        autoLockMinutes: Math.max(0, Math.round(Number(qs<HTMLInputElement>("#pref-autolock")?.value) || 0)),
+        clipboardTtlSeconds: Math.min(
+          300,
+          Math.max(1, Math.round(Number(qs<HTMLInputElement>("#pref-clipboard-ttl")?.value) || 30)),
+        ),
+        requireBiometricOnUnlock: qs<HTMLInputElement>("#pref-biometric")?.checked === true,
+      };
+      if (clearHeadless) {
+        patch.headlessPassphrase = null;
+        const clearBox = qs<HTMLInputElement>("#pref-headless-clear");
+        if (clearBox) clearBox.checked = false;
+      } else if (headlessValue.length > 0) {
+        patch.headlessPassphrase = headlessValue;
+      }
+      await invoke("vault-settings", patch);
+      setStatus("安全偏好已保存。");
+      await refreshStatus();
+    });
+  });
+
+  // 设置：旧版迁移
+  qs<HTMLButtonElement>("#btn-settings-probe")?.addEventListener("click", () => {
+    void guard(() => probeLegacyAll());
+  });
+  qs<HTMLButtonElement>("#btn-settings-migrate")?.addEventListener("click", () => {
+    void guard(async () => {
+      if (!window.confirm("确定从旧版密码库增量迁移吗？旧版数据不会被删除或修改。")) return;
+      await doMigrateLegacy("settings");
+    });
+  });
+
+  // 设置：加密备份导出 / 导入
+  qs<HTMLButtonElement>("#btn-backup-export")?.addEventListener("click", () => {
+    void guard(async () => {
+      const passInput = qs<HTMLInputElement>("#backup-export-pass");
+      const passphrase = passInput?.value ?? "";
+      if (passInput) passInput.value = ""; // 提交瞬间清空备份口令。
+      if (!passphrase) throw new Error("请填写备份加密口令");
+      const resultBox = qs<HTMLElement>("#backup-result");
+      const dialog = await mactool.dialog.save({
+        title: "导出加密备份",
+        defaultName: "passvault-backup.json",
+      });
+      if (dialog.cancelled || !dialog.path) {
+        setStatus("已取消导出（备份口令已清空，请重新输入）。");
+        return;
+      }
+      const raw = await invoke<unknown>("vault-export", {
+        passphrase,
+        filePath: dialog.path,
+      });
+      if (resultBox) {
+        resultBox.hidden = false;
+        const info = isRecord(raw) ? raw : {};
+        resultBox.textContent = `导出完成：${displayValue(info.path)}，共 ${displayValue(info.itemCount)} 个条目。`;
+      }
+      setStatus("加密备份导出完成。");
+    });
+  });
+  qs<HTMLButtonElement>("#btn-backup-import-pick")?.addEventListener("click", () => {
+    void guard(async () => {
+      const dialog = await mactool.dialog.open({
+        title: "选择备份文件",
+        canChooseFiles: true,
+        canChooseDirectories: false,
+      });
+      if (dialog.cancelled || !dialog.paths[0]) return;
+      backupImportPath = dialog.paths[0];
+      const display = qs<HTMLInputElement>("#backup-import-path-display");
+      if (display) display.value = backupImportPath;
+    });
+  });
+  qs<HTMLButtonElement>("#btn-backup-import")?.addEventListener("click", () => {
+    void guard(async () => {
+      const passInput = qs<HTMLInputElement>("#backup-import-pass");
+      const passphrase = passInput?.value ?? "";
+      if (passInput) passInput.value = ""; // 提交瞬间清空备份口令。
+      if (!passphrase) throw new Error("请填写备份解密口令");
+      if (!backupImportPath) throw new Error("请先选择备份文件");
+      const conflictPolicy =
+        qs<HTMLSelectElement>("#backup-import-policy")?.value === "overwrite" ? "overwrite" : "skip";
+      const resultBox = qs<HTMLElement>("#backup-result");
+      const raw = await invoke<unknown>("vault-import", {
+        passphrase,
+        filePath: backupImportPath,
+        conflictPolicy,
+      });
+      if (resultBox) {
+        resultBox.hidden = false;
+        const info = isRecord(raw) ? raw : {};
+        resultBox.textContent = `导入完成：新增 ${displayValue(info.imported)}，更新 ${displayValue(info.updated)}，跳过 ${displayValue(info.skipped)}。`;
+      }
+      setStatus("加密备份导入完成。");
+      await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
+    });
   });
 }
 
+// ---------------------------------------------------------------------------
+// 启动
+// ---------------------------------------------------------------------------
+
 async function main(): Promise<void> {
-  const app = el<HTMLDivElement>("#app");
+  const app = qs<HTMLDivElement>("#app");
   wireEvents();
   switchTab("vault");
 
   if (!isMacToolHosted()) {
-    app.dataset.hostStatus = "browser";
+    if (app) app.dataset.hostStatus = "browser";
+    setVaultBadge("unknown");
+    // 浏览器降级：直接展示工作区与静态示例，桥接调用均会明确报错。
+    const setupView = qs<HTMLElement>("#setup-view");
+    const lockedView = qs<HTMLElement>("#locked-view");
+    const workspace = qs<HTMLElement>("#workspace");
+    if (setupView) setupView.hidden = true;
+    if (lockedView) lockedView.hidden = true;
+    if (workspace) workspace.hidden = false;
+    vaultReady = true;
     setStatus(
       "浏览器降级模式：未检测到 window.mactool，以下为静态示例条目。" +
         "请在 MacTool 密码库面板中打开以获得完整功能。",
@@ -818,18 +1759,21 @@ async function main(): Promise<void> {
     return;
   }
 
-  app.dataset.hostStatus = "mactool";
+  if (app) app.dataset.hostStatus = "mactool";
   const offReady = on("vault:ready", (payload) => {
+    if (isRecord(payload) && isRecord(payload.status)) {
+      applyStatus(payload.status);
+    }
     if (isRecord(payload) && typeof payload.tab === "string") {
       switchTab(payload.tab as TabName);
-    }
-    if (isRecord(payload) && isRecord(payload.status)) {
-      setVaultState(payload.status.locked === true ? true : payload.status.locked === false ? false : undefined);
     }
   });
   const offTab = on("vault:tab", (payload) => {
     if (isRecord(payload) && typeof payload.tab === "string") {
       switchTab(payload.tab as TabName);
+    }
+    if (isRecord(payload) && isRecord(payload.status)) {
+      applyStatus(payload.status);
     }
   });
   window.addEventListener(
@@ -847,19 +1791,21 @@ async function main(): Promise<void> {
   }, 5_000);
 
   try {
-    await refreshStatus();
-    await refreshItems("");
-    await refreshPending();
-    if (currentItems.length > 0) {
-      await selectItem(String(currentItems[0].id));
+    const status = await refreshStatus({ probeIfSetup: true });
+    if (vaultReady) {
+      await refreshPending();
+      if (currentItems.length > 0 && !currentDetail) {
+        await selectItem(String(currentItems[0].id));
+      }
+      setStatus("已连接纯 TS 独立密码库。");
+    } else if (status?.needsSetup) {
+      setStatus("密码库尚未初始化，请选择迁移、新建或配对码加入。");
+    } else if (status?.locked) {
+      setStatus("密码库已锁定，请通过 Touch ID 解锁。");
     }
-    setStatus("已连接密码库守护进程。");
   } catch (error) {
-    setVaultState(undefined);
-    setStatus(`获取保险库数据失败：${errorText(error)}`);
-    const li = document.createElement("li");
-    li.textContent = `守护进程不可达：${errorText(error)}`;
-    el<HTMLUListElement>("#items").replaceChildren(li);
+    setVaultBadge("unknown");
+    setStatus(`获取保险库状态失败：${errorText(error)}`);
   }
 }
 
