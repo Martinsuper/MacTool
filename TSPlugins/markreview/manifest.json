@@ -1,0 +1,402 @@
+{
+  "manifestVersion": 1,
+  "id": "com.mactool.ts.markreview",
+  "name": "Markdown 审阅",
+  "version": "1.0.0",
+  "hostAPI": ">=1.0.0 <2.0.0",
+  "execution": {
+    "mode": "extensionHost",
+    "entry": "dist/index.mjs",
+    "webviewRoot": "dist/web"
+  },
+  "platform": {
+    "os": "macos",
+    "minimumVersion": "14.0"
+  },
+  "activation": [
+    "onCommand:com.mactool.ts.markreview.open",
+    "onCommand:com.mactool.ts.markreview.review",
+    "onCommand:com.mactool.ts.markreview.inbox",
+    "onCommand:com.mactool.ts.markreview.status"
+  ],
+  "capabilities": [
+    { "id": "ui.webview.open", "purpose": "打开托管 WebView 审阅与评审列表窗口" },
+    { "id": "ui.webview.post-message", "purpose": "向审阅页推送文档与聚焦事件" },
+    { "id": "ui.webview.close", "purpose": "审阅裁决后关闭对应审阅窗口" },
+    { "id": "ui.dialog.open-file", "purpose": "经宿主对话框选择要打开的 Markdown 文件" },
+    { "id": "ui.dialog.save-file", "purpose": "经宿主对话框选择保存目标文件" },
+    { "id": "ui.hud", "purpose": "展示审阅裁决结果提示" },
+    { "id": "storage.kv.get", "purpose": "读取插件 KV 状态" },
+    { "id": "storage.kv.set", "purpose": "写入插件 KV 状态" }
+  ],
+  "contributions": {
+    "commands": [
+      {
+        "id": "com.mactool.ts.markreview.open",
+        "title": "打开审阅",
+        "subtitle": "打开审阅页并推送文档",
+        "keywords": ["markdown", "review", "open"],
+        "mode": "view",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "content": { "type": "string" },
+            "file_path": { "type": "string" },
+            "title": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "windowID": { "type": "string" },
+            "label": { "type": "string" },
+            "opened": { "type": "boolean" }
+          },
+          "required": ["windowID", "label", "opened"]
+        },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.markreview.review",
+        "title": "审阅并等待结论",
+        "subtitle": "打开审阅页并等待确认通过或提出修改",
+        "keywords": ["markdown", "review", "approve"],
+        "mode": "view",
+        "timeoutMs": 1800000,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "content": { "type": "string" },
+            "file_path": { "type": "string" },
+            "filePath": { "type": "string" },
+            "title": { "type": "string" },
+            "timeoutMs": { "type": "number" },
+            "timeout_ms": { "type": "number" },
+            "wait_for_review": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "status": { "type": "string" },
+            "content": { "type": "string" },
+            "comment": { "type": ["string", "null"] },
+            "file_path": { "type": ["string", "null"] }
+          },
+          "required": ["status", "content"]
+        },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.markreview.inbox",
+        "title": "评审列表",
+        "subtitle": "打开待审列表窗口",
+        "keywords": ["markdown", "inbox", "list"],
+        "mode": "view",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "windowID": { "type": "string" },
+            "label": { "type": "string" },
+            "opened": { "type": "boolean" }
+          },
+          "required": ["windowID", "label", "opened"]
+        },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.markreview.status",
+        "title": "状态",
+        "subtitle": "查询活跃审阅窗口与挂起请求数",
+        "keywords": ["markdown", "status"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "outputSchema": {
+          "type": "object",
+          "properties": {
+            "running": { "type": "boolean" },
+            "windows": { "type": "array", "items": { "type": "string" } },
+            "pending": { "type": "number" }
+          },
+          "required": ["running", "windows", "pending"]
+        },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.markreview.get-document",
+        "title": "获取审阅文档",
+        "subtitle": "按标签或请求 ID 拉取窗口文档",
+        "keywords": ["markdown", "document"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "label": { "type": "string" },
+            "windowID": { "type": "string" },
+            "window_id": { "type": "string" },
+            "request_id": { "type": "string" },
+            "requestId": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": { "type": "object" },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.markreview.submit-review",
+        "title": "提交审阅结论",
+        "subtitle": "唤醒挂起的 review 请求并按需写回原文件",
+        "keywords": ["markdown", "submit", "approve"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "request_id": { "type": "string" },
+            "requestId": { "type": "string" },
+            "label": { "type": "string" },
+            "windowID": { "type": "string" },
+            "window_id": { "type": "string" },
+            "status": { "type": "string" },
+            "content": { "type": "string" },
+            "comment": { "type": ["string", "null"] },
+            "file_path": { "type": "string" },
+            "filePath": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": { "type": "object" },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.markreview.open-file",
+        "title": "从路径打开文件",
+        "subtitle": "读取本地 UTF-8 Markdown 文件",
+        "keywords": ["markdown", "file", "open"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "path": { "type": "string" },
+            "file_path": { "type": "string" },
+            "filePath": { "type": "string" },
+            "label": { "type": "string" },
+            "windowID": { "type": "string" },
+            "window_id": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": { "type": "object" },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.markreview.save-file",
+        "title": "保存到路径",
+        "subtitle": "将 Markdown 内容以 UTF-8 写回本地文件",
+        "keywords": ["markdown", "file", "save"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "path": { "type": "string" },
+            "file_path": { "type": "string" },
+            "filePath": { "type": "string" },
+            "content": { "type": "string" },
+            "label": { "type": "string" },
+            "windowID": { "type": "string" },
+            "window_id": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": { "type": "object" },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.markreview.get-review-list",
+        "title": "获取评审列表",
+        "subtitle": "列出活跃审阅窗口及等待状态",
+        "keywords": ["markdown", "list", "inbox"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "outputSchema": { "type": "array", "items": { "type": "object" } },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.markreview.focus-window",
+        "title": "聚焦审阅窗口",
+        "subtitle": "向指定窗口推送聚焦事件",
+        "keywords": ["markdown", "focus", "window"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "label": { "type": "string" },
+            "windowID": { "type": "string" },
+            "window_id": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": { "type": "object" },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.markreview.get-pin-state",
+        "title": "获取钉位状态",
+        "subtitle": "查询当前窗口的钉位与展开状态",
+        "keywords": ["pin", "window"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "label": { "type": "string" },
+            "windowID": { "type": "string" },
+            "window_id": { "type": "string" },
+            "request_id": { "type": "string" },
+            "requestId": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": { "type": "object" },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.markreview.set-pin",
+        "title": "钉位到槽位",
+        "subtitle": "将当前窗口钉到指定槽位或取消钉位",
+        "keywords": ["pin", "slot", "window"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "slot": { "type": ["string", "null"] },
+            "label": { "type": "string" },
+            "windowID": { "type": "string" },
+            "window_id": { "type": "string" },
+            "request_id": { "type": "string" },
+            "requestId": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": { "type": "object" },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.markreview.pin-next",
+        "title": "自动钉位",
+        "subtitle": "钉到首个空闲槽位或取消钉位",
+        "keywords": ["pin", "next", "window"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "label": { "type": "string" },
+            "windowID": { "type": "string" },
+            "window_id": { "type": "string" },
+            "request_id": { "type": "string" },
+            "requestId": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": { "type": "object" },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.markreview.set-expanded",
+        "title": "设置展开状态",
+        "subtitle": "展开或收起已钉窗口",
+        "keywords": ["pin", "expand", "window"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "expanded": { "type": "boolean" },
+            "label": { "type": "string" },
+            "windowID": { "type": "string" },
+            "window_id": { "type": "string" },
+            "request_id": { "type": "string" },
+            "requestId": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "outputSchema": { "type": "object" },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.markreview.get-slot-occupancy",
+        "title": "获取槽位占用",
+        "subtitle": "列出 8 个钉位槽位的占用情况",
+        "keywords": ["pin", "slot", "occupancy"],
+        "mode": "noView",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false
+        },
+        "outputSchema": { "type": "array", "items": { "type": "object" } },
+        "effect": "pure"
+      }
+    ],
+    "hotkeys": [
+      { "command": "com.mactool.ts.markreview.open", "defaultShortcut": "Option+Command+M" }
+    ],
+    "views": [
+      {
+        "id": "review",
+        "title": "Markdown 审阅",
+        "command": "com.mactool.ts.markreview.open",
+        "kind": "webview",
+        "entry": "index.html",
+        "window": { "style": "floatingPanel", "width": 1040, "height": 760, "pinnable": true }
+      },
+      {
+        "id": "inbox",
+        "title": "评审列表",
+        "command": "com.mactool.ts.markreview.inbox",
+        "kind": "webview",
+        "entry": "inbox.html",
+        "window": { "style": "floatingPanel", "width": 520, "height": 640, "pinnable": true }
+      }
+    ],
+    "mcpTools": [
+      {
+        "name": "review_markdown",
+        "description": "在 Markdown 审阅窗口中打开内容或文件，供用户阅读、编辑并选择确认通过或提出修改，操作完成后返回最终内容与结论。",
+        "command": "com.mactool.ts.markreview.review",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "content": { "type": "string", "description": "要审阅的 Markdown 内容，与 file_path 二选一" },
+            "file_path": { "type": "string", "description": "本地 Markdown 文件绝对路径，与 content 二选一" },
+            "title": { "type": "string", "description": "窗口标题" },
+            "wait_for_review": { "type": "boolean", "description": "为 true（默认）时等待用户裁决；为 false 时仅打开窗口" }
+          },
+          "additionalProperties": false
+        }
+      },
+      {
+        "name": "open_markdown_file",
+        "description": "打开本地 Markdown 文件进行审阅，不等待审阅结论。",
+        "command": "com.mactool.ts.markreview.open",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "file_path": { "type": "string", "description": "Markdown 文件绝对路径" },
+            "title": { "type": "string", "description": "窗口标题" }
+          },
+          "required": ["file_path"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}
