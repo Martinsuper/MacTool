@@ -164,6 +164,8 @@ final class ExtensionHostComposition {
     struct Options {
         var hostScriptPath: String?
         var nodeExecutableURL: URL?
+        /// 内置 Node 路径注入（nil 时取缺省捆绑位置，见 defaultBundledNodePath）。
+        var bundledNodePath: String?
         var clipboardAdapter: (any ClipboardPasteboardAdapter)?
         var permissionPolicy: (any SystemPermissionPolicy)?
         var mcpSocketPath: String?
@@ -188,6 +190,12 @@ final class ExtensionHostComposition {
     let uiResponder: ExtensionHostUIResponder
     let mcpRegistry: MCPGatewayRegistry
     let mcpServer: MCPGatewayServer
+    /// 注入监管器的捆绑 Node 路径（缺省 Contents/Resources/runtime/node）。
+    let bundledNodePath: String?
+    /// 是否真实呈现宿主面板（无头测试模式为 false：建窗登记但不前置）。
+    let presentsPanels: Bool
+    /// 插件热键注册表（随命令面板刷新同步，运行时服务启动时挂载监听）。
+    let hotkeyRegistry: ExtensionHostHotkeyRegistry
 
     /// 命令执行器（平台在宿主创建后注入 host.invokeCommand；激活器先行注入兜底）。
     var commandExecutor: MCPGatewayCommandExecutor?
@@ -202,6 +210,12 @@ final class ExtensionHostComposition {
     private var extensionHostSessions: [PluginID: MultiplexedPluginSessionAdapter] = [:]
     private var trackedGenerations: [PluginID: GenerationID] = [:]
     private var runtimeServicesStarted = false
+
+    /// 缺省捆绑 Node 位置：<Bundle>/Resources/runtime/node（发行版可选内置，
+    /// 不存在时 NodeRuntimeLocator 自动回落环境变量与 Homebrew 路径）。
+    static func defaultBundledNodePath(bundle: Bundle = .main) -> String? {
+        bundle.resourceURL?.appendingPathComponent("runtime/node").path
+    }
 
     /// 解析生效的宿主脚本路径（注入 → 定位器 → 开发相对路径字面量）。
     static func resolvedHostScriptPath(_ injected: String?) -> String {
@@ -225,8 +239,12 @@ final class ExtensionHostComposition {
         self.platformDirectory = platformDirectory
         self.managementStore = managementStore
         self.sessionID = sessionID
+        let resolvedBundledNodePath = options.bundledNodePath ?? Self.defaultBundledNodePath()
+        self.bundledNodePath = resolvedBundledNodePath
+        self.presentsPanels = options.presentsPanels
         self.supervisor = try SharedExtensionHostSupervisor(
             nodeExecutableURL: options.nodeExecutableURL,
+            bundledNodePath: resolvedBundledNodePath,
             hostScriptPath: Self.resolvedHostScriptPath(options.hostScriptPath),
             hostSessionID: sessionID
         )
@@ -311,8 +329,13 @@ final class ExtensionHostComposition {
             }
         )
 
+        self.hotkeyRegistry = ExtensionHostHotkeyRegistry()
         coordinatorBox.composition = self
         uiResponder.host = self
+        hotkeyRegistry.onInvoke = { [coordinatorBox] pluginID, commandID in
+            guard let host = coordinatorBox.composition, let executor = host.commandExecutor else { return }
+            _ = try? await executor(pluginID, commandID, .object([:]))
+        }
         approvalController.onDecision = { [weak uiResponder] id, decision in
             uiResponder?.resumeApproval(id: id, decision: decision)
         }
@@ -441,6 +464,7 @@ final class ExtensionHostComposition {
             }
         }
         commandPaletteModel.setEntries(entries)
+        hotkeyRegistry.refresh(catalog: catalog, enabledPluginIDs: enabledIDs)
         refreshWebViewRoots()
     }
 
@@ -483,8 +507,9 @@ final class ExtensionHostComposition {
 
     // MARK: 运行时服务生命周期
 
-    /// 幂等启动运行时服务（当前为 MCP 网关监听；失败仅记一行脱敏日志）。
+    /// 幂等启动运行时服务（插件热键监听 + MCP 网关监听；失败仅记一行脱敏日志）。
     func startRuntimeServicesIfNeeded() {
+        hotkeyRegistry.installMonitorsIfNeeded()
         guard !runtimeServicesStarted else { return }
         do {
             try mcpServer.start()
@@ -496,6 +521,7 @@ final class ExtensionHostComposition {
 
     /// 优雅停机：停 MCP、收起宿主 UI、关闭全部托管 WebView 并同步关闭共享监管器。
     func shutdown() async {
+        hotkeyRegistry.removeAllMonitors()
         mcpServer.stop()
         runtimeServicesStarted = false
         hudPresenter.hide()
@@ -641,6 +667,37 @@ final class ExtensionHostUIResponder {
         }
     }
 
+    /// 打开规格解析：调用方显式字段优先，缺省按 viewID 从清单 contributions.views 继承，
+    /// 再回落宿主内置默认（960x680/standard/不可钉）。
+    private func resolvedWebViewSpec(
+        object: [String: JSONValue], caller: PluginID, viewID: String
+    ) -> ManagedWebViewOpenSpec {
+        let contribution = host?.catalog.manifest(for: caller)?.contributions.views
+            .first { $0.id == viewID }
+        let window = contribution?.window
+        let style = stringField(object, "style").flatMap(ViewWindowStyle.init(rawValue:))
+            ?? window?.style ?? .standard
+        return ManagedWebViewOpenSpec(
+            viewID: viewID,
+            title: stringField(object, "title") ?? contribution?.title,
+            entry: stringField(object, "entry") ?? contribution?.entry,
+            width: min(max(intField(object, "width") ?? window?.width ?? 960, 200), 3840),
+            height: min(max(intField(object, "height") ?? window?.height ?? 680, 160), 2160),
+            style: style,
+            pinnable: boolField(object, "pinnable") ?? window?.pinnable ?? false
+        )
+    }
+
+    /// 同 windowID 复用已打开窗口：更新标题、入口变化时加载新页并前置（不重复建窗）。
+    private func reuseWebView(
+        _ controller: ManagedWebViewPanelController,
+        spec: ManagedWebViewOpenSpec, host: ExtensionHostComposition
+    ) {
+        if let title = spec.title { controller.managedWindow.title = title }
+        if spec.entry != controller.spec.entry { controller.load(entry: spec.entry) }
+        if host.presentsPanels { controller.show() }
+    }
+
     private func handleWebViewOpen(input: JSONValue, caller: PluginID) throws -> JSONValue {
         let object = try objectInput(input, capability: StandardCapabilityID.uiWebviewOpen)
         guard let viewID = stringField(object, "viewID"), !viewID.isEmpty else {
@@ -649,16 +706,15 @@ final class ExtensionHostUIResponder {
         guard let host else {
             throw PluginError.dependencyUnavailable("宿主 Extension Host 装配不可用")
         }
-        let spec = ManagedWebViewOpenSpec(
-            viewID: viewID,
-            title: stringField(object, "title"),
-            entry: stringField(object, "entry"),
-            width: min(max(intField(object, "width") ?? 960, 200), 3840),
-            height: min(max(intField(object, "height") ?? 680, 160), 2160),
-            style: stringField(object, "style").flatMap(ViewWindowStyle.init(rawValue:)) ?? .standard,
-            pinnable: boolField(object, "pinnable") ?? false
-        )
-        let windowID = "\(caller.rawValue)/\(viewID)"
+        let spec = resolvedWebViewSpec(object: object, caller: caller, viewID: viewID)
+        let requestedWindowID = stringField(object, "windowID")?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let windowID = requestedWindowID.flatMap { $0.isEmpty ? nil : $0 }
+            ?? "\(caller.rawValue)/\(viewID)"
+        if let existing = webViewControllers[windowID] {
+            reuseWebView(existing, spec: spec, host: host)
+            return .object(["windowID": .string(windowID)])
+        }
         let controller = ManagedWebViewPanelController(
             spec: spec,
             pluginID: caller.rawValue,
@@ -677,7 +733,7 @@ final class ExtensionHostUIResponder {
             self?.webViewControllers.removeValue(forKey: windowID)
         }
         webViewControllers[windowID] = controller
-        controller.show()
+        if host.presentsPanels { controller.show() }
         controller.load(entry: spec.entry)
         return .object(["windowID": .string(windowID)])
     }

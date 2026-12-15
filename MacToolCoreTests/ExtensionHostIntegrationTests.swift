@@ -8,6 +8,7 @@
 // 未声明能力严格拒绝、真实 MCP 网关 Unix Socket 调用、开发热重载与优雅停机。
 //
 
+import AppKit
 import Darwin
 import ExtensionTransport
 import Foundation
@@ -315,6 +316,349 @@ final class ExtensionHostIntegrationTests: XCTestCase {
             throw error
         }
         await shutdown(fixture)
+    }
+
+    // MARK: 用例 5：ShortcutDescriptor 纯解析
+
+    func testShortcutDescriptorParsesModifiersKeysAndRejectsInvalid() {
+        XCTAssertEqual(
+            ShortcutDescriptor.parse("Option+Command+P"),
+            ShortcutDescriptor(keyCode: 35, modifiers: [.option, .command])
+        )
+        XCTAssertEqual(
+            ShortcutDescriptor.parse("Option+Shift+P"),
+            ShortcutDescriptor(keyCode: 35, modifiers: [.option, .shift])
+        )
+        XCTAssertEqual(
+            ShortcutDescriptor.parse("Control+Option+Space"),
+            ShortcutDescriptor(keyCode: 49, modifiers: [.control, .option])
+        )
+        XCTAssertEqual(
+            ShortcutDescriptor.parse("Command+1"),
+            ShortcutDescriptor(keyCode: 18, modifiers: [.command])
+        )
+        XCTAssertEqual(
+            ShortcutDescriptor.parse("Shift+Return"),
+            ShortcutDescriptor(keyCode: 36, modifiers: [.shift])
+        )
+        XCTAssertEqual(
+            ShortcutDescriptor.parse("Control+Escape"),
+            ShortcutDescriptor(keyCode: 53, modifiers: [.control])
+        )
+        // 大小写与空白不敏感；别名与符号等价。
+        XCTAssertEqual(
+            ShortcutDescriptor.parse(" option + command + p "),
+            ShortcutDescriptor.parse("Option+Command+P")
+        )
+        XCTAssertEqual(
+            ShortcutDescriptor.parse("Cmd+Opt+K"),
+            ShortcutDescriptor(keyCode: 40, modifiers: [.command, .option])
+        )
+        // 非法形态一律拒绝：空串、尾随加号、无按键、双按键、未知片段。
+        for invalid in ["", "Option+", "Option+Command", "Option+Command+P+Q", "Option+Banana", "Command++P"] {
+            XCTAssertNil(ShortcutDescriptor.parse(invalid), "应拒绝：\(invalid)")
+        }
+    }
+
+    // MARK: 用例 6：热键注册表汇总、冲突先到保留与按键匹配
+
+    func testHotkeyRegistrySummarizesEnabledPluginsFirstWinsAndMatchesKeys() throws {
+        let manifestA = try contributionManifest(
+            id: "com.example.hot-a", name: "热键甲",
+            commandIDs: ["com.example.hot-a.search", "com.example.hot-a.space"],
+            hotkeyJSON: [
+                hotkeyJSON(command: "com.example.hot-a.search", shortcut: "Option+Command+P"),
+                hotkeyJSON(command: "com.example.hot-a.space", shortcut: "Control+Option+Space")
+            ]
+        )
+        let manifestB = try contributionManifest(
+            id: "com.example.hot-b", name: "热键乙",
+            commandIDs: ["com.example.hot-b.search", "com.example.hot-b.two"],
+            hotkeyJSON: [
+                hotkeyJSON(command: "com.example.hot-b.search", shortcut: "Option+Command+P"),
+                hotkeyJSON(command: "com.example.hot-b.two", shortcut: "Option+Shift+2")
+            ]
+        )
+        // 目录按 PluginID 排序发布，甲先到：重复的 Option+Command+P 甲保留、乙记冲突。
+        let catalog = try PluginCatalog(manifests: [manifestB, manifestA])
+        let idA = try PluginID("com.example.hot-a")
+        let idB = try PluginID("com.example.hot-b")
+        let registry = ExtensionHostHotkeyRegistry(allowsMonitors: false)
+        registry.refresh(catalog: catalog, enabledPluginIDs: [idA, idB])
+
+        XCTAssertEqual(registry.bindings.count, 3, "冲突后绑定应为 3 条：\(registry.bindings)")
+        XCTAssertEqual(registry.conflicts.count, 1)
+        XCTAssertEqual(registry.conflicts.first?.kept.pluginID, idA)
+        XCTAssertEqual(registry.conflicts.first?.rejected.pluginID, idB)
+        XCTAssertEqual(
+            registry.matchingBinding(keyCode: 35, modifiers: [.option, .command])?.commandID.rawValue,
+            "com.example.hot-a.search"
+        )
+        // 环境修饰位（CapsLock）归一后仍命中同一绑定。
+        XCTAssertEqual(
+            registry.matchingBinding(keyCode: 35, modifiers: [.option, .command, .capsLock])?.commandID.rawValue,
+            "com.example.hot-a.search"
+        )
+        XCTAssertEqual(
+            registry.matchingBinding(keyCode: 49, modifiers: [.control, .option])?.commandID.rawValue,
+            "com.example.hot-a.space"
+        )
+        XCTAssertEqual(
+            registry.matchingBinding(keyCode: 19, modifiers: [.option, .shift])?.commandID.rawValue,
+            "com.example.hot-b.two"
+        )
+        XCTAssertNil(registry.matchingBinding(keyCode: 35, modifiers: [.command]))
+        XCTAssertNil(registry.matchingBinding(keyCode: 0, modifiers: [.option, .command]))
+        // 测试模式不挂载系统监听，停机移除亦幂等无操作。
+        XCTAssertFalse(registry.isMonitorsInstalled)
+        registry.removeAllMonitors()
+
+        // 启用过滤：仅启用乙时冲突消失，Option+Command+P 改由乙持有。
+        registry.refresh(catalog: catalog, enabledPluginIDs: [idB])
+        XCTAssertEqual(registry.bindings.count, 2)
+        XCTAssertTrue(registry.conflicts.isEmpty)
+        XCTAssertEqual(
+            registry.matchingBinding(keyCode: 35, modifiers: [.option, .command])?.commandID.rawValue,
+            "com.example.hot-b.search"
+        )
+    }
+
+    func testHotkeyRegistrySkipsInvalidShortcuts() throws {
+        let manifest = try contributionManifest(
+            id: "com.example.hot-c", name: "热键丙",
+            commandIDs: ["com.example.hot-c.bad", "com.example.hot-c.good"],
+            hotkeyJSON: [
+                hotkeyJSON(command: "com.example.hot-c.bad", shortcut: "Fancy+P"),
+                hotkeyJSON(command: "com.example.hot-c.good", shortcut: "Command+K")
+            ]
+        )
+        let registry = ExtensionHostHotkeyRegistry(allowsMonitors: false)
+        registry.refresh(manifests: [manifest])
+        XCTAssertEqual(registry.bindings.map(\.commandID.rawValue), ["com.example.hot-c.good"])
+        XCTAssertEqual(registry.invalidShortcuts.count, 1)
+        XCTAssertEqual(registry.invalidShortcuts.first?.rawShortcut, "Fancy+P")
+        XCTAssertEqual(
+            registry.invalidShortcuts.first?.pluginID.rawValue, "com.example.hot-c"
+        )
+    }
+
+    // MARK: 用例 7：WebView 清单继承、自定义 windowID 多窗口与同 ID 复用
+
+    func testWebViewOpenInheritsManifestDefaultsAndReusesCustomWindowIDs() async throws {
+        let webPluginID = try PluginID("com.example.webview-host")
+        let manifest = try contributionManifest(
+            id: webPluginID.rawValue, name: "WebView 宿主",
+            commandIDs: ["com.example.webview-host.open", "com.example.webview-host.search"],
+            hotkeyJSON: [
+                hotkeyJSON(command: "com.example.webview-host.search", shortcut: "Option+Command+J")
+            ],
+            viewJSON: [.object([
+                "id": .string("main"),
+                "title": .string("清单主窗口"),
+                "command": .string("com.example.webview-host.open"),
+                "kind": .string("webview"),
+                "entry": .string("pages/main.html"),
+                "window": .object([
+                    "style": .string("floatingPanel"),
+                    "width": .number(.int(880)),
+                    "height": .number(.int(640)),
+                    "pinnable": .bool(true)
+                ])
+            ])]
+        )
+        let (composition, store, tempRoot) = try makeHeadlessComposition(manifest: manifest)
+        do {
+            // 装配默认注入捆绑 Node 路径；命令面板刷新同步热键注册表（测试不挂监听）。
+            XCTAssertEqual(
+                composition.bundledNodePath,
+                Bundle.main.resourceURL?.appendingPathComponent("runtime/node").path
+            )
+            try store.upsert(ManagedPluginRecord(
+                pluginID: webPluginID,
+                activeVersion: try SemanticVersion(parsing: "1.0.0"),
+                enabledIntent: true,
+                grantedCapabilities: [],
+                configurationMetadata: .object([:]),
+                updatedAtMilliseconds: 1
+            ))
+            composition.refreshCommandPalette()
+            XCTAssertEqual(
+                composition.hotkeyRegistry.matchingBinding(
+                    keyCode: 38, modifiers: [.option, .command]
+                )?.commandID.rawValue,
+                "com.example.webview-host.search"
+            )
+            XCTAssertFalse(composition.hotkeyRegistry.isMonitorsInstalled)
+
+            let responder = composition.uiResponder
+            // 仅传 viewID：title/entry/width/height/style/pinnable 全部由清单继承。
+            let opened = try await responder.handle(
+                capability: StandardCapabilityID.uiWebviewOpen,
+                input: .object(["viewID": .string("main")]),
+                callerPluginID: webPluginID
+            )
+            XCTAssertEqual(opened["windowID"], .string("com.example.webview-host/main"))
+            let mainWindowID = "com.example.webview-host/main"
+            let mainController = try XCTUnwrap(responder.webViewControllers[mainWindowID])
+            XCTAssertEqual(mainController.spec.title, "清单主窗口")
+            XCTAssertEqual(mainController.spec.entry, "pages/main.html")
+            XCTAssertEqual(mainController.spec.width, 880)
+            XCTAssertEqual(mainController.spec.height, 640)
+            XCTAssertEqual(mainController.spec.style, .floatingPanel)
+            XCTAssertTrue(mainController.spec.pinnable)
+
+            // 显式字段覆盖清单缺省，其余字段仍继承。
+            _ = try await responder.handle(
+                capability: StandardCapabilityID.uiWebviewOpen,
+                input: .object([
+                    "viewID": .string("main"), "title": .string("覆盖标题"),
+                    "width": .number(.int(1000)), "windowID": .string("win-override")
+                ]),
+                callerPluginID: webPluginID
+            )
+            let overrideController = try XCTUnwrap(responder.webViewControllers["win-override"])
+            XCTAssertEqual(overrideController.spec.title, "覆盖标题")
+            XCTAssertEqual(overrideController.spec.width, 1000)
+            XCTAssertEqual(overrideController.spec.height, 640)
+            XCTAssertEqual(overrideController.spec.entry, "pages/main.html")
+
+            // 自定义 windowID 多窗口共存（review-1/review-2 互不干扰）。
+            for windowID in ["review-1", "review-2"] {
+                let openedReview = try await responder.handle(
+                    capability: StandardCapabilityID.uiWebviewOpen,
+                    input: .object([
+                        "viewID": .string("main"), "windowID": .string(windowID)
+                    ]),
+                    callerPluginID: webPluginID
+                )
+                XCTAssertEqual(openedReview["windowID"], .string(windowID))
+            }
+            XCTAssertEqual(responder.webViewControllers.count, 4)
+            let firstReview1 = try XCTUnwrap(responder.webViewControllers["review-1"])
+            let review2 = try XCTUnwrap(responder.webViewControllers["review-2"])
+            XCTAssertTrue(firstReview1 !== review2)
+
+            // 同 windowID 再次打开：复用同一控制器、更新标题，不重复建窗。
+            let reopened = try await responder.handle(
+                capability: StandardCapabilityID.uiWebviewOpen,
+                input: .object([
+                    "viewID": .string("main"), "windowID": .string("review-1"),
+                    "title": .string("新标题再打开"), "entry": .string("pages/other.html")
+                ]),
+                callerPluginID: webPluginID
+            )
+            XCTAssertEqual(reopened["windowID"], .string("review-1"))
+            XCTAssertEqual(responder.webViewControllers.count, 4, "同 windowID 不应新建窗口")
+            XCTAssertTrue(responder.webViewControllers["review-1"] === firstReview1)
+            XCTAssertEqual(firstReview1.managedWindow.title, "新标题再打开")
+        } catch {
+            await composition.shutdown()
+            try? FileManager.default.removeItem(at: tempRoot)
+            throw error
+        }
+        await composition.shutdown()
+        try? FileManager.default.removeItem(at: tempRoot)
+    }
+
+    // MARK: 用例 8：NodeRuntimeLocator 内置路径优先
+
+    func testNodeRuntimeLocatorPrefersBundledPathOverEnvironmentAndHomebrew() throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactool-node-locator-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        func executableFile(_ name: String) throws -> URL {
+            let url = tempRoot.appendingPathComponent(name)
+            try Data("fake-node".utf8).write(to: url)
+            try FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: url.path
+            )
+            return url
+        }
+        let bundled = try executableFile("node-bundled")
+        let fromEnv = try executableFile("node-env")
+        let environment = [NodeRuntimeLocator.environmentVariableName: fromEnv.path]
+
+        // 候选顺序：内置 > 环境变量 > Homebrew well-known。
+        XCTAssertEqual(
+            NodeRuntimeLocator.candidatePaths(bundledPath: bundled.path, environment: environment).first,
+            bundled.path
+        )
+        XCTAssertEqual(
+            NodeRuntimeLocator.candidatePaths(bundledPath: nil, environment: environment).first,
+            fromEnv.path
+        )
+        // 定位结果优先内置可执行文件（普通文件且执行位为真）。
+        XCTAssertEqual(
+            NodeRuntimeLocator.locate(bundledPath: bundled.path, environment: environment)?.path,
+            bundled.path
+        )
+        // 装配缺省捆绑路径口径：Bundle.main 的 Resources/runtime/node。
+        XCTAssertEqual(
+            ExtensionHostComposition.defaultBundledNodePath(),
+            Bundle.main.resourceURL?.appendingPathComponent("runtime/node").path
+        )
+    }
+
+    // MARK: 热键/视图测试夹具
+
+    private func hotkeyJSON(command: String, shortcut: String) -> JSONValue {
+        .object(["command": .string(command), "defaultShortcut": .string(shortcut)])
+    }
+
+    /// 构造含指定 commands/hotkeys/views 贡献的最小合法清单（extensionHost 形态）。
+    private func contributionManifest(
+        id: String, name: String, commandIDs: [String],
+        hotkeyJSON: [JSONValue] = [], viewJSON: [JSONValue] = []
+    ) throws -> PluginManifest {
+        let json: JSONValue = .object([
+            "manifestVersion": .number(.int(1)),
+            "id": .string(id),
+            "name": .string(name),
+            "version": .string("1.0.0"),
+            "hostAPI": .string(">=1.0.0 <2.0.0"),
+            "execution": .object([
+                "mode": .string("extensionHost"),
+                "entry": .string("dist/index.mjs"),
+                "webviewRoot": .string("dist/web")
+            ]),
+            "platform": .object([
+                "os": .string("macos"), "minimumVersion": .string("14.0")
+            ]),
+            "activation": .array(commandIDs.prefix(1).map { .string("onCommand:\($0)") }),
+            "capabilities": .array([
+                .object(["id": .string("ui.webview.open"), "purpose": .string("打开托管窗口")]),
+                .object(["id": .string("ui.hud"), "purpose": .string("展示提示")])
+            ]),
+            "contributions": .object([
+                "commands": .array(commandIDs.map { commandJSON($0, $0) }),
+                "hotkeys": .array(hotkeyJSON),
+                "views": .array(viewJSON)
+            ])
+        ])
+        return try PluginManifest(json: json)
+    }
+
+    /// 无头装配（presentsPanels=false：建窗登记但不 orderFront），隔离临时平台目录。
+    private func makeHeadlessComposition(
+        manifest: PluginManifest
+    ) throws -> (composition: ExtensionHostComposition, store: PluginManagementStore, tempRoot: URL) {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactool-eh-webview-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        let catalog = try PluginCatalog(manifests: [manifest])
+        let store = PluginManagementStore(directory: tempRoot, clock: SystemMonotonicOperationClock())
+        let coordinator = OperationCoordinator(clock: SystemMonotonicOperationClock())
+        let composition = try ExtensionHostComposition(
+            catalog: catalog,
+            platformDirectory: tempRoot,
+            managementStore: store,
+            operations: coordinator,
+            sessionID: try SessionID("session-webview-inherit"),
+            options: ExtensionHostComposition.Options(presentsPanels: false)
+        )
+        return (composition, store, tempRoot)
     }
 
     // MARK: 插件包夹具

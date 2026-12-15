@@ -49,3 +49,4 @@ node_modules/
 Runtime/ExtensionHost/dist/
 SDK/TypeScript/*/dist/
 Examples/TSPlugins/*/dist/
+TSPlugins/*/dist/
