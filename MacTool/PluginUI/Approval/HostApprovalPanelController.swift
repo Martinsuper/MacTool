@@ -257,6 +257,7 @@ public final class HostApprovalPanelController: ObservableObject {
     public let presentsPanel: Bool
 
     private var panel: NSPanel?
+    private var hostingView: NSHostingView<HostApprovalCardView>?
     private var countdownTask: Task<Void, Never>?
     private var mouseMonitors: [Any] = []
 
@@ -366,10 +367,16 @@ public final class HostApprovalPanelController: ObservableObject {
                 _ = self?.rejectCurrent()
             }
         )
-        let hosting = NSHostingView(rootView: card)
-        hosting.frame = NSRect(x: 0, y: 0, width: 368, height: 220)
-        panel.contentView = hosting
-        positionPanel(panel, height: hosting.frame.height)
+        if let hostingView {
+            hostingView.rootView = card
+        } else {
+            let hosting = NSHostingView(rootView: card)
+            hosting.frame = NSRect(x: 0, y: 0, width: 368, height: 220)
+            panel.contentView = hosting
+            hostingView = hosting
+        }
+        let targetHeight = hostingView?.frame.height ?? 220
+        positionPanel(panel, height: targetHeight)
         panel.orderFrontRegardless()
     }
 
@@ -386,6 +393,7 @@ public final class HostApprovalPanelController: ObservableObject {
         newPanel.hasShadow = false
         newPanel.level = .floating
         newPanel.hidesOnDeactivate = false
+        newPanel.isReleasedWhenClosed = false
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel = newPanel
         return newPanel

@@ -127,10 +127,17 @@ public final class HUDPresenter: ObservableObject {
     private func presentPanel(with spec: HUDMessageSpec) {
         let panel = ensurePanel()
         let view = HUDView(spec: spec)
-        let hosting = NSHostingView(rootView: view)
-        hosting.frame = NSRect(x: 0, y: 0, width: 360, height: 44)
-        panel.contentView = hosting
-        hostingView = hosting
+        let hosting: NSHostingView<HUDView>
+        if let existing = hostingView {
+            existing.rootView = view
+            hosting = existing
+        } else {
+            let created = NSHostingView(rootView: view)
+            created.frame = NSRect(x: 0, y: 0, width: 360, height: 44)
+            panel.contentView = created
+            hostingView = created
+            hosting = created
+        }
         positionPanel(panel, hostingSize: hosting.frame.size)
         panel.orderFrontRegardless()
     }
@@ -148,6 +155,7 @@ public final class HUDPresenter: ObservableObject {
         newPanel.hasShadow = false
         newPanel.level = .statusBar
         newPanel.ignoresMouseEvents = true
+        newPanel.isReleasedWhenClosed = false
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         panel = newPanel
         return newPanel

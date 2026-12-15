@@ -16,6 +16,7 @@
 // 全部经注入时刻/手动 tick 确定性驱动，严禁真实等待。
 //
 
+import AppKit
 import Foundation
 import PluginSDK
 import PluginUI
@@ -786,5 +787,31 @@ final class HostUIContainersTests: XCTestCase {
         presenter.hide()
         XCTAssertNil(presenter.current)
         XCTAssertFalse(presenter.isVisible)
+    }
+
+    /// 托管 WebView 标准窗与浮窗均禁用 isReleasedWhenClosed，
+    /// 关窗触发 onClose 立即释放控制器后再经 RunLoop drain 绝不双重释放崩溃。
+    func testManagedWebViewWindowDisablesReleaseWhenClosedAndSurvivesCloseDrop() throws {
+        for style in [ViewWindowStyle.standard, ViewWindowStyle.floatingPanel] {
+            var controller: ManagedWebViewPanelController? = ManagedWebViewPanelController(
+                spec: ManagedWebViewOpenSpec(
+                    viewID: "main", title: "测试窗口", entry: "index.html",
+                    width: 480, height: 320, style: style, pinnable: false
+                ),
+                pluginID: "com.example.webview-close",
+                schemeRoots: [:]
+            )
+            let window = try XCTUnwrap(controller?.managedWindow)
+            XCTAssertFalse(window.isReleasedWhenClosed, "style=\(style) 不得开启 isReleasedWhenClosed")
+            var closeCount = 0
+            controller?.onClose = {
+                closeCount += 1
+                controller = nil
+            }
+            window.close()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            XCTAssertEqual(closeCount, 1)
+            XCTAssertNil(controller)
+        }
     }
 }

@@ -22,6 +22,18 @@ private final class ManagedWebViewBridgeBox {
     weak var controller: ManagedWebViewPanelController?
 }
 
+/// 关窗延后释放盒：保证经 willCloseNotification 触发 onClose 移除控制器后，
+/// 窗口与 WebView 至少存活到当前 AppKit 关窗事件循环排空结束。
+private final class RetainedCloseObjectsBox: @unchecked Sendable {
+    let window: NSWindow
+    let webView: WKWebView
+
+    init(window: NSWindow, webView: WKWebView) {
+        self.window = window
+        self.webView = webView
+    }
+}
+
 /// 托管 WebView 窗口控制器（每窗口一实例，主线程序列化）。
 @MainActor
 public final class ManagedWebViewPanelController {
@@ -132,15 +144,18 @@ public final class ManagedWebViewPanelController {
             panel.level = .floating
             panel.isFloatingPanel = true
             panel.hidesOnDeactivate = false
+            panel.isReleasedWhenClosed = false
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             return panel
         }
-        return NSWindow(
+        let window = NSWindow(
             contentRect: rect,
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered,
             defer: false
         )
+        window.isReleasedWhenClosed = false
+        return window
     }
 
     // MARK: 展示/加载/关闭
@@ -183,6 +198,13 @@ public final class ManagedWebViewPanelController {
         if let closeObserver {
             NotificationCenter.default.removeObserver(closeObserver)
             self.closeObserver = nil
+        }
+        webView.configuration.userContentController.removeScriptMessageHandler(
+            forName: ManagedWebViewBridge.handlerName
+        )
+        let retainedBox = RetainedCloseObjectsBox(window: window, webView: webView)
+        DispatchQueue.main.async {
+            _ = retainedBox
         }
         onClose?()
     }

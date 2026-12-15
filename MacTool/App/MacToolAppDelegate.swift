@@ -178,6 +178,7 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     window.alphaValue = 0
     window.ignoresMouseEvents = true
     window.hasShadow = false
+    window.isReleasedWhenClosed = false
     window.orderFrontRegardless()
     appearanceWatcherWindow = window
   }

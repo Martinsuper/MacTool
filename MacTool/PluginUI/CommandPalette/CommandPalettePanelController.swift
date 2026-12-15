@@ -196,6 +196,7 @@ public final class CommandPalettePanelController {
         newPanel.isMovableByWindowBackground = false
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         newPanel.hidesOnDeactivate = false
+        newPanel.isReleasedWhenClosed = false
         newPanel.navigationKeyHandler = { [weak self] key in
             guard let self else { return false }
             return self.handleKey(key)
