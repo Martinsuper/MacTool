@@ -142,7 +142,8 @@ public protocol BiometricAuthenticating: Sendable {
     func authenticate(reason: String) async -> BiometricAuthenticationOutcome
 }
 
-/// 真实 LocalAuthentication 实现：deviceOwnerAuthenticationWithBiometrics。
+/// 真实 LocalAuthentication 实现：优先 deviceOwnerAuthenticationWithBiometrics，
+/// 无 Touch ID/不可用时回退 deviceOwnerAuthentication（设备密码）。
 public struct LocalAuthBiometricAuthenticator: BiometricAuthenticating, Sendable {
     /// 公开构造（无状态；每次验证新建 LAContext）。
     public init() {}
@@ -150,18 +151,26 @@ public struct LocalAuthBiometricAuthenticator: BiometricAuthenticating, Sendable
     public func authenticate(reason: String) async -> BiometricAuthenticationOutcome {
         let context = LAContext()
         var policyError: NSError?
-        guard context.canEvaluatePolicy(
+        let policy: LAPolicy
+        if context.canEvaluatePolicy(
             .deviceOwnerAuthenticationWithBiometrics, error: &policyError
-        ) else {
-            return BiometricAuthenticationOutcome(
-                authenticated: false,
-                errorMessage: policyError?.localizedDescription ?? "生物识别不可用"
-            )
+        ) {
+            policy = .deviceOwnerAuthenticationWithBiometrics
+        } else {
+            var fallbackError: NSError?
+            guard context.canEvaluatePolicy(
+                .deviceOwnerAuthentication, error: &fallbackError
+            ) else {
+                return BiometricAuthenticationOutcome(
+                    authenticated: false,
+                    errorMessage: fallbackError?.localizedDescription
+                        ?? policyError?.localizedDescription ?? "生物识别不可用"
+                )
+            }
+            policy = .deviceOwnerAuthentication
         }
         return await withCheckedContinuation { continuation in
-            context.evaluatePolicy(
-                .deviceOwnerAuthenticationWithBiometrics, localizedReason: reason
-            ) { success, error in
+            context.evaluatePolicy(policy, localizedReason: reason) { success, error in
                 continuation.resume(returning: BiometricAuthenticationOutcome(
                     authenticated: success,
                     errorMessage: success

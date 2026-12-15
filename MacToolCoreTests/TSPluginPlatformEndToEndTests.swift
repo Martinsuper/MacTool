@@ -6,10 +6,12 @@
 // CryptoKit SHA-256 生成 integrity.json（noarch）并以 /usr/bin/zip
 // 打成真实 .mactool-plugin.zip，经管理页 installPackage(from:)
 // 走 PluginArchiveInstaller 解压 + 完整性验证安装；同一 Node
-// Extension Host 内双插件共存（命令面板/热键/WebView 根/MCP 网关），
-// PassVault 经 MACTOOL_PASSVAULT_SOCKET 注入指向测试内 mock
-// pwbd.sock（AF_UNIX 逐行 pv-ipc）。前提：先构建本地 dist
-// （SDK/Runtime/TSPlugins，--no-package-lock，产物不入库）。
+// Extension Host 内双插件共存（命令面板/热键/WebView 根/MCP 网关）。
+// PassVault 为纯 TS 独立加密内核（engine=pure-ts）：经
+// MACTOOL_PASSVAULT_DATA_DIR 注入临时隔离数据目录，宿主侧以
+// InMemoryPluginSecretStore + StubBiometricAuthenticator 注入
+// 测试缝隙（零钥匙串弹窗、不依赖任何外部守护进程）。前提：先构建
+// 本地 dist（SDK/Runtime/TSPlugins，--no-package-lock，产物不入库）。
 //
 
 import CryptoKit
@@ -105,151 +107,6 @@ private final class E2EUnixSocketLineClient: @unchecked Sendable {
     func close() { Darwin.close(fd) }
 }
 
-/// 测试内 mock pwbd.sock 服务端：逐行 pv-ipc（{id,method,params} → {id,ok,result}）。
-/// search/item_list 回传误带 password 字段以检验 TS 层剥离；
-/// resolve 回传含 secret 的回执以检验 TS 兜底隐秘投放。
-private final class MockPwbdServer: @unchecked Sendable {
-    struct Failure: Error, CustomStringConvertible {
-        let message: String
-        var description: String { message }
-    }
-
-    private let socketPath: String
-    private let lock = NSLock()
-    private var listenFD: Int32 = -1
-    private var clientFDs: [Int32] = []
-    private var thread: Thread?
-
-    init(socketPath: String) { self.socketPath = socketPath }
-
-    func start() throws {
-        var address = sockaddr_un()
-        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-        address.sun_family = sa_family_t(AF_UNIX)
-        let bytes = Array(socketPath.utf8)
-        let pathCapacity = MemoryLayout.size(ofValue: address.sun_path)
-        guard bytes.count < pathCapacity else { throw Failure(message: "pwbd.sock 路径过长") }
-        withUnsafeMutableBytes(of: &address) { raw in
-            let pathOffset = raw.count - pathCapacity
-            for (index, byte) in bytes.enumerated() { raw[pathOffset + index] = byte }
-            raw[pathOffset + bytes.count] = 0
-        }
-        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw Failure(message: "socket 创建失败 errno \(Darwin.errno)") }
-        listenFD = fd
-        let bound = withUnsafePointer(to: &address) { pointer in
-            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) { rebound in
-                Darwin.bind(fd, rebound, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard bound == 0 else {
-            Darwin.close(fd)
-            throw Failure(message: "bind 失败 errno \(Darwin.errno)")
-        }
-        guard Darwin.listen(fd, 16) == 0 else {
-            Darwin.close(fd)
-            throw Failure(message: "listen 失败 errno \(Darwin.errno)")
-        }
-        let worker = Thread { [weak self] in self?.acceptLoop() }
-        thread = worker
-        worker.start()
-    }
-
-    func stop() {
-        lock.lock()
-        let clients = clientFDs
-        clientFDs.removeAll()
-        let listener = listenFD
-        listenFD = -1
-        lock.unlock()
-        if listener >= 0 {
-            Darwin.shutdown(listener, SHUT_RDWR)
-            Darwin.close(listener)
-        }
-        for clientFD in clients {
-            Darwin.shutdown(clientFD, SHUT_RDWR)
-            Darwin.close(clientFD)
-        }
-    }
-
-    private func acceptLoop() {
-        while true {
-            let clientFD = Darwin.accept(listenFD, nil, nil)
-            guard clientFD >= 0 else { return }
-            lock.lock()
-            clientFDs.append(clientFD)
-            lock.unlock()
-            handle(clientFD: clientFD)
-            lock.lock()
-            clientFDs.removeAll { $0 == clientFD }
-            lock.unlock()
-            Darwin.close(clientFD)
-        }
-    }
-
-    private func handle(clientFD: Int32) {
-        var buffer: [UInt8] = []
-        var chunk = [UInt8](repeating: 0, count: 16_384)
-        while true {
-            let count = chunk.withUnsafeMutableBufferPointer { Darwin.read(clientFD, $0.baseAddress, $0.count) }
-            guard count > 0 else { return }
-            buffer.append(contentsOf: chunk[..<count])
-            while let newlineIndex = buffer.firstIndex(of: 10) {
-                let line = Array(buffer[..<newlineIndex])
-                buffer.removeFirst(newlineIndex + 1)
-                guard !line.isEmpty, let response = responseLine(for: line) else { continue }
-                let data = Data((response + "\n").utf8)
-                var offset = 0
-                var failed = false
-                while offset < data.count, !failed {
-                    let written = data.withUnsafeBytes { raw -> Int in
-                        guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return -1 }
-                        return Darwin.write(clientFD, base.advanced(by: offset), data.count - offset)
-                    }
-                    if written <= 0 { failed = true } else { offset += written }
-                }
-                if failed { return }
-            }
-        }
-    }
-
-    private func responseLine(for line: [UInt8]) -> String? {
-        guard let request = try? StrictJSON.parse(line), case .object = request else { return nil }
-        let id = request["id"] ?? .null
-        let method: String = {
-            if case .string(let value)? = request["method"] { return value }
-            return ""
-        }()
-        let result: JSONValue
-        switch method {
-        case "status":
-            result = .object([
-                "running": .bool(true), "locked": .bool(false), "daemon": .string("mock-pwbd")
-            ])
-        case "search", "item_list":
-            result = .array([.object([
-                "id": .number(.int(1)),
-                "title": .string("Example Vault"),
-                "username": .string("alice"),
-                "url": .string("https://example.com"),
-                "tags": .array([.string("test")]),
-                "password": .string("must-be-stripped")
-            ])])
-        case "resolve":
-            result = .object([
-                "delivered": .bool(true),
-                "destination": .string("clipboard"),
-                "secret": .string("top-secret-w4")
-            ])
-        default:
-            result = .object([:])
-        }
-        return StrictJSON.encodeString(.object([
-            "id": id, "ok": .bool(true), "result": result
-        ]))
-    }
-}
-
 @MainActor
 final class TSPluginPlatformEndToEndTests: XCTestCase {
     private let markReviewID = try! PluginID("com.mactool.ts.markreview")
@@ -260,8 +117,10 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
         let tempRoot: URL
         let socketDirectory: URL
         let mcpSocketPath: String
-        let pwbdDirectory: URL
-        let pwbdServer: MockPwbdServer
+        /// 纯 TS PassVault 隔离数据目录（tempRoot/passvault-data）。
+        let passVaultDataDir: URL
+        /// fs 同步中继目录（tempRoot/passvault-relay）。
+        let syncRelayDir: URL
         let clipboard: InMemoryClipboardPasteboard
     }
 
@@ -295,14 +154,13 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
             .appendingPathComponent("mactool-ts-e2e-\(UUID().uuidString)", isDirectory: true)
         let baseDirectory = tempRoot.appendingPathComponent("base", isDirectory: true)
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        // sun_path < 104：pwbd.sock 与 MCP socket 均使用 /tmp 短路径。
-        let pwbdDirectory = URL(
-            fileURLWithPath: "/tmp/mactool-pv-\(UUID().uuidString.prefix(8))", isDirectory: true
-        )
-        try FileManager.default.createDirectory(at: pwbdDirectory, withIntermediateDirectories: true)
-        let pwbdSocketPath = pwbdDirectory.appendingPathComponent("pwbd.sock").path
-        let pwbdServer = MockPwbdServer(socketPath: pwbdSocketPath)
-        try pwbdServer.start()
+        // 纯 TS PassVault：隔离数据目录（经环境变量注入子进程）与 fs 同步中继目录，
+        // 均位于 tempRoot 下，随夹具回收一并删除；不依赖外部守护进程。
+        let passVaultDataDir = tempRoot.appendingPathComponent("passvault-data", isDirectory: true)
+        let syncRelayDir = tempRoot.appendingPathComponent("passvault-relay", isDirectory: true)
+        try FileManager.default.createDirectory(at: passVaultDataDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: syncRelayDir, withIntermediateDirectories: true)
+        // sun_path < 104：MCP socket 使用 /tmp 短路径。
         let socketDirectory = URL(
             fileURLWithPath: "/tmp/mactool-mcp-\(UUID().uuidString.prefix(8))", isDirectory: true
         )
@@ -317,7 +175,11 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
                 clipboardAdapter: clipboard,
                 mcpSocketPath: mcpSocketPath,
                 presentsPanels: false,
-                additionalEnvironment: ["MACTOOL_PASSVAULT_SOCKET": pwbdSocketPath]
+                additionalEnvironment: ["MACTOOL_PASSVAULT_DATA_DIR": passVaultDataDir.path],
+                secretStore: InMemoryPluginSecretStore(),
+                biometricAuthenticator: StubBiometricAuthenticator(
+                    outcome: .init(authenticated: true)
+                )
             ),
             startBackgroundServices: startMCP
         ))
@@ -340,16 +202,16 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
         return Fixture(
             platform: platform, tempRoot: tempRoot,
             socketDirectory: socketDirectory, mcpSocketPath: mcpSocketPath,
-            pwbdDirectory: pwbdDirectory, pwbdServer: pwbdServer, clipboard: clipboard
+            passVaultDataDir: passVaultDataDir, syncRelayDir: syncRelayDir,
+            clipboard: clipboard
         )
     }
 
     private func shutdown(_ fixture: Fixture) async {
         await fixture.platform.shutdown()
-        fixture.pwbdServer.stop()
+        // passvault-data / passvault-relay 均在 tempRoot 下，一并回收。
         try? FileManager.default.removeItem(at: fixture.tempRoot)
         try? FileManager.default.removeItem(at: fixture.socketDirectory)
-        try? FileManager.default.removeItem(at: fixture.pwbdDirectory)
     }
 
     private func invoke(
@@ -591,67 +453,194 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
             XCTAssertEqual(approved["status"], .string("approved"), "review 应被 submit-review 立即唤醒")
             XCTAssertEqual(approved["content"], .string("# Decisions\n\nship?"))
 
-            // PassVault：status 命中 mock → search 剥离 password → quick-search 推列表视图。
-            let pvStatus = try await invoke(
-                fixture, pluginID: passVaultID, suffix: "status", input: .object([:])
-            )
-            XCTAssertEqual(pvStatus["running"], .bool(true), "PassVault.status 应命中 mock pwbd.sock")
-            XCTAssertEqual(pvStatus["daemon"], .string("mock-pwbd"))
-            let searchResult = try await invoke(
-                fixture, pluginID: passVaultID, suffix: "search",
-                input: .object(["query": .string("Example")])
-            )
-            guard case .array(let items) = searchResult else {
-                return XCTFail("PassVault.search 应回数组：\(searchResult)")
-            }
-            XCTAssertEqual(items.count, 1)
-            XCTAssertEqual(items[0]["title"], .string("Example Vault"))
-            XCTAssertNil(items[0]["password"], "search 回传的 password 键应被 TS 层剥离")
-            XCTAssertFalse(
-                StrictJSON.encodeString(searchResult).contains("must-be-stripped"),
-                "search 结果不应含明文口令"
-            )
-            let quickSearch = try await invoke(
-                fixture, pluginID: passVaultID, suffix: "quick-search", input: .object([:])
-            )
-            XCTAssertEqual(quickSearch["count"], .number(.int(1)))
-            guard case .list(let listView)? = composition.commandPaletteModel.currentView else {
-                return XCTFail("quick-search 应推入 InteractiveListView")
-            }
-            XCTAssertEqual(listView.id, "passvault-quick-search")
-
-            // PassVault：并发 interactive resolve → 宿主审批 → 隐秘剪贴板兜底投放。
-            let resolveTask = detachedInvoke(
-                fixture, pluginID: passVaultID, suffix: "resolve",
-                input: .object([
-                    "interactive": .bool(true),
-                    "ref": .string("pv://1#password"),
-                    "destination": .string("clipboard")
-                ])
-            )
-            let approvalDeadline = Date().addingTimeInterval(15)
-            while composition.approvalController.state.currentVisible == nil,
-                Date() < approvalDeadline {
-                try await Task.sleep(nanoseconds: 50_000_000)
-            }
-            XCTAssertNotNil(
-                composition.approvalController.state.currentVisible, "resolve 应产生待审批项"
-            )
-            XCTAssertNotNil(composition.approvalController.approveCurrent())
-            let resolved = try await resolveTask.value
-            XCTAssertEqual(resolved["delivered"], .bool(true))
-            XCTAssertNil(resolved["secret"], "resolve 回执不应含明文 secret")
-            XCTAssertFalse(
-                StrictJSON.encodeString(resolved).contains("top-secret-w4"),
-                "resolve 回执不应回显明文"
-            )
-            XCTAssertEqual(fixture.clipboard.currentText, "top-secret-w4", "凭据应投放内存剪贴板")
-            XCTAssertTrue(fixture.clipboard.isConcealed, "凭据应以 concealed 模式写入剪贴板")
+            // PassVault（纯 TS 独立内核全链路，见 runPureTSPassVaultFlow）。
+            try await runPureTSPassVaultFlow(fixture, composition: composition)
         } catch {
             await shutdown(fixture)
             throw error
         }
         await shutdown(fixture)
+    }
+
+    // MARK: 纯 TS PassVault 全链路（建库→条目→搜索→披露→同步→锁定）
+
+    /// 纯 TS 独立 PassVault 端到端：vault-init/item-add/search/quick-search/
+    /// interactive resolve（宿主审批+隐秘剪贴板）/fs 同步中继密文/lock/unlock。
+    /// 全程断言明文口令绝不出现在回执、搜索结果与中继磁盘文件中。
+    private func runPureTSPassVaultFlow(
+        _ fixture: Fixture, composition: ExtensionHostComposition
+    ) async throws {
+        // 1) 未建库：status 应为 needsSetup 的纯 TS 独立引擎。
+        let statusBeforeInit = try await invoke(
+            fixture, pluginID: passVaultID, suffix: "status", input: .object([:])
+        )
+        XCTAssertEqual(statusBeforeInit["running"], .bool(true))
+        XCTAssertEqual(statusBeforeInit["engine"], .string("pure-ts"))
+        XCTAssertEqual(statusBeforeInit["standalone"], .bool(true))
+        XCTAssertEqual(statusBeforeInit["needsSetup"], .bool(true))
+
+        // 2) vault-init 后：needsSetup=false、locked=false（DEK 经秘密缝隙存替身）。
+        _ = try await invoke(
+            fixture, pluginID: passVaultID, suffix: "vault-init", input: .object([:])
+        )
+        let statusAfterInit = try await invoke(
+            fixture, pluginID: passVaultID, suffix: "status", input: .object([:])
+        )
+        XCTAssertEqual(statusAfterInit["needsSetup"], .bool(false))
+        XCTAssertEqual(statusAfterInit["locked"], .bool(false))
+
+        // 3) item-add 新增条目（口令仅入加密库，回执绝不回显明文）。
+        let added = try await invoke(
+            fixture, pluginID: passVaultID, suffix: "item-add",
+            input: .object([
+                "title": .string("Example Vault"),
+                "username": .string("alice"),
+                "url": .string("https://example.com"),
+                "tags": .array([.string("test")]),
+                "password": .string("top-secret-w4")
+            ])
+        )
+        XCTAssertEqual(added["title"], .string("Example Vault"))
+        XCTAssertFalse(
+            StrictJSON.encodeString(added).contains("top-secret-w4"),
+            "item-add 回执不应回显明文口令"
+        )
+
+        // 4) search：命中 1 项、无 password 键、结果不含明文。
+        let searchResult = try await invoke(
+            fixture, pluginID: passVaultID, suffix: "search",
+            input: .object(["query": .string("Example")])
+        )
+        guard case .array(let items) = searchResult else {
+            return XCTFail("PassVault.search 应回数组：\(searchResult)")
+        }
+        XCTAssertEqual(items.count, 1)
+        XCTAssertEqual(items[0]["title"], .string("Example Vault"))
+        XCTAssertNil(items[0]["password"], "search 结果不应含 password 键")
+        XCTAssertFalse(
+            StrictJSON.encodeString(searchResult).contains("top-secret-w4"),
+            "search 结果不应含明文口令"
+        )
+
+        // 5) quick-search：推入 InteractiveListView 且 count==1。
+        let quickSearch = try await invoke(
+            fixture, pluginID: passVaultID, suffix: "quick-search", input: .object([:])
+        )
+        XCTAssertEqual(quickSearch["count"], .number(.int(1)))
+        guard case .list(let listView)? = composition.commandPaletteModel.currentView else {
+            return XCTFail("quick-search 应推入 InteractiveListView")
+        }
+        XCTAssertEqual(listView.id, "passvault-quick-search")
+
+        // 6) 并发 interactive resolve → 宿主审批 → 隐秘剪贴板投放（回执无明文）。
+        let resolveTask = detachedInvoke(
+            fixture, pluginID: passVaultID, suffix: "resolve",
+            input: .object([
+                "interactive": .bool(true),
+                "ref": .string("pv://1#password"),
+                "destination": .string("clipboard")
+            ])
+        )
+        let approvalDeadline = Date().addingTimeInterval(15)
+        while composition.approvalController.state.currentVisible == nil,
+            Date() < approvalDeadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertNotNil(
+            composition.approvalController.state.currentVisible, "resolve 应产生待审批项"
+        )
+        XCTAssertNotNil(composition.approvalController.approveCurrent())
+        let resolved = try await resolveTask.value
+        XCTAssertEqual(resolved["delivered"], .bool(true))
+        XCTAssertNil(resolved["secret"], "resolve 回执不应含明文 secret")
+        XCTAssertFalse(
+            StrictJSON.encodeString(resolved).contains("top-secret-w4"),
+            "resolve 回执不应回显明文"
+        )
+        XCTAssertEqual(fixture.clipboard.currentText, "top-secret-w4", "凭据应投放内存剪贴板")
+        XCTAssertTrue(fixture.clipboard.isConcealed, "凭据应以 concealed 模式写入剪贴板")
+
+        // 7) fs 中继同步：sync-enable + sync-now 后中继只落密文。
+        let syncEnabled = try await invoke(
+            fixture, pluginID: passVaultID, suffix: "sync-enable",
+            input: .object([
+                "device_name": .string("TestMac"),
+                "relays": .array([
+                    .object([
+                        "kind": .string("fs"),
+                        "path": .string(fixture.syncRelayDir.path)
+                    ])
+                ])
+            ])
+        )
+        XCTAssertEqual(
+            syncEnabled["enabled"], .bool(true), "sync-enable 应启用同步：\(syncEnabled)"
+        )
+        let syncNow = try await invoke(
+            fixture, pluginID: passVaultID, suffix: "sync-now", input: .object([:])
+        )
+        XCTAssertEqual(syncNow["rollback_detected"], .bool(false))
+        XCTAssertEqual(syncNow["seq_reuse_detected"], .bool(false))
+        XCTAssertFalse(
+            StrictJSON.encodeString(syncNow).contains("top-secret-w4"),
+            "sync-now 回执不应含明文口令"
+        )
+        assertRelayCiphertexts(in: fixture.syncRelayDir)
+
+        // 8) lock 后 search 抛错；unlock（替身生物识别通过）后搜索恢复。
+        _ = try await invoke(
+            fixture, pluginID: passVaultID, suffix: "lock", input: .object([:])
+        )
+        var lockedSearchThrew = false
+        do {
+            _ = try await invoke(
+                fixture, pluginID: passVaultID, suffix: "search",
+                input: .object(["query": .string("Example")])
+            )
+        } catch {
+            lockedSearchThrew = true
+        }
+        XCTAssertTrue(lockedSearchThrew, "lock 后 search 应抛错（vault is locked）")
+        _ = try await invoke(
+            fixture, pluginID: passVaultID, suffix: "unlock", input: .object([:])
+        )
+        let unlockedSearch = try await invoke(
+            fixture, pluginID: passVaultID, suffix: "search",
+            input: .object(["query": .string("Example")])
+        )
+        guard case .array(let unlockedItems) = unlockedSearch, unlockedItems.count == 1 else {
+            return XCTFail("unlock 后 search 应恢复并返回 1 项：\(unlockedSearch)")
+        }
+        XCTAssertEqual(unlockedItems[0]["title"], .string("Example Vault"))
+    }
+
+    /// 中继目录断言：meta.enc.json 与 snapshots/*.enc.json 存在且无任何明文口令。
+    private func assertRelayCiphertexts(in relayDir: URL) {
+        var relayFiles: [URL] = []
+        if let enumerator = FileManager.default.enumerator(
+            at: relayDir, includingPropertiesForKeys: [.isDirectoryKey]
+        ) {
+            while let candidate = enumerator.nextObject() as? URL {
+                if candidate.path.hasSuffix(".enc.json") {
+                    relayFiles.append(candidate)
+                }
+            }
+        }
+        XCTAssertTrue(
+            relayFiles.contains { $0.lastPathComponent == "meta.enc.json" },
+            "中继应产生 meta.enc.json：\(relayFiles.map(\.path))"
+        )
+        XCTAssertTrue(
+            relayFiles.contains { $0.path.contains("/snapshots/") },
+            "中继应产生 snapshots/*.enc.json：\(relayFiles.map(\.path))"
+        )
+        for file in relayFiles {
+            let content = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            XCTAssertFalse(
+                content.contains("top-secret-w4"),
+                "中继密文不应含明文口令：\(file.path)"
+            )
+        }
     }
 
     // MARK: 用例 2：统一 MCP 网关路由双插件 + 热重载 + 生命周期收缩
@@ -689,7 +678,9 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
             let toolNames = Set(entries.compactMap { stringValue($0, "name") })
             for required in [
                 "review_markdown", "open_markdown_file",
-                "passvault_status", "passvault_search", "passvault_resolve"
+                "passvault_status", "passvault_search", "passvault_resolve",
+                "passvault_item_list", "passvault_audit_tail", "passvault_add_item",
+                "passvault_update_item"
             ] {
                 XCTAssertTrue(toolNames.contains(required), "tools/list 应含 \(required)：\(toolNames)")
             }
@@ -711,7 +702,8 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
             )
             let statusDecoded = try StrictJSON.parse(Data(statusText.utf8))
             XCTAssertEqual(statusDecoded["running"], .bool(true))
-            XCTAssertEqual(statusDecoded["daemon"], .string("mock-pwbd"))
+            XCTAssertEqual(statusDecoded["engine"], .string("pure-ts"))
+            XCTAssertEqual(statusDecoded["standalone"], .bool(true))
 
             let markdownURL = fixture.tempRoot.appendingPathComponent("gateway.md")
             try Data("# Via MCP\n\nreal file content\n".utf8).write(to: markdownURL)

@@ -172,6 +172,10 @@ final class ExtensionHostComposition {
         var presentsPanels: Bool = true
         /// 额外注入 Extension Host 子进程的环境变量（供隔离测试/多插件并存）。
         var additionalEnvironment: [String: String] = [:]
+        /// 插件秘密存储注入（缺省为真实钥匙串；测试注入内存替身避免钥匙串弹窗）。
+        var secretStore: (any PluginSecretStore)?
+        /// 生物识别注入（缺省为 LocalAuthentication；测试注入固定结果替身）。
+        var biometricAuthenticator: (any BiometricAuthenticating)?
     }
 
     let catalog: PluginCatalog
@@ -266,7 +270,10 @@ final class ExtensionHostComposition {
             kvStorage: KVStorageCapabilityHandler(
                 dataRoot: platformDirectory.appendingPathComponent("kv", isDirectory: true)
             ),
-            secrets: BiometricSecretsCapabilityHandler(),
+            secrets: BiometricSecretsCapabilityHandler(
+                store: options.secretStore ?? KeychainPluginSecretStore(),
+                biometric: options.biometricAuthenticator ?? LocalAuthBiometricAuthenticator()
+            ),
             system: SystemCapabilityHandler(),
             processExec: SafeProcessExecHandler(
                 allowedExecutablesProvider: { pluginID in
