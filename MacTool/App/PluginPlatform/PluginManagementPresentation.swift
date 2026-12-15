@@ -57,10 +57,26 @@ extension PluginManagementErrorCategory {
 }
 
 func capabilityTitle(_ id: CapabilityID) -> String {
-    let names = ["clipboard.read": "读取剪贴板", "clipboard.write": "写入剪贴板",
-                 "input.listen": "监听键鼠输入", "input.post": "模拟输入与粘贴",
-                 "screen.capture": "截取屏幕", "file.read": "读取文件", "file.write": "保存文件",
-                 "network.egress": "访问网络服务", "applications.enumerate": "读取应用列表",
-                 "applications.activate": "启动与切换应用"]
+    // StandardCapabilityID.all 全部 28 项标准能力 + 5 项遗留能力中文标题。
+    let names = [
+        "clipboard.read": "读取剪贴板", "clipboard.write": "写入剪贴板",
+        "ui.hud": "显示悬浮提示", "ui.toast": "显示通知提示",
+        "ui.view.render": "渲染交互视图", "ui.view.update": "更新交互视图",
+        "ui.webview.open": "打开托管网页窗口", "ui.webview.post-message": "向网页窗口发送消息",
+        "ui.webview.close": "关闭托管网页窗口", "ui.approval.request": "请求用户审批",
+        "ui.dialog.open-file": "打开文件选择对话框", "ui.dialog.save-file": "打开保存文件对话框",
+        "network.egress": "访问网络服务", "file.read": "读取文件", "file.write": "保存文件",
+        "storage.kv.get": "读取键值存储", "storage.kv.set": "写入键值存储",
+        "storage.kv.delete": "删除键值存储项", "storage.kv.list": "列举键值存储",
+        "secrets.get": "读取钥匙串凭据", "secrets.set": "保存钥匙串凭据",
+        "secrets.delete": "删除钥匙串凭据", "auth.biometric": "请求生物识别验证",
+        "system.open": "通过系统打开目标", "system.frontmost-app": "读取前置应用",
+        "system.selected-text": "读取选中文本", "status-bar.update": "更新状态栏",
+        "process.exec": "执行本地程序",
+        // 遗留能力（原生插件在用，保留既有中文口径）。
+        "input.listen": "监听键鼠输入", "input.post": "模拟输入与粘贴",
+        "screen.capture": "截取屏幕", "applications.enumerate": "读取应用列表",
+        "applications.activate": "启动与切换应用"
+    ]
     return names[id.rawValue] ?? id.rawValue
 }

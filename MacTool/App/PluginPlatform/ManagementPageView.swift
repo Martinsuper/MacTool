@@ -22,6 +22,10 @@ struct PluginManagementPageView: View {
     @State private var accessibilityGranted = AXIsProcessTrusted()
     /// 直达宿主设置页插件 tab 的回调（由统一设置页注入；nil 时行内设置走自有窗口）。
     var onOpenPluginSettings: ((PluginID) -> Void)?
+    /// Extension Host 插件热重载回调（开发用；nil 时不显示热重载入口）。
+    var onReloadExtensionHost: (@MainActor (PluginID) async throws -> Void)?
+    /// 热重载结果反馈（页面消息区展示简洁结果）。
+    @State private var reloadFeedback: String?
 
     private enum FilterMode: String, CaseIterable {
         case all, running, installed, updates
@@ -45,12 +49,17 @@ struct PluginManagementPageView: View {
         }
     }
 
-    init(presenter: PluginManagementPagePresenter, onOpenPluginSettings: ((PluginID) -> Void)? = nil) {
+    init(
+        presenter: PluginManagementPagePresenter,
+        onOpenPluginSettings: ((PluginID) -> Void)? = nil,
+        onReloadExtensionHost: (@MainActor (PluginID) async throws -> Void)? = nil
+    ) {
         _presenter = State(initialValue: presenter)
         // 切 tab 回访时视图重建：搜索框初值取 Presenter 检索文本，避免列表
         // 按旧检索过滤而输入框为空的错位（onChange 持续回写保持双向一致）。
         _searchText = State(initialValue: presenter.searchText)
         self.onOpenPluginSettings = onOpenPluginSettings
+        self.onReloadExtensionHost = onReloadExtensionHost
     }
 
     private var installedCount: Int {
@@ -140,6 +149,10 @@ struct PluginManagementPageView: View {
                 .disabled(presenter.isActionInFlight)
             } else if let notice = presenter.notice {
                 Label(notice, systemImage: "checkmark.circle").font(.callout).foregroundStyle(.secondary)
+            }
+            if let reloadFeedback {
+                Label(reloadFeedback, systemImage: "arrow.clockwise.circle")
+                    .font(.callout).foregroundStyle(.secondary)
             }
             content
             dropzoneFooter
@@ -286,6 +299,10 @@ struct PluginManagementPageView: View {
                 HStack(spacing: 8) {
                     Text(entry.displayName).font(.headline)
                     SettingsDesignStatusBadge(status(for: entry))
+                    if entry.isExtensionHost { SettingsDesignStatusBadge("TS", tone: .info) }
+                    if !entry.mcpToolNames.isEmpty {
+                        SettingsDesignStatusBadge("MCP \(entry.mcpToolNames.count)", tone: .neutral)
+                    }
                     if entry.updateAvailable { SettingsDesignStatusBadge("有更新", tone: .info) }
                     if let hint = permissionHint(for: entry) {
                         SettingsDesignStatusBadge(hint, tone: .warn)
@@ -322,6 +339,19 @@ struct PluginManagementPageView: View {
             }
             Menu {
                 Button("插件详情…") { selectedPlugin = entry }
+                if entry.isExtensionHost && entry.isActivated && onReloadExtensionHost != nil {
+                    Button("热重载（开发）") {
+                        guard let onReloadExtensionHost else { return }
+                        Task { @MainActor in
+                            do {
+                                try await onReloadExtensionHost(entry.id)
+                                reloadFeedback = "已热重载 \(entry.displayName)"
+                            } catch {
+                                reloadFeedback = "热重载失败：\(PluginManagementErrorCategory.token(for: error).rawValue)"
+                            }
+                        }
+                    }
+                }
                 if entry.updateAvailable { Button("更新插件") { run { await presenter.update(pluginID: entry.id) } } }
                 if presenter.isAvailable(.restoreRetainedData(entry.id)) {
                     Button("恢复保留数据") { run { await presenter.restoreRetainedData(pluginID: entry.id) } }
@@ -365,8 +395,16 @@ struct PluginManagementPageView: View {
                         .foregroundStyle(.secondary)
                     SettingsDesignSectionCard(title: "概览") {
                         LabeledContent("运行状态", value: status(for: entry))
+                        LabeledContent("运行模式", value: entry.executionModeLabel ?? "未知")
                         LabeledContent("版本", value: entry.activeVersion?.description ?? "未安装")
                         LabeledContent("插件 ID", value: entry.id.rawValue).textSelection(.enabled)
+                    }
+                    if !entry.mcpToolNames.isEmpty {
+                        SettingsDesignSectionCard(title: "MCP 工具") {
+                            ForEach(entry.mcpToolNames, id: \.self) { name in
+                                Text(name).font(.system(.body, design: .monospaced)).textSelection(.enabled)
+                            }
+                        }
                     }
                     SettingsDesignSectionCard(title: "来源与运行检查") {
                         Label(entry.trustText, systemImage: "signature")

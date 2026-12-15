@@ -55,6 +55,8 @@ private struct HostSettingsEntry: Identifiable {
         case "com.mactool.feature.launcher": "square.grid.2x2"
         case "com.mactool.feature.scroll": "scroll"
         case "com.mactool.feature.passvault": "lock.doc"
+        case "com.mactool.ts.markreview": "doc.richtext"
+        case "com.mactool.ts.passvault": "lock.doc"
         case "com.folo.voiceinput": "mic"
         default: "puzzlepiece.extension"
         }
@@ -98,6 +100,7 @@ enum HostSettingsSelection: Hashable {
     case statusMenu
     case pluginManagement
     case permissions
+    case mcpGateway
     case plugin(PluginID)
 }
 
@@ -260,6 +263,8 @@ struct HostSettingsPageView: View {
                         .tag(HostSettingsSelection.pluginManagement)
                     Label("权限与系统", systemImage: "lock.shield")
                         .tag(HostSettingsSelection.permissions)
+                    Label("MCP 网关", systemImage: "network")
+                        .tag(HostSettingsSelection.mcpGateway)
                 }
                 if !enabledSidebarEntries.isEmpty {
                     Section("插件") {
@@ -297,9 +302,15 @@ struct HostSettingsPageView: View {
             pluginDetail(entry: entry)
         } else if selection == .pluginManagement {
             if let managementPresenter {
-                PluginManagementPageView(presenter: managementPresenter) { pluginID in
-                    selectionModel.selection = .plugin(pluginID)
-                }
+                PluginManagementPageView(
+                    presenter: managementPresenter,
+                    onOpenPluginSettings: { pluginID in
+                        selectionModel.selection = .plugin(pluginID)
+                    },
+                    onReloadExtensionHost: { pluginID in
+                        try await platform.extensionHostComposition.reloadExtensionHostPlugin(pluginID: pluginID)
+                    }
+                )
             } else {
                 SettingsDesignEmptyState(
                     symbol: "puzzlepiece.extension",
@@ -310,6 +321,8 @@ struct HostSettingsPageView: View {
             }
         } else if selection == .permissions {
             HostPermissionsPageView(platform: platform)
+        } else if selection == .mcpGateway {
+            HostMCPGatewaySettingsView(platform: platform)
         } else if selection == nil || selection == .statusMenu {
             StatusMenuSettingsView(platform: platform)
         } else {

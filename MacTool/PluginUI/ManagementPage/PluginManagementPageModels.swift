@@ -102,6 +102,12 @@ public struct PluginManagementEntry: Sendable, Hashable, Identifiable {
     public let updateAvailable: Bool
     /// 可用候选版本；与 updateAvailable 同步，无候选为 nil。
     public let availableUpdateVersion: SemanticVersion?
+    /// 是否运行于共享 Extension Host（TypeScript 插件）；缺省 false，旧构造免改。
+    public let isExtensionHost: Bool
+    /// 运行模式中文标签（如「TypeScript (Extension Host)」）；无清单时为 nil。
+    public let executionModeLabel: String?
+    /// 清单声明的 MCP 工具名（按声明顺序；无工具为空数组）。
+    public let mcpToolNames: [String]
 
     /// 公开构造（纯组装；一致性口径见字段注释）。
     public init(
@@ -121,7 +127,10 @@ public struct PluginManagementEntry: Sendable, Hashable, Identifiable {
         summary: String = "",
         declaredCapabilities: [CapabilityID] = [],
         hasSettings: Bool = false,
-        hasHostSettings: Bool = false
+        hasHostSettings: Bool = false,
+        isExtensionHost: Bool = false,
+        executionModeLabel: String? = nil,
+        mcpToolNames: [String] = []
     ) {
         self.pluginID = pluginID
         self.displayName = displayName
@@ -140,6 +149,9 @@ public struct PluginManagementEntry: Sendable, Hashable, Identifiable {
         self.hasRetainedData = hasRetainedData
         self.updateAvailable = updateAvailable
         self.availableUpdateVersion = availableUpdateVersion
+        self.isExtensionHost = isExtensionHost
+        self.executionModeLabel = executionModeLabel
+        self.mcpToolNames = mcpToolNames
     }
 
     /// 所属分组：无记录且有保留数据归仅保留数据组；其余（有管理记录）归

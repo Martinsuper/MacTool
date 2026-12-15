@@ -231,6 +231,8 @@ struct PluginManagementEnvironment: Sendable {
 
     var credentialPurge: (any PluginCredentialPurgeSeam)?
     var settingsPurge: (any PluginSettingsPurgeSeam)?
+    /// 状态变更通知（安装/启停/激活/更新/卸载成功后回调，供宿主刷新命令面板与侧栏）。
+    var onStateChanged: (@Sendable () async -> Void)?
 }
 
 // MARK: - 生产处理实现
@@ -341,6 +343,25 @@ final class ProductionPluginManagementPageHandler:
                         newerThan: record.activeVersion
                     )
                 }
+                let isExtensionHost: Bool
+                let executionModeLabel: String?
+                switch manifest?.execution {
+                case .some(.extensionHost):
+                    isExtensionHost = true
+                    executionModeLabel = "TypeScript (Extension Host)"
+                case .some(.process):
+                    isExtensionHost = false
+                    executionModeLabel = "独立进程"
+                case .some(.declarative):
+                    isExtensionHost = false
+                    executionModeLabel = "声明式工作流"
+                case .some(.inProcess):
+                    isExtensionHost = false
+                    executionModeLabel = "进程内"
+                case nil:
+                    isExtensionHost = false
+                    executionModeLabel = nil
+                }
                 return PluginManagementEntry(
                     pluginID: pluginID,
                     displayName: manifest?.name ?? pluginID.rawValue,
@@ -371,7 +392,10 @@ final class ProductionPluginManagementPageHandler:
                                 $0.id.rawValue == pluginID.rawValue + ".settings"
                                     || $0.id.rawValue == pluginID.rawValue + ".manage"
                             }
-                    } ?? false
+                    } ?? false,
+                    isExtensionHost: isExtensionHost,
+                    executionModeLabel: executionModeLabel,
+                    mcpToolNames: manifest?.contributions.mcpTools.map(\.name) ?? []
                 )
             }
     }
@@ -426,6 +450,7 @@ final class ProductionPluginManagementPageHandler:
         }
         _ = try await installTransaction.activateFirstTime(pluginID: pluginID, grantedCapabilities: declared)
         try await host.activatePlugin(pluginID: pluginID)
+        await environment.onStateChanged?()
     }
 
     private func workflowCommands(for manifest: PluginManifest) throws -> [String] {
@@ -444,6 +469,7 @@ final class ProductionPluginManagementPageHandler:
     /// 停用：观测已激活时先经生命周期路径停用，再落停用意图。
     func disable(pluginID: PluginID) async throws {
         try await host.disablePlugin(pluginID: pluginID)
+        await environment.onStateChanged?()
     }
 
     /// 激活：经宿主生命周期缝隙启动运行态（启用意图须已为真，
@@ -456,6 +482,7 @@ final class ProductionPluginManagementPageHandler:
         }
         _ = manifest
         try await host.activatePlugin(pluginID: pluginID)
+        await environment.onStateChanged?()
     }
 
     /// 更新：检出候选 → T30 完整性核验 → T33 更新事务 →
@@ -507,6 +534,7 @@ final class ProductionPluginManagementPageHandler:
             try await host.deactivatePlugin(pluginID: pluginID, reason: .update)
         }
         await host.endMaintenance(pluginID: pluginID)
+        await environment.onStateChanged?()
     }
 
     /// 卸载：观测已激活时先停用，再走 T34 事务（保留/清除处置）。
@@ -533,6 +561,7 @@ final class ProductionPluginManagementPageHandler:
                 ? .retainData
                 : .purgeData
         )
+        await environment.onStateChanged?()
     }
 
     /// 恢复保留数据（T34 入口，尚无管理记录时生效）。
@@ -612,6 +641,7 @@ final class ProductionPluginManagementPageHandler:
                 try? FileManager.default.removeItem(at: destination)
                 throw error
             }
+            await environment.onStateChanged?()
             return
         }
         throw PluginError.permissionDenied("外部包不能向宿主加载进程内代码")
