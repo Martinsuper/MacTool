@@ -346,6 +346,10 @@
         "effect": "pure"
       }
     ],
+    "menus": [
+      { "location": "ts-markreview", "command": "com.mactool.ts.markreview.open" },
+      { "location": "ts-markreview", "command": "com.mactool.ts.markreview.inbox" }
+    ],
     "hotkeys": [
       { "command": "com.mactool.ts.markreview.open", "defaultShortcut": "Option+Command+M" }
     ],

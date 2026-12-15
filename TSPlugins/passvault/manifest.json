@@ -400,6 +400,11 @@
         "effect": "localMutation"
       }
     ],
+    "menus": [
+      { "location": "ts-passvault", "command": "com.mactool.ts.passvault.open" },
+      { "location": "ts-passvault", "command": "com.mactool.ts.passvault.quick-search" },
+      { "location": "ts-passvault", "command": "com.mactool.ts.passvault.settings" }
+    ],
     "hotkeys": [
       { "command": "com.mactool.ts.passvault.open", "defaultShortcut": "Option+Command+P" },
       { "command": "com.mactool.ts.passvault.quick-search", "defaultShortcut": "Option+Shift+P" }

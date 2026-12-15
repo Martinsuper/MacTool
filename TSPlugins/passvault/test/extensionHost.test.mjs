@@ -42,6 +42,17 @@ test("真实 Extension Host 端到端：纯 TS 密码库全链路（无 pwbd.soc
   assert.ok(existsSync(pluginEntry), `插件未构建（${pluginEntry}），请先在 TSPlugins/passvault 执行 npm run build`);
 
   const manifest = JSON.parse(readFileSync(path.join(PLUGIN_ROOT, "manifest.json"), "utf8"));
+  assert.ok(
+    Array.isArray(manifest.contributions.menus) && manifest.contributions.menus.length > 0,
+    "manifest 应声明 contributions.menus 菜单项",
+  );
+  const declaredCommandIDs = new Set(manifest.contributions.commands.map((c) => c.id));
+  for (const menu of manifest.contributions.menus) {
+    assert.ok(
+      declaredCommandIDs.has(menu.command),
+      `菜单项引用的命令 ${menu.command} 应在 contributions.commands 中声明`,
+    );
+  }
   const granted = [
     ...new Set([
       ...manifest.capabilities.map((c) => c.id),
@@ -372,6 +383,23 @@ test("真实 Extension Host 端到端：纯 TS 密码库全链路（无 pwbd.soc
     const opened = await execCommand("open", {}, "op-host-open");
     assert.equal(opened.output.windowID, "e2e-win-1");
     assert.deepEqual(capsSince(mark), ["ui.webview.open", "ui.webview.post-message"]);
+
+    // settings 首开竞态：settings 后 status.requestedTab=settings；再 open 后回到 vault
+    mark = client.inbound.length;
+    const settingsOpened = await execCommand("settings", {}, "op-host-settings");
+    assert.equal(settingsOpened.output.windowID, "e2e-win-1");
+    assert.equal(settingsOpened.output.tab, "settings");
+    assert.deepEqual(capsSince(mark), ["ui.webview.open", "ui.webview.post-message"]);
+    const statusAfterSettings = await execCommand("status", {}, "op-host-status-after-settings");
+    assert.equal(statusAfterSettings.output.requestedTab, "settings");
+
+    mark = client.inbound.length;
+    const openedVaultTab = await execCommand("open", {}, "op-host-open-vault-tab");
+    assert.equal(openedVaultTab.output.windowID, "e2e-win-1");
+    assert.equal(openedVaultTab.output.tab, "vault");
+    assert.deepEqual(capsSince(mark), ["ui.webview.open", "ui.webview.post-message"]);
+    const statusAfterOpen = await execCommand("status", {}, "op-host-status-after-open");
+    assert.equal(statusAfterOpen.output.requestedTab, "vault");
 
     // 干净停用并以 code 0 退出
     const deactivated = await client.request("extHost.plugin.deactivate", {

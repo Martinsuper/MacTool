@@ -90,6 +90,7 @@ interface RuntimeInstance {
 
 let sharedRuntime: RuntimeInstance | undefined;
 let runtimeDataDirOverride: string | undefined;
+let requestedInitialTab: "vault" | "settings" = "vault";
 const activeTempFiles = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function getRuntime(): RuntimeInstance {
@@ -105,6 +106,7 @@ export function getRuntime(): RuntimeInstance {
 }
 
 export function resetRuntimeForTesting(dataDirOverride?: string): void {
+  requestedInitialTab = "vault";
   runtimeDataDirOverride = dataDirOverride;
   if (sharedRuntime) {
     void sharedRuntime.sync.dispose();
@@ -402,6 +404,7 @@ async function openWebViewCommand(
   _input: unknown,
   ctx: CommandContext,
 ): Promise<object> {
+  requestedInitialTab = suffix === "settings" ? "settings" : "vault";
   const { store } = getRuntime();
   const { windowID } = await ctx.api.ui.openWebView({
     viewID: VIEW_ID,
@@ -802,7 +805,10 @@ export const passvaultCommands: Record<string, (input: unknown, ctx: CommandCont
   [commandID("settings")]: (input, ctx) => openWebViewCommand("settings", input, ctx),
   [commandID("quick-search")]: quickSearchCommand,
 
-  [commandID("status")]: async () => getRuntime().store.getStatus(),
+  [commandID("status")]: async () => ({
+    ...(await getRuntime().store.getStatus()),
+    requestedTab: requestedInitialTab,
+  }),
 
   [commandID("vault-init")]: async (input, ctx) => {
     const params = asParams(input);
@@ -1122,6 +1128,7 @@ export default definePlugin({
     return onQuickSearchUIEvent(event as never, ctx as never);
   },
   async deactivate() {
+    requestedInitialTab = "vault";
     await cleanupAllTempFiles();
     if (sharedRuntime) {
       await sharedRuntime.sync.dispose();

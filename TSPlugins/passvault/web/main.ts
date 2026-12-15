@@ -14,12 +14,34 @@
 
 import {
   MacToolWebBridgeUnavailableError,
-  invoke,
+  invoke as rawBridgeInvoke,
   isMacToolHosted,
   mactool,
   on,
 } from "@mactool/sdk/web";
 import "./style.css";
+
+async function invoke<T = unknown>(command: string, args?: Record<string, unknown>): Promise<T> {
+  const result = await rawBridgeInvoke<unknown>(command, args);
+  if (
+    isRecord(result) &&
+    typeof result.__mactoolBridgeError === "string" &&
+    result.__mactoolBridgeError.length > 0
+  ) {
+    throw new Error(result.__mactoolBridgeError);
+  }
+  if (
+    isRecord(result) &&
+    typeof result.error === "string" &&
+    result.error.length > 0 &&
+    !("vaultId" in result) &&
+    !("enabled" in result) &&
+    !("running" in result)
+  ) {
+    throw new Error(result.error);
+  }
+  return result as T;
+}
 
 // ---------------------------------------------------------------------------
 // 类型（与后端命令返回对齐，字段名为后端原样）
@@ -35,6 +57,7 @@ interface PublicSettings {
 interface VaultStatus {
   needsSetup?: boolean;
   locked?: boolean;
+  requestedTab?: string;
   vaultId?: string;
   itemCount?: number;
   dataDir?: string;
@@ -165,9 +188,12 @@ function qs<T extends HTMLElement>(selector: string): T | null {
   return document.querySelector<T>(selector);
 }
 
-function setStatus(text: string): void {
+function setStatus(text: string, tone: "info" | "error" = "info"): void {
   const node = qs<HTMLParagraphElement>("#status");
-  if (node) node.textContent = text;
+  if (node) {
+    node.textContent = text;
+    node.dataset.tone = tone;
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -200,9 +226,9 @@ function errorText(error: unknown): string {
 
 function guardError(error: unknown): void {
   if (error instanceof MacToolWebBridgeUnavailableError) {
-    setStatus("当前不在 MacTool 托管 WebView 中，宿主桥不可用（浏览器降级模式）。");
+    setStatus("当前不在 MacTool 托管 WebView 中，宿主桥不可用（浏览器降级模式）。", "error");
   } else {
-    setStatus(`操作失败：${errorText(error)}`);
+    setStatus(`操作失败：${errorText(error)}`, "error");
   }
 }
 
@@ -366,6 +392,15 @@ function switchTab(tab: TabName): void {
     renderSettingsStatus();
     void probeLegacyAll();
   }
+}
+
+function requestedTabFromPayload(payload: unknown): TabName | undefined {
+  if (!isRecord(payload)) return undefined;
+  if (typeof payload.tab === "string") return payload.tab as TabName;
+  if (isRecord(payload.status) && typeof payload.status.requestedTab === "string") {
+    return payload.status.requestedTab as TabName;
+  }
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -1764,16 +1799,18 @@ async function main(): Promise<void> {
     if (isRecord(payload) && isRecord(payload.status)) {
       applyStatus(payload.status);
     }
-    if (isRecord(payload) && typeof payload.tab === "string") {
-      switchTab(payload.tab as TabName);
+    const tab = requestedTabFromPayload(payload);
+    if (vaultReady && tab) {
+      switchTab(tab);
     }
   });
   const offTab = on("vault:tab", (payload) => {
-    if (isRecord(payload) && typeof payload.tab === "string") {
-      switchTab(payload.tab as TabName);
-    }
     if (isRecord(payload) && isRecord(payload.status)) {
       applyStatus(payload.status);
+    }
+    const tab = requestedTabFromPayload(payload);
+    if (vaultReady && tab) {
+      switchTab(tab);
     }
   });
   window.addEventListener(
@@ -1792,6 +1829,9 @@ async function main(): Promise<void> {
 
   try {
     const status = await refreshStatus({ probeIfSetup: true });
+    if (vaultReady && status?.requestedTab === "settings") {
+      switchTab("settings");
+    }
     if (vaultReady) {
       await refreshPending();
       if (currentItems.length > 0 && !currentDetail) {
@@ -1805,7 +1845,7 @@ async function main(): Promise<void> {
     }
   } catch (error) {
     setVaultBadge("unknown");
-    setStatus(`获取保险库状态失败：${errorText(error)}`);
+    setStatus(`获取保险库状态失败：${errorText(error)}`, "error");
   }
 }
 
