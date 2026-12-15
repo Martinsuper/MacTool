@@ -181,7 +181,9 @@ test("VaultStore 主流程：needsSetup -> init -> CRUD 零明文 -> 锁定/解�
     await assert.rejects(store.addItem({ title: "Nope" }), /vault is locked/);
     assert.throws(() => store.getDEKCopy(), /vault is locked/);
 
-    // unlock：生物识别失败拒绝，成功恢复
+    // unlock：显式开启「要求生物识别」后，生物识别失败拒绝，成功恢复
+    // （默认偏好已改为免锁 requireBiometricOnUnlock=false，本段验证开启时的语义）
+    await store.updateSettings({ requireBiometricOnUnlock: true }, "test/main");
     state.biometricOk = false;
     await assert.rejects(store.unlock(ctx, { actor: "test/main" }), /模拟生物识别失败/);
     assert.equal(store.isUnlocked(), false);

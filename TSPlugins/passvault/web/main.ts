@@ -2053,7 +2053,7 @@ function wireEvents(): void {
       const prev = lastStatus?.settings;
       // 留空表示保持现值，绝不静默变成 0（不自动锁定）；非法输入明确报错。
       const autoRaw = (qs<HTMLInputElement>("#pref-autolock")?.value ?? "").trim();
-      const autoParsed = autoRaw === "" ? (prev?.autoLockMinutes ?? 15) : Number(autoRaw);
+      const autoParsed = autoRaw === "" ? (prev?.autoLockMinutes ?? 0) : Number(autoRaw);
       if (!Number.isFinite(autoParsed) || autoParsed < 0) {
         throw new Error("自动锁定分钟数必须是非负数字（0 表示不自动锁定）");
       }

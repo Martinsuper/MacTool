@@ -352,6 +352,13 @@ test("真实 Extension Host 端到端：纯 TS 密码库全链路（无 pwbd.soc
     const syncNowOut = await execCommand("sync-now", {}, "op-host-sync-now");
     assert.equal(syncNowOut.output.relay_degraded, false);
 
+    // 本段显式恢复「要求 Touch ID + 自动锁定」偏好以验证锁定语义（默认已改为免锁）
+    await execCommand(
+      "vault-settings",
+      { requireBiometricOnUnlock: true, autoLockMinutes: 15 },
+      "op-host-lock-prefs",
+    );
+
     // lock 后拒绝读取；unlock（跳过生物识别开关）后恢复
     const lockedOut = await execCommand("lock", {}, "op-host-lock");
     assert.equal(lockedOut.output.locked, true);
@@ -377,6 +384,19 @@ test("真实 Extension Host 端到端：纯 TS 密码库全链路（无 pwbd.soc
     assert.equal(unlockedOut.output.locked, false);
     const searchAfter = await execCommand("search", { query: "git" }, "op-host-search-after");
     assert.equal(searchAfter.output.length, 1);
+
+    // 免锁偏好：关闭 Touch ID 要求后，锁定状态在下一次命令调用时自动解锁
+    await execCommand(
+      "vault-settings",
+      { requireBiometricOnUnlock: false, autoLockMinutes: 0 },
+      "op-host-nolock-prefs",
+    );
+    const relocked = await execCommand("lock", {}, "op-host-relock");
+    assert.equal(relocked.output.locked, true);
+    const autoStatus = await execCommand("status", {}, "op-host-autounlock-status");
+    assert.equal(autoStatus.output.locked, false, "免锁偏好下 status 应自动解锁");
+    const searchNoLock = await execCommand("search", { query: "git" }, "op-host-search-nolock");
+    assert.equal(searchNoLock.output.length, 1);
 
     // open：WebView 打开 + 状态推送
     mark = client.inbound.length;

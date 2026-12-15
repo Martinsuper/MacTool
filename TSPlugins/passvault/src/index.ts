@@ -115,6 +115,24 @@ export function resetRuntimeForTesting(dataDirOverride?: string): void {
   }
 }
 
+/**
+ * 免锁模式自动解锁：当用户在安全偏好中关闭「解锁需要 Touch ID」后，
+ * 命令入口在执行前先从钥匙串读回 DEK 解锁（无需生物识别），使密码库
+ * 打开即达工作区。加密盘（AES-256-GCM）与钥匙串中的 DEK 存储不变；
+ * 未初始化、已解锁、或偏好仍要求生物识别时直接放行原有锁定语义。
+ */
+export async function ensureUnlockedForCommand(ctx: CommandContext): Promise<void> {
+  const { store } = getRuntime();
+  const status = await store.getStatus();
+  if (status.needsSetup || !status.locked) return;
+  if (status.settings?.requireBiometricOnUnlock === false) {
+    await store.unlock(ctx, {
+      skipBiometric: true,
+      actor: "com.mactool.ts.passvault/autounlock",
+    });
+  }
+}
+
 async function scheduleTempFileDeletion(filePath: string, ttlSeconds: number): Promise<void> {
   const existingTimer = activeTempFiles.get(filePath);
   if (existingTimer) clearTimeout(existingTimer);
@@ -1113,10 +1131,22 @@ export const passvaultCommands: Record<string, (input: unknown, ctx: CommandCont
   },
 };
 
+// 命令入口统一前置免锁自动解锁：包装后所有命令（含经 MCP 转发的 search 等）
+// 在偏好为「不要求 Touch ID」时自动解锁，未初始化/要求生物识别时保持原语义。
+for (const [id, handler] of Object.entries(passvaultCommands)) {
+  passvaultCommands[id] = async (input: unknown, ctx: CommandContext) => {
+    await ensureUnlockedForCommand(ctx);
+    return handler(input, ctx);
+  };
+}
+
 export default definePlugin({
   commands: passvaultCommands as never,
   mcpTools: {
-    passvault_status: async () => getRuntime().store.getStatus(),
+    passvault_status: async (_input: unknown, ctx: CommandContext) => {
+      await ensureUnlockedForCommand(ctx);
+      return getRuntime().store.getStatus();
+    },
     passvault_search: (input, ctx) => passvaultCommands[commandID("search")](input, ctx),
     passvault_resolve: (input, ctx) => resolveCommand(input, ctx),
     passvault_item_list: (input, ctx) => passvaultCommands[commandID("item-list")](input, ctx),

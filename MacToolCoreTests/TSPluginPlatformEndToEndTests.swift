@@ -588,6 +588,14 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
         assertRelayCiphertexts(in: fixture.syncRelayDir)
 
         // 8) lock 后 search 抛错；unlock（替身生物识别通过）后搜索恢复。
+        // 默认偏好已改免锁（自动解锁），本段显式开启生物识别要求以验证锁定语义。
+        _ = try await invoke(
+            fixture, pluginID: passVaultID, suffix: "vault-settings",
+            input: .object([
+                "requireBiometricOnUnlock": .bool(true),
+                "autoLockMinutes": .number(.int(15))
+            ])
+        )
         _ = try await invoke(
             fixture, pluginID: passVaultID, suffix: "lock", input: .object([:])
         )

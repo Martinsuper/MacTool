@@ -225,9 +225,11 @@ export function resolveVaultDataDir(options: { dataDir?: string; env?: Record<st
 }
 
 const DEFAULT_SETTINGS: VaultSettings = {
-  autoLockMinutes: 15,
+  // 默认免锁：不开生物识别、不自动锁定；命令入口在该偏好下自动解锁（见 index.ts）。
+  // 用户可在「设置 → 本地安全偏好」改回要求 Touch ID 与空闲自动锁定。
+  autoLockMinutes: 0,
   clipboardTtlSeconds: 30,
-  requireBiometricOnUnlock: true,
+  requireBiometricOnUnlock: false,
   approvalCacheSeconds: 300,
 };
 
