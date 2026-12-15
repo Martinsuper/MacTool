@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "密码库 100% TypeScript extensionHost 插件：薄守护进程（pwb/pwbd.sock）之上提供快速搜索、审批披露、托管 WebView 主界面与统一 MCP 网关工具。",
+  "description": "密码库 100% 纯 TypeScript extensionHost 独立插件：AES-256-GCM 加密库、Keychain DEK 与 Touch ID 解锁、fs/S3 多设备端到端同步、旧版无损迁移与统一 MCP 工具。",
   "scripts": {
     "build": "esbuild src/index.ts --bundle --platform=node --format=esm --outfile=dist/index.mjs && vite build",
     "typecheck": "tsc --noEmit",

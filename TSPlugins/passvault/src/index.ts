@@ -1,20 +1,16 @@
-// 密码库（TS extensionHost 插件）：Rust 加密内核薄守护进程之上的 100% TypeScript 外壳。
+// 密码库（TS extensionHost 插件）：100% 纯 TypeScript 独立加密内核 + 多设备 E2EE 同步。
 //
-// 数据面仍由现有 pwb / pwbd.sock 守护进程承载（SQLCipher、钥匙串 DEK、多设备
-// 同步都不在 Node 侧实现）；本插件只做三件事：
-//   1. 命令转发：清单命令的连字符后缀还原为下划线 pv-ipc 方法名后转发到
-//      pwbd.sock，并透传结构化响应（search/item-list 在回传前剥离任何秘密样式键）；
-//   2. 快速搜索：Command Palette 中的 ui.list 只展示元数据（标题/用户名/URL/标签），
-//      复制凭据必须先经宿主 ui.approval.request 审批，再由守护进程 resolve
-//      投放隐秘剪贴板；明文若出现在 resolve 回执中（个别守护进程实现），
-//      立即 concealed 写入剪贴板并从一切回执中剥离，绝不进入宿主输出/MCP；
-//   3. 托管 WebView 主界面（dist/web）：保险库/审计/同步/设置四页签。
-//
-// 安全边界：
-//   - MCP 工具（passvault_*）只返回元数据或投放回执；resolve 的 MCP 路径同样
-//     只返回 { delivered, ... } 回执，审批被拒返回 { delivered:false, reason }；
-//   - pwbd.sock 未运行时抛 PvIpcUnavailableError 引导文案（Extension Host 只
-//     把它变成一次业务失败，不崩溃）；open/quick-search 则渲染错误视图继续可用。
+// 零外部守护进程 / 二进制依赖：
+//   - 密钥管理：macOS Keychain（ctx.api.secrets.*）+ Touch ID（ctx.api.auth.biometric）
+//   - 存储加密：Node 内置 node:crypto（AES-256-GCM + HKDF-SHA256 + scrypt）
+//   - 多设备同步：fs 文件夹（iCloud/Syncthing 等）与 S3 兼容对象存储（纯 TS AWS SigV4）
+//   - 统一入口：命令面板 quick-search（ui.list）、托管 WebView 四页签、宿主 MCP 网关（7 工具）
+//   - 旧版迁移：仅用户显式点击「从旧版密码库迁移」时按需临时读取 pwbd.sock 与 sync.json
+
+import { randomBytes } from "node:crypto";
+import { chmod, unlink, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
 import { definePlugin, ui } from "@mactool/sdk";
 import type {
@@ -24,31 +20,22 @@ import type {
   JsonValue,
   PluginContext,
 } from "@mactool/sdk";
-import { PvIpcClient, ipcMethodName } from "./pvIpcClient.js";
+import { migrateFromLegacy, probeLegacySource } from "./legacyMigration.js";
+import { SyncEngine } from "./syncEngine.js";
+import { VaultStore, parseResolveTarget, type PublicItemMeta } from "./vaultStore.js";
 
-export {
-  PLUGIN_ID,
-  LEGACY_PLUGIN_ID,
-  SOCKET_ENV,
-  PvIpcClient,
-  PvIpcUnavailableError,
-  PvIpcRemoteError,
-  PvIpcTimeoutError,
-  createPvIpcClient,
-  resolveSocketCandidates,
-  ipcMethodName,
-  commandSuffix,
-  toIpcMethod,
-} from "./pvIpcClient.js";
+export * from "./vaultCrypto.js";
+export * from "./s3Client.js";
+export * from "./vaultStore.js";
+export * from "./syncEngine.js";
+export * from "./legacyMigration.js";
+export * from "./pvIpcClient.js";
 
 const PREFIX = "com.mactool.ts.passvault.";
 const VIEW_ID = "vault";
 const QUICK_SEARCH_VIEW_ID = "passvault-quick-search";
 const LAST_QUERY_KEY = "quickSearch.lastQuery";
-/** 凭据在隐秘剪贴板中的自动清除秒数（quick-search 复制与 resolve 回执兜底共用）。 */
 export const CREDENTIAL_CLIPBOARD_TTL_SECONDS = 30;
-/** resolve/unlock 等可能等待用户在场（Touch ID/审批）的请求超时。 */
-const LONG_REQUEST_TIMEOUT_MS = 130_000;
 
 export const COMMAND_SUFFIXES = [
   "open",
@@ -75,45 +62,77 @@ export const COMMAND_SUFFIXES = [
   "sync-relay-update",
   "sync-device-remove",
   "sync-disable",
+  "sync-code",
+  "sync-join",
+  "vault-init",
+  "vault-settings",
+  "vault-export",
+  "vault-import",
+  "legacy-probe",
+  "migrate-legacy",
   "settings",
 ] as const;
 
 export type CommandSuffix = (typeof COMMAND_SUFFIXES)[number];
-
-export const ARRAY_OUTPUT_SUFFIXES: ReadonlySet<string> = new Set(["search", "item-list", "audit-tail"]);
-const LONG_TIMEOUT_SUFFIXES = new Set(["resolve", "unlock", "approve-headless", "sync-now"]);
 
 function commandID(suffix: string): string {
   return `${PREFIX}${suffix}`;
 }
 
 // ---------------------------------------------------------------------------
-// 守护进程客户端（单例懒连接；环境变量变化时自动重连，见 PvIpcClient）
+// 单例运行时（停用/热重载时销毁并清零内存 DEK 与临时文件定时器）
 // ---------------------------------------------------------------------------
 
-let sharedClient: PvIpcClient | undefined;
-
-export function getPvIpcClient(): PvIpcClient {
-  sharedClient ??= new PvIpcClient();
-  return sharedClient;
+interface RuntimeInstance {
+  store: VaultStore;
+  sync: SyncEngine;
 }
 
-/** 测试缝隙：注入自定义客户端（真实时序测试仍走默认单例 + 环境变量）。 */
-export function setPvIpcClientForTesting(client: PvIpcClient | undefined): void {
-  sharedClient = client;
+let sharedRuntime: RuntimeInstance | undefined;
+let runtimeDataDirOverride: string | undefined;
+const activeTempFiles = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function getRuntime(): RuntimeInstance {
+  if (!sharedRuntime) {
+    const store = new VaultStore(
+      runtimeDataDirOverride ? { dataDir: runtimeDataDirOverride } : {},
+    );
+    const sync = new SyncEngine(store);
+    store.setOnMutation(() => sync.notifyLocalMutation());
+    sharedRuntime = { store, sync };
+  }
+  return sharedRuntime;
 }
 
-async function ipc(
-  suffix: string,
-  params: Record<string, unknown>,
-  timeoutMs?: number,
-): Promise<unknown> {
-  const client = getPvIpcClient();
-  const effectiveTimeout =
-    timeoutMs ?? (LONG_TIMEOUT_SUFFIXES.has(suffix) ? LONG_REQUEST_TIMEOUT_MS : undefined);
-  return client.request(ipcMethodName(suffix), params, {
-    ...(effectiveTimeout !== undefined ? { timeoutMs: effectiveTimeout } : {}),
-  });
+export function resetRuntimeForTesting(dataDirOverride?: string): void {
+  runtimeDataDirOverride = dataDirOverride;
+  if (sharedRuntime) {
+    void sharedRuntime.sync.dispose();
+    void sharedRuntime.store.dispose();
+    sharedRuntime = undefined;
+  }
+}
+
+async function scheduleTempFileDeletion(filePath: string, ttlSeconds: number): Promise<void> {
+  const existingTimer = activeTempFiles.get(filePath);
+  if (existingTimer) clearTimeout(existingTimer);
+  const delayMs = Math.max(1_000, Math.min(300_000, Math.round(ttlSeconds * 1000)));
+  const timer = setTimeout(() => {
+    activeTempFiles.delete(filePath);
+    void unlink(filePath).catch(() => undefined);
+  }, delayMs);
+  timer.unref?.();
+  activeTempFiles.set(filePath, timer);
+}
+
+async function cleanupAllTempFiles(): Promise<void> {
+  const paths = [...activeTempFiles.keys()];
+  for (const [filePath, timer] of activeTempFiles.entries()) {
+    clearTimeout(timer);
+    activeTempFiles.delete(filePath);
+    await unlink(filePath).catch(() => undefined);
+  }
+  void paths;
 }
 
 // ---------------------------------------------------------------------------
@@ -124,7 +143,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** 命令入参统一成参数对象：非对象入参包一层 { value }，空入参为 {}。 */
 export function asParams(input: unknown): Record<string, unknown> {
   if (isRecord(input)) return { ...input };
   if (input === undefined || input === null) return {};
@@ -137,7 +155,6 @@ function asString(value: unknown): string {
   return "";
 }
 
-/** 递归剥离秘密样式键（防御守护进程回执意外夹带明文字段）。 */
 const SECRET_KEYS = new Set([
   "password",
   "passwd",
@@ -151,6 +168,9 @@ const SECRET_KEYS = new Set([
   "key",
   "credential",
   "credentials",
+  "secret_key",
+  "access_key",
+  "headlesspassphrasehash",
 ]);
 
 export function stripSecretKeys(value: unknown): unknown {
@@ -164,9 +184,9 @@ export function stripSecretKeys(value: unknown): unknown {
   return out;
 }
 
-/** 条目元数据（与 pv-ipc ItemMeta 对齐；剥离其余一切字段）。 */
 export interface ItemMeta {
   id: number | string;
+  uid?: string;
   title: string;
   username?: string;
   url?: string;
@@ -182,6 +202,7 @@ export function sanitizeItemMeta(raw: unknown): ItemMeta | null {
   if (!title) return null;
   const meta: ItemMeta = {
     id: idRaw,
+    ...(typeof raw.uid === "string" && raw.uid ? { uid: raw.uid } : {}),
     title,
     tags: Array.isArray(raw.tags)
       ? raw.tags.filter((tag): tag is string => typeof tag === "string" && tag.length > 0)
@@ -196,7 +217,6 @@ export function sanitizeItemMeta(raw: unknown): ItemMeta | null {
   return meta;
 }
 
-/** item_list/search 结果归一化：数组直取，{items:[...]} 亦可；逐条剥离秘密键。 */
 export function sanitizeItemList(raw: unknown): ItemMeta[] {
   const list = Array.isArray(raw)
     ? raw
@@ -211,10 +231,6 @@ export function sanitizeItemList(raw: unknown): ItemMeta[] {
   return out;
 }
 
-/**
- * item-get 结果消毒：fields[] 只保留字段名与敏感标记（值一律剥离），
- * 其余元数据字段原样保留（notes 是普通文本元数据，非秘密）。
- */
 export function sanitizeItemDetail(raw: unknown): unknown {
   if (!isRecord(raw)) return stripSecretKeys(raw);
   const out: Record<string, unknown> = {};
@@ -238,73 +254,8 @@ export function sanitizeItemDetail(raw: unknown): unknown {
 }
 
 // ---------------------------------------------------------------------------
-// 转发命令（透传 pv-ipc 结构化响应）
+// resolve 安全边界与投放（剪贴板隐秘模式 / 0600 临时文件）
 // ---------------------------------------------------------------------------
-
-async function forwardCommand(suffix: string, input: unknown): Promise<unknown> {
-  const params = asParams(input);
-  delete params.probePwb;
-  delete params.biometric;
-  const result = await ipc(suffix, params);
-  if (suffix === "search" || suffix === "item-list") {
-    // MCP 安全边界：列表类结果只回元数据（守护进程本就不返回明文，此处双保险）。
-    return sanitizeItemList(result) as unknown as JsonValue;
-  }
-  if (suffix === "item-get") return sanitizeItemDetail(result);
-  return stripSecretKeys(result);
-}
-
-async function statusCommand(input: unknown, ctx: CommandContext): Promise<unknown> {
-  const result = await forwardCommand("status", input);
-  const probe = asParams(input).probePwb;
-  if (probe === true) {
-    return {
-      ...(isRecord(result) ? result : { status: result }),
-      pwbProbe: await probePwbCli(ctx),
-    };
-  }
-  return result;
-}
-
-/**
- * 可选的 pwb CLI 探测（status/settings 入参 probePwb=true 时）：经 process.exec
- * 调用清单 destinations 白名单内的 pwb，只回退出码与截断输出，失败不影响主结果。
- */
-async function probePwbCli(
-  ctx: CommandContext,
-): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
-  try {
-    const out = await ctx.api.process.exec({
-      executable: "pwb",
-      args: ["--help"],
-      timeoutMs: 5_000,
-    });
-    return {
-      exitCode: typeof out.exitCode === "number" ? out.exitCode : null,
-      stdout: (out.stdout ?? "").slice(0, 500),
-      stderr: (out.stderr ?? "").slice(0, 500),
-    };
-  } catch (error) {
-    return {
-      exitCode: null,
-      stdout: "",
-      stderr: (error instanceof Error ? error.message : String(error)).slice(0, 500),
-    };
-  }
-}
-
-/**
- * 从 resolve 回执中提取可能被个别守护进程实现直接回传的明文（正常路径下
- * resolve 只投放剪贴板/文件并回执 {delivered}，此处仅作兜底防御）。
- */
-function extractReceiptSecret(result: unknown): string | undefined {
-  if (!isRecord(result)) return undefined;
-  for (const key of ["value", "text", "secret", "password"]) {
-    const candidate = result[key];
-    if (typeof candidate === "string" && candidate.length > 0) return candidate;
-  }
-  return undefined;
-}
 
 interface ResolveMode {
   headless: boolean;
@@ -312,17 +263,6 @@ interface ResolveMode {
   cleanedParams: Record<string, unknown>;
 }
 
-/**
- * resolve 入参的 TS 侧控制旗标归一化：
- * - 无头：headless=true / approval="headless" / approvalMode|mode="headless"
- *   → 不弹宿主审批，直接转发（守护进程走 pending_list + approve_headless 流程）；
- * - 交互：interactive=true / approval="popup"|"interactive" /
- *   approvalMode|mode="interactive"|"popup" / requireApproval|hostApproval=true
- *   → 先经宿主 ui.approval.request，批准后才转发，拒绝立即回执；
- * - 其余（无旗标）→ 直接转发，遵循守护进程自身 policy.json 路由。
- * TS 侧自创旗标（interactive/headless 布尔、approvalMode、mode、hostApproval、
- * requireApproval）在转发前剥离；approval 原样保留（popup/headless 是 pv-ipc 语义）。
- */
 export function resolveModeOf(input: unknown): ResolveMode {
   const params = asParams(input);
   const approval = asString(params.approval).toLowerCase();
@@ -354,49 +294,103 @@ export function resolveModeOf(input: unknown): ResolveMode {
   return { headless, interactive, cleanedParams };
 }
 
-function resolveApprovalFields(params: Record<string, unknown>): { label: string; value: string }[] {
+function resolveApprovalFields(params: Record<string, unknown>, title?: string, fieldName?: string): { label: string; value: string }[] {
   const fields: { label: string; value: string }[] = [];
+  if (title) fields.push({ label: "条目", value: title });
+  if (fieldName) fields.push({ label: "字段", value: fieldName });
   const ref = asString(params.ref);
-  if (ref) fields.push({ label: "引用", value: ref });
-  const destination = asString(params.destination);
-  if (destination) fields.push({ label: "投放目标", value: destination });
+  if (ref && !title) fields.push({ label: "引用", value: ref });
+  const destination = asString(params.destination) || "clipboard";
+  fields.push({ label: "投放目标", value: destination === "file" ? "0600 临时文件" : "系统剪贴板（隐秘）" });
   const caller = asString(params.caller);
   if (caller) fields.push({ label: "调用方", value: caller });
   return fields;
 }
 
+async function deliverSecretToDestination(
+  ctx: CommandContext,
+  store: VaultStore,
+  secretValue: string,
+  title: string,
+  field: string,
+  destination: "clipboard" | "file",
+  ttlSeconds: number,
+  actor: string,
+): Promise<object> {
+  const clampedTtl = Math.min(300, Math.max(1, Math.round(ttlSeconds)));
+  if (destination === "file") {
+    const filePath = path.join(os.tmpdir(), `pv-secret-${randomBytes(8).toString("hex")}.txt`);
+    await writeFile(filePath, secretValue, { encoding: "utf8", mode: 0o600 });
+    await chmod(filePath, 0o600).catch(() => undefined);
+    await scheduleTempFileDeletion(filePath, clampedTtl);
+    await store.appendAudit(actor, "resolve.file", `${title}#${field}`, `ttl=${clampedTtl}s`);
+    return {
+      delivered: true,
+      destination: "file",
+      path: filePath,
+      ttl: clampedTtl,
+    };
+  }
+  await ctx.api.clipboard.write({
+    text: secretValue,
+    concealed: true,
+    ttlSeconds: clampedTtl,
+  });
+  await store.appendAudit(actor, "resolve.clipboard", `${title}#${field}`, `ttl=${clampedTtl}s`);
+  return {
+    delivered: true,
+    destination: "clipboard",
+    clearedBy: "concealed-clipboard",
+    ttl: clampedTtl,
+  };
+}
+
 async function resolveCommand(input: unknown, ctx: CommandContext): Promise<object> {
+  const { store } = getRuntime();
   const { headless, interactive, cleanedParams } = resolveModeOf(input);
-  if (interactive && !headless) {
+  const destinationRaw = asString(cleanedParams.destination).toLowerCase();
+  const destination: "clipboard" | "file" = destinationRaw === "file" ? "file" : "clipboard";
+  const defaultTtl = store.getPublicSettingsSync().clipboardTtlSeconds || CREDENTIAL_CLIPBOARD_TTL_SECONDS;
+  const ttlRaw = typeof cleanedParams.ttl === "number" && Number.isFinite(cleanedParams.ttl)
+    ? cleanedParams.ttl
+    : defaultTtl;
+  const caller = asString(cleanedParams.caller) || (ctx.commandID.includes("passvault") ? "com.mactool.ts.passvault" : "mcp");
+
+  const parsedTarget = parseResolveTarget(cleanedParams);
+  // 校验保险库已解锁且条目存在（只读取非秘密详情，未批准前绝不读取字段密文）
+  const meta = await store.getItem(parsedTarget.idOrTitle);
+
+  if (headless) {
+    return store.createPendingHeadless({
+      caller,
+      ref: asString(cleanedParams.ref) || `pv://${meta.id}#${parsedTarget.field}`,
+      destination,
+      ttl: ttlRaw,
+    });
+  }
+
+  // 非 WebView 界面主动点击复制的调用（如 MCP 网关或显式 interactive/popup）必须经宿主弹窗审批
+  const isWebViewDirect = caller === "com.mactool.ts.passvault/web" && !interactive;
+  if (!isWebViewDirect || interactive) {
     const approval = await ctx.api.ui.requestApproval({
       title: "允许披露凭据",
-      reason: "即将把所选凭据投放到剪贴板（隐秘模式，自动清除）。请确认条目与字段无误。",
-      fields: resolveApprovalFields(cleanedParams),
+      reason:
+        destination === "file"
+          ? `即将把凭据写入仅本机可读的 0600 临时文件，${Math.round(ttlRaw)} 秒后自动删除。`
+          : `即将把凭据以隐秘模式投放剪贴板，${Math.round(ttlRaw)} 秒后自动清除。`,
+      fields: resolveApprovalFields(cleanedParams, meta.title, parsedTarget.field),
       timeoutSeconds: 120,
       approveLabel: "允许投放",
       rejectLabel: "拒绝",
     });
     if (!approval.approved) {
+      await store.appendAudit(caller, "resolve.denied", `${meta.title}#${parsedTarget.field}`, "用户拒绝披露");
       return { delivered: false, reason: "rejected" };
     }
   }
-  const result = await ipc("resolve", cleanedParams, LONG_REQUEST_TIMEOUT_MS);
-  const secret = extractReceiptSecret(result);
-  if (secret !== undefined) {
-    // 兜底：守护进程把明文回给了 TS，则立即隐秘写入剪贴板且回执中剥离明文。
-    await ctx.api.clipboard.write({
-      text: secret,
-      concealed: true,
-      ttlSeconds: CREDENTIAL_CLIPBOARD_TTL_SECONDS,
-    });
-    const clean = isRecord(result) ? { ...result } : {};
-    delete clean.value;
-    delete clean.text;
-    delete clean.secret;
-    delete clean.password;
-    return { delivered: true, clearedBy: "concealed-clipboard", ...clean };
-  }
-  return (isRecord(result) ? stripSecretKeys(result) : { result }) as object;
+
+  const secret = await store.resolveFieldSecret(cleanedParams);
+  return deliverSecretToDestination(ctx, store, secret.value, secret.title, secret.field, destination, ttlRaw, caller);
 }
 
 // ---------------------------------------------------------------------------
@@ -405,10 +399,10 @@ async function resolveCommand(input: unknown, ctx: CommandContext): Promise<obje
 
 async function openWebViewCommand(
   suffix: "open" | "settings",
-  input: unknown,
+  _input: unknown,
   ctx: CommandContext,
 ): Promise<object> {
-  const params = asParams(input);
+  const { store } = getRuntime();
   const { windowID } = await ctx.api.ui.openWebView({
     viewID: VIEW_ID,
     title: "密码库",
@@ -419,46 +413,25 @@ async function openWebViewCommand(
     pinnable: false,
   });
 
-  let status: unknown;
-  let daemonError: string | undefined;
-  try {
-    status = await ipc("status", {});
-  } catch (error) {
-    daemonError = error instanceof Error ? error.message : String(error);
-  }
-
+  const status = await store.getStatus();
   try {
     await ctx.api.ui.postWebViewMessage({
       windowID,
       event: suffix === "settings" ? "vault:tab" : "vault:ready",
       payload: {
         tab: suffix === "settings" ? "settings" : "vault",
-        ...(status !== undefined ? { status } : {}),
-        ...(daemonError !== undefined ? { daemonError } : {}),
+        status: status as unknown as JsonValue,
       } as unknown as JsonValue,
     });
   } catch {
-    // WebView 已打开；初始消息失败由页面自举拉取补偿，不让 open 整体失败。
+    // 页面自举也会拉取 status，不影响窗口已打开。
   }
 
-  if (daemonError !== undefined) {
-    try {
-      await ctx.api.ui.toast({
-        title: "密码库守护进程不可用",
-        message: daemonError,
-        style: "failure",
-      });
-    } catch {
-      /* toast 失败不影响窗口已打开 */
-    }
-  }
-  void params;
   return {
     windowID,
     viewID: VIEW_ID,
     tab: suffix === "settings" ? "settings" : "vault",
-    ...(status !== undefined ? { status } : {}),
-    ...(daemonError !== undefined ? { daemonError } : {}),
+    status,
   };
 }
 
@@ -467,7 +440,6 @@ async function openWebViewCommand(
 // ---------------------------------------------------------------------------
 
 let lastQuickSearchItems: ItemMeta[] = [];
-let lastQuickSearchQuery = "";
 
 function truncateText(text: string, maxChars: number): string {
   return text.length <= maxChars ? text : `${text.slice(0, maxChars)}…`;
@@ -479,11 +451,10 @@ function itemDetailMarkdown(item: ItemMeta): string {
   if (item.username) lines.push(`- 用户名：${item.username}`);
   if (item.url) lines.push(`- URL：${item.url}`);
   if (item.tags.length > 0) lines.push(`- 标签：${item.tags.join("、")}`);
-  lines.push("", "> 口令等字段值不在此显示；选择「复制口令」将请求审批后由守护进程投放隐秘剪贴板。");
+  lines.push("", "> 口令等字段值不在此显示；选择「复制口令」将请求审批后以隐秘模式投放系统剪贴板。");
   return lines.join("\n");
 }
 
-/** 元数据条目 → ui.list 项（标题/用户名/URL/tags 徽标 + Markdown 预览 + 复制动作）。 */
 export function buildQuickSearchItem(item: ItemMeta) {
   const subtitleParts: string[] = [];
   if (item.username) subtitleParts.push(item.username);
@@ -507,9 +478,7 @@ export function buildQuickSearchItem(item: ItemMeta) {
   return ui.item({
     id: String(item.id),
     title: truncateText(item.title, 200),
-    ...(subtitleParts.length > 0
-      ? { subtitle: truncateText(subtitleParts.join(" · "), 200) }
-      : {}),
+    ...(subtitleParts.length > 0 ? { subtitle: truncateText(subtitleParts.join(" · "), 200) } : {}),
     ...(accessories.length > 0 ? { accessories } : {}),
     detailMarkdown: itemDetailMarkdown(item),
     actions,
@@ -519,9 +488,57 @@ export function buildQuickSearchItem(item: ItemMeta) {
 export function buildQuickSearchView(
   items: ItemMeta[],
   query: string,
-  errorMessage?: string,
+  stateHint?: { kind: "needsSetup" | "locked" | "error"; message?: string },
 ): InteractiveListView {
-  if (errorMessage !== undefined) {
+  if (stateHint?.kind === "needsSetup") {
+    return ui.list({
+      id: QUICK_SEARCH_VIEW_ID,
+      navigationTitle: "密码库快速搜索",
+      searchPlaceholder: "搜索标题、用户名、URL 或标签",
+      sections: [
+        ui.section(
+          "setup",
+          [
+            ui.item({
+              id: "open-vault-setup",
+              title: "密码库尚未初始化",
+              subtitle: "点击打开密码库完成初始化、迁入旧版数据或使用配对码入网",
+              detailMarkdown:
+                "## 欢迎使用纯 TS 独立密码库\n\n请先按 `Option+Command+P` 打开密码库窗口：\n- 从旧版 `com.mactool.feature.passvault` 一键迁移数据\n- 或创建全新纯 TS 密码库\n- 或使用配对码加入已有同步网格",
+              actions: [ui.action.callback("open-vault-window", "打开密码库", {})],
+            }),
+          ],
+          "引导",
+        ),
+      ],
+    });
+  }
+  if (stateHint?.kind === "locked") {
+    return ui.list({
+      id: QUICK_SEARCH_VIEW_ID,
+      navigationTitle: "密码库快速搜索",
+      searchPlaceholder: "搜索标题、用户名、URL 或标签",
+      sections: [
+        ui.section(
+          "locked",
+          [
+            ui.item({
+              id: "unlock-vault-item",
+              title: "密码库已锁定",
+              subtitle: "按回车通过 Touch ID 解锁并继续搜索",
+              detailMarkdown: "## 密码库已锁定\n\n选择「Touch ID 解锁」即可就地解锁并展示条目元数据。",
+              actions: [
+                ui.action.callback("unlock-vault", "Touch ID 解锁", {}),
+                ui.action.callback("open-vault-window", "打开密码库", {}),
+              ],
+            }),
+          ],
+          "状态",
+        ),
+      ],
+    });
+  }
+  if (stateHint?.kind === "error") {
     return ui.list({
       id: QUICK_SEARCH_VIEW_ID,
       navigationTitle: "密码库快速搜索",
@@ -534,14 +551,8 @@ export function buildQuickSearchView(
           [
             ui.item({
               id: "error",
-              title: "无法连接密码库守护进程",
-              detailMarkdown: [
-                "## 暂时无法搜索",
-                "",
-                errorMessage,
-                "",
-                "请打开原密码库插件确认已解锁，然后重试。",
-              ].join("\n"),
+              title: "暂时无法读取密码库",
+              detailMarkdown: `## 暂时无法搜索\n\n${stateHint.message ?? "未知错误"}`,
             }),
           ],
           "提示",
@@ -565,14 +576,11 @@ export function buildQuickSearchView(
   });
 }
 
-async function fetchQuickSearchItems(query: string, limit?: number): Promise<ItemMeta[]> {
+async function fetchQuickSearchItems(query: string, limit?: number): Promise<PublicItemMeta[]> {
+  const { store } = getRuntime();
   const trimmed = query.trim();
-  if (trimmed) {
-    const params: Record<string, unknown> = { query: trimmed };
-    if (typeof limit === "number" && Number.isFinite(limit)) params.limit = limit;
-    return sanitizeItemList(await ipc("search", params));
-  }
-  return sanitizeItemList(await ipc("item-list", { query: "" }));
+  if (trimmed) return store.searchItems(trimmed, limit ?? 50);
+  return store.listItems("", limit);
 }
 
 function filterItemsLocally(items: ItemMeta[], query: string): ItemMeta[] {
@@ -590,11 +598,12 @@ async function rememberQuery(ctx: CommandContext, query: string): Promise<void> 
   try {
     await ctx.api.storage.kv.set(LAST_QUERY_KEY, query);
   } catch {
-    /* 记忆查询词失败不影响搜索 */
+    /* ignore */
   }
 }
 
 async function quickSearchCommand(input: unknown, ctx: CommandContext): Promise<object> {
+  const { store } = getRuntime();
   const params = asParams(input);
   let initialQuery = asString(params.query);
   if (!initialQuery) {
@@ -602,15 +611,28 @@ async function quickSearchCommand(input: unknown, ctx: CommandContext): Promise<
       const stored = await ctx.api.storage.kv.get<string>(LAST_QUERY_KEY);
       if (stored.found && typeof stored.value === "string") initialQuery = stored.value;
     } catch {
-      /* 无历史查询词也无妨 */
+      /* ignore */
     }
   }
   const limit = typeof params.limit === "number" ? params.limit : undefined;
+  const status = await store.getStatus();
+
+  if (status.needsSetup) {
+    lastQuickSearchItems = [];
+    const view = buildQuickSearchView([], initialQuery, { kind: "needsSetup" });
+    const { viewSessionID } = await ctx.api.ui.renderView({ view });
+    return { viewSessionID, query: initialQuery, count: 0, items: [], needsSetup: true };
+  }
+  if (status.locked) {
+    lastQuickSearchItems = [];
+    const view = buildQuickSearchView([], initialQuery, { kind: "locked" });
+    const { viewSessionID } = await ctx.api.ui.renderView({ view });
+    return { viewSessionID, query: initialQuery, count: 0, items: [], locked: true };
+  }
 
   try {
     const items = await fetchQuickSearchItems(initialQuery, limit);
     lastQuickSearchItems = items;
-    lastQuickSearchQuery = initialQuery;
     void rememberQuery(ctx, initialQuery);
     const view = buildQuickSearchView(items, initialQuery);
     const { viewSessionID } = await ctx.api.ui.renderView({ view });
@@ -618,46 +640,31 @@ async function quickSearchCommand(input: unknown, ctx: CommandContext): Promise<
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     lastQuickSearchItems = [];
-    lastQuickSearchQuery = initialQuery;
-    const view = buildQuickSearchView([], initialQuery, message);
+    const view = buildQuickSearchView([], initialQuery, { kind: "error", message });
     const { viewSessionID } = await ctx.api.ui.renderView({ view });
     return { viewSessionID, query: initialQuery, count: 0, items: [], error: message };
   }
-}
-
-/** 经审批后让守护进程把凭据投放隐秘剪贴板；回执含明文时兜底 concealed 写入并剥离。 */
-async function deliverSecretViaDaemon(
-  ctx: PluginContext,
-  item: ItemMeta,
-  field: string,
-): Promise<boolean> {
-  const result = await ipc(
-    "resolve",
-    {
-      ref: `pv://${String(item.id)}#${field}`,
-      destination: "clipboard",
-      ttl: CREDENTIAL_CLIPBOARD_TTL_SECONDS,
-      caller: "com.mactool.ts.passvault/quick-search",
-    },
-    LONG_REQUEST_TIMEOUT_MS,
-  );
-  const secret = extractReceiptSecret(result);
-  if (secret !== undefined) {
-    await ctx.api.clipboard.write({
-      text: secret,
-      concealed: true,
-      ttlSeconds: CREDENTIAL_CLIPBOARD_TTL_SECONDS,
-    });
-  }
-  return true;
 }
 
 async function onQuickSearchUIEvent(
   event: { kind: string; query?: string; actionID?: string; itemID?: string; values?: Record<string, JsonValue> },
   ctx: PluginContext & { viewSessionID?: string },
 ): Promise<{ handled: boolean; view?: InteractiveUIView }> {
+  const { store, sync } = getRuntime();
+
   if (event.kind === "searchChanged") {
     const query = event.query ?? "";
+    const status = await store.getStatus();
+    if (status.needsSetup) {
+      const view = buildQuickSearchView([], query, { kind: "needsSetup" });
+      if (ctx.viewSessionID) await ctx.api.ui.updateView(ctx.viewSessionID, view).catch(() => undefined);
+      return { handled: true, view };
+    }
+    if (status.locked) {
+      const view = buildQuickSearchView([], query, { kind: "locked" });
+      if (ctx.viewSessionID) await ctx.api.ui.updateView(ctx.viewSessionID, view).catch(() => undefined);
+      return { handled: true, view };
+    }
     let items: ItemMeta[];
     try {
       items = await fetchQuickSearchItems(query);
@@ -665,13 +672,11 @@ async function onQuickSearchUIEvent(
       items = filterItemsLocally(lastQuickSearchItems, query);
     }
     lastQuickSearchItems = items;
-    lastQuickSearchQuery = query;
     void rememberQuery(ctx as CommandContext, query);
     const view = buildQuickSearchView(items, query);
-    const viewSessionID = ctx.viewSessionID;
-    if (viewSessionID) {
+    if (ctx.viewSessionID) {
       try {
-        await ctx.api.ui.updateView(viewSessionID, view);
+        await ctx.api.ui.updateView(ctx.viewSessionID, view);
         return { handled: true };
       } catch {
         return { handled: true, view };
@@ -683,6 +688,25 @@ async function onQuickSearchUIEvent(
   if (event.kind === "actionTriggered") {
     const actionID = event.actionID ?? "";
     const payload = isRecord(event.values) ? event.values : {};
+
+    if (actionID === "open-vault-window") {
+      await openWebViewCommand("open", {}, ctx as CommandContext);
+      return { handled: true };
+    }
+
+    if (actionID === "unlock-vault") {
+      await store.unlock(ctx, { actor: "com.mactool.ts.passvault/quick-search" });
+      await sync.onVaultUnlocked();
+      const items = await fetchQuickSearchItems("");
+      lastQuickSearchItems = items;
+      const view = buildQuickSearchView(items, "");
+      if (ctx.viewSessionID) {
+        await ctx.api.ui.updateView(ctx.viewSessionID, view).catch(() => undefined);
+      }
+      await ctx.api.ui.hud({ message: "密码库已解锁" });
+      return { handled: true, view };
+    }
+
     const itemID = event.itemID ?? asString(payload.itemID);
     const item = lastQuickSearchItems.find((entry) => String(entry.id) === itemID);
 
@@ -712,12 +736,22 @@ async function onQuickSearchUIEvent(
         await ctx.api.ui.hud({ message: "已取消复制口令" });
         return { handled: true };
       }
-      await deliverSecretViaDaemon(ctx, item, field);
-      await ctx.api.ui.hud({ message: `已复制「${item.title}」的${field}，30 秒后自动清除` });
+      const ttl = store.getPublicSettingsSync().clipboardTtlSeconds || CREDENTIAL_CLIPBOARD_TTL_SECONDS;
+      const secret = await store.resolveFieldSecret({ id_or_title: String(item.id), field });
+      await deliverSecretToDestination(
+        ctx as CommandContext,
+        store,
+        secret.value,
+        secret.title,
+        secret.field,
+        "clipboard",
+        ttl,
+        "com.mactool.ts.passvault/quick-search",
+      );
+      await ctx.api.ui.hud({ message: `已复制「${item.title}」的${field}，${ttl} 秒后自动清除` });
       return { handled: true };
     }
 
-    // open-url 等动作由宿主原生处理。
     return { handled: false };
   }
 
@@ -729,63 +763,371 @@ async function onQuickSearchUIEvent(
 // 命令表与插件定义
 // ---------------------------------------------------------------------------
 
-const forward = (suffix: string) => async (input: unknown) => forwardCommand(suffix, input);
+function normalizeItemUpdateParams(params: Record<string, unknown>): {
+  idOrTitle: string;
+  title?: string;
+  username?: string | null;
+  url?: string | null;
+  notes?: string | null;
+  tags?: string[];
+} {
+  let idOrTitle = asString(params.id_or_title ?? params.idOrTitle).trim();
+  const ref = asString(params.ref).trim();
+  if (!idOrTitle && ref) {
+    idOrTitle = parseResolveTarget({ ref }).idOrTitle;
+  }
+  if (!idOrTitle) throw new Error("缺少 id_or_title 或 ref 参数");
+
+  const out: {
+    idOrTitle: string;
+    title?: string;
+    username?: string | null;
+    url?: string | null;
+    notes?: string | null;
+    tags?: string[];
+  } = { idOrTitle };
+
+  if (typeof params.title === "string") out.title = params.title;
+  if ("username" in params) out.username = params.username === null ? null : asString(params.username);
+  if ("url" in params) out.url = params.url === null ? null : asString(params.url);
+  if ("notes" in params) out.notes = params.notes === null ? null : asString(params.notes);
+  if (Array.isArray(params.tags)) {
+    out.tags = params.tags.filter((t): t is string => typeof t === "string");
+  }
+  return out;
+}
 
 export const passvaultCommands: Record<string, (input: unknown, ctx: CommandContext) => Promise<unknown>> = {
-  [commandID("open")]: (input: unknown, ctx: CommandContext) => openWebViewCommand("open", input, ctx),
-  [commandID("settings")]: (input: unknown, ctx: CommandContext) => openWebViewCommand("settings", input, ctx),
+  [commandID("open")]: (input, ctx) => openWebViewCommand("open", input, ctx),
+  [commandID("settings")]: (input, ctx) => openWebViewCommand("settings", input, ctx),
   [commandID("quick-search")]: quickSearchCommand,
-  [commandID("status")]: statusCommand,
-  [commandID("resolve")]: resolveCommand,
-  [commandID("search")]: forward("search"),
-  [commandID("item-add")]: forward("item-add"),
-  [commandID("item-update")]: forward("item-update"),
-  [commandID("item-remove")]: forward("item-remove"),
-  [commandID("item-get")]: forward("item-get"),
-  [commandID("item-list")]: forward("item-list"),
-  [commandID("item-set-field")]: forward("item-set-field"),
-  [commandID("item-remove-field")]: forward("item-remove-field"),
-  [commandID("audit-tail")]: forward("audit-tail"),
-  [commandID("lock")]: forward("lock"),
-  [commandID("unlock")]: async (input: unknown, ctx: CommandContext) => {
+
+  [commandID("status")]: async () => getRuntime().store.getStatus(),
+
+  [commandID("vault-init")]: async (input, ctx) => {
     const params = asParams(input);
-    if (params.biometric === true) {
-      const auth = await ctx.api.auth.biometric("解锁密码库");
-      if (auth.authenticated === false) {
-        throw new Error("生物识别未通过，已取消解锁");
-      }
-    }
-    return forwardCommand("unlock", input);
+    const { store } = getRuntime();
+    return store.initVault(ctx, {
+      skipBiometric: params.skipBiometric === true,
+      actor: asString(params.caller) || "com.mactool.ts.passvault/ui",
+    });
   },
-  [commandID("pending-list")]: forward("pending-list"),
-  [commandID("approve-headless")]: forward("approve-headless"),
-  [commandID("sync-status")]: forward("sync-status"),
-  [commandID("sync-now")]: forward("sync-now"),
-  [commandID("sync-devices")]: forward("sync-devices"),
-  [commandID("sync-enable")]: forward("sync-enable"),
-  [commandID("sync-relay-update")]: forward("sync-relay-update"),
-  [commandID("sync-device-remove")]: forward("sync-device-remove"),
-  [commandID("sync-disable")]: forward("sync-disable"),
+
+  [commandID("vault-settings")]: async (input) => {
+    const params = asParams(input);
+    const { store } = getRuntime();
+    const patchKeys = [
+      "autoLockMinutes",
+      "clipboardTtlSeconds",
+      "requireBiometricOnUnlock",
+      "approvalCacheSeconds",
+      "headlessPassphrase",
+    ];
+    if (patchKeys.some((k) => k in params)) {
+      return store.updateSettings(
+        {
+          ...(typeof params.autoLockMinutes === "number" ? { autoLockMinutes: params.autoLockMinutes } : {}),
+          ...(typeof params.clipboardTtlSeconds === "number" ? { clipboardTtlSeconds: params.clipboardTtlSeconds } : {}),
+          ...(typeof params.requireBiometricOnUnlock === "boolean"
+            ? { requireBiometricOnUnlock: params.requireBiometricOnUnlock }
+            : {}),
+          ...(typeof params.approvalCacheSeconds === "number"
+            ? { approvalCacheSeconds: params.approvalCacheSeconds }
+            : {}),
+          ...("headlessPassphrase" in params
+            ? {
+                headlessPassphrase:
+                  params.headlessPassphrase === null ? null : asString(params.headlessPassphrase),
+              }
+            : {}),
+        },
+        asString(params.caller) || "com.mactool.ts.passvault/web",
+      );
+    }
+    return (await store.getStatus()).settings;
+  },
+
+  [commandID("vault-export")]: async (input) => {
+    const params = asParams(input);
+    const passphrase = asString(params.passphrase);
+    const filePath = asString(params.filePath ?? params.path);
+    if (!passphrase) throw new Error("请提供备份加密口令 passphrase");
+    if (!filePath) throw new Error("请指定导出文件路径 filePath");
+    return getRuntime().store.exportEncryptedBackup(
+      passphrase,
+      filePath,
+      asString(params.caller) || "com.mactool.ts.passvault/web",
+    );
+  },
+
+  [commandID("vault-import")]: async (input) => {
+    const params = asParams(input);
+    const passphrase = asString(params.passphrase);
+    const filePath = asString(params.filePath ?? params.path);
+    if (!passphrase) throw new Error("请提供备份解密口令 passphrase");
+    if (!filePath) throw new Error("请指定备份文件路径 filePath");
+    const policy = params.conflictPolicy === "overwrite" ? "overwrite" : "skip";
+    return getRuntime().store.importEncryptedBackup(
+      passphrase,
+      filePath,
+      policy,
+      asString(params.caller) || "com.mactool.ts.passvault/web",
+    );
+  },
+
+  [commandID("unlock")]: async (input, ctx) => {
+    const params = asParams(input);
+    const { store, sync } = getRuntime();
+    const status = await store.unlock(ctx, {
+      skipBiometric: params.skipBiometric === true,
+      actor: asString(params.caller) || "com.mactool.ts.passvault/ui",
+    });
+    await sync.onVaultUnlocked();
+    return status;
+  },
+
+  [commandID("lock")]: async (input) => {
+    const params = asParams(input);
+    const { store, sync } = getRuntime();
+    sync.onVaultLocked();
+    return store.lock(asString(params.caller) || "com.mactool.ts.passvault/ui");
+  },
+
+  [commandID("search")]: async (input) => {
+    const params = asParams(input);
+    const query = asString(params.query ?? params.value);
+    const limit = typeof params.limit === "number" ? params.limit : 20;
+    const rows = await getRuntime().store.searchItems(query, limit);
+    return sanitizeItemList(rows) as unknown as JsonValue;
+  },
+
+  [commandID("item-list")]: async (input) => {
+    const params = asParams(input);
+    const query = asString(params.query ?? params.value);
+    const limit = typeof params.limit === "number" ? params.limit : undefined;
+    const rows = await getRuntime().store.listItems(query, limit);
+    return sanitizeItemList(rows) as unknown as JsonValue;
+  },
+
+  [commandID("item-get")]: async (input) => {
+    const params = asParams(input);
+    const target = asString(params.id_or_title ?? params.idOrTitle ?? params.value);
+    if (!target) throw new Error("缺少 id_or_title 参数");
+    return sanitizeItemDetail(await getRuntime().store.getItem(target));
+  },
+
+  [commandID("item-add")]: async (input, ctx) => {
+    const params = asParams(input);
+    const fields = Array.isArray(params.fields)
+      ? params.fields.flatMap((f) => {
+          if (!isRecord(f) || typeof f.name !== "string" || typeof f.value !== "string") return [];
+          return [{ name: f.name, value: f.value, sensitive: f.sensitive !== false }];
+        })
+      : [];
+    const actor = asString(params.caller) || (ctx.commandID.includes("passvault") ? "com.mactool.ts.passvault" : "mcp");
+    return getRuntime().store.addItem(
+      {
+        title: asString(params.title),
+        username: "username" in params ? (params.username === null ? null : asString(params.username)) : undefined,
+        url: "url" in params ? (params.url === null ? null : asString(params.url)) : undefined,
+        notes: "notes" in params ? (params.notes === null ? null : asString(params.notes)) : undefined,
+        tags: Array.isArray(params.tags)
+          ? params.tags.filter((t): t is string => typeof t === "string")
+          : undefined,
+        password: typeof params.password === "string" ? params.password : undefined,
+        fields,
+      },
+      actor,
+    );
+  },
+
+  [commandID("item-update")]: async (input, ctx) => {
+    const params = asParams(input);
+    const normalized = normalizeItemUpdateParams(params);
+    const actor = asString(params.caller) || (ctx.commandID.includes("passvault") ? "com.mactool.ts.passvault" : "mcp");
+    return getRuntime().store.updateItem(normalized, actor);
+  },
+
+  [commandID("item-remove")]: async (input) => {
+    const params = asParams(input);
+    const target = asString(params.id_or_title ?? params.idOrTitle ?? params.value);
+    if (!target) throw new Error("缺少 id_or_title 参数");
+    return getRuntime().store.removeItem(target, asString(params.caller) || "com.mactool.ts.passvault/web");
+  },
+
+  [commandID("item-set-field")]: async (input) => {
+    const params = asParams(input);
+    const target = asString(params.id_or_title ?? params.idOrTitle);
+    const name = asString(params.name);
+    const value = typeof params.value === "string" ? params.value : "";
+    const sensitive = params.sensitive !== false;
+    return getRuntime().store.setField(
+      target,
+      name,
+      value,
+      sensitive,
+      asString(params.caller) || "com.mactool.ts.passvault/web",
+    );
+  },
+
+  [commandID("item-remove-field")]: async (input) => {
+    const params = asParams(input);
+    const target = asString(params.id_or_title ?? params.idOrTitle);
+    const name = asString(params.name);
+    return getRuntime().store.removeField(
+      target,
+      name,
+      asString(params.caller) || "com.mactool.ts.passvault/web",
+    );
+  },
+
+  [commandID("resolve")]: resolveCommand,
+
+  [commandID("pending-list")]: async () => getRuntime().store.listPendingHeadless(),
+
+  [commandID("approve-headless")]: async (input, ctx) => {
+    const params = asParams(input);
+    const requestId = asString(params.request_id ?? params.requestId);
+    const passphrase = asString(params.passphrase);
+    const { store } = getRuntime();
+    const entry = await store.approvePendingHeadless(
+      requestId,
+      passphrase,
+      asString(params.caller) || "com.mactool.ts.passvault/web",
+    );
+    const secret = await store.resolveFieldSecret({ ref: entry.ref });
+    const receipt = await deliverSecretToDestination(
+      ctx,
+      store,
+      secret.value,
+      secret.title,
+      secret.field,
+      entry.destination,
+      entry.ttl,
+      entry.caller,
+    );
+    return { approved: true, ...receipt };
+  },
+
+  [commandID("audit-tail")]: async (input) => {
+    const params = asParams(input);
+    const limit = typeof params.limit === "number" ? params.limit : 100;
+    return getRuntime().store.auditTail(limit);
+  },
+
+  [commandID("sync-status")]: async () => stripSecretKeys(await getRuntime().sync.getStatus()),
+
+  [commandID("sync-now")]: async () => getRuntime().sync.syncNow(),
+
+  [commandID("sync-devices")]: async () => getRuntime().sync.listDevices(),
+
+  [commandID("sync-enable")]: async (input, ctx) => {
+    const params = asParams(input);
+    return stripSecretKeys(
+      await getRuntime().sync.enableSync(
+        ctx,
+        {
+          device_name: asString(params.device_name ?? params.deviceName) || undefined,
+          relays: Array.isArray(params.relays) ? params.relays : undefined,
+          poll_secs: typeof params.poll_secs === "number" ? params.poll_secs : undefined,
+        },
+        { skipBiometric: params.skipBiometric === true },
+      ),
+    );
+  },
+
+  [commandID("sync-relay-update")]: async (input, ctx) => {
+    const params = asParams(input);
+    return stripSecretKeys(
+      await getRuntime().sync.updateRelay(ctx, params, {
+        skipBiometric: params.skipBiometric === true,
+      }),
+    );
+  },
+
+  [commandID("sync-device-remove")]: async (input, ctx) => {
+    const params = asParams(input);
+    return getRuntime().sync.removeDevice(
+      ctx,
+      asString(params.device_id ?? params.deviceId),
+      { skipBiometric: params.skipBiometric === true },
+    );
+  },
+
+  [commandID("sync-disable")]: async (input, ctx) => {
+    const params = asParams(input);
+    return stripSecretKeys(
+      await getRuntime().sync.disableSync(ctx, { skipBiometric: params.skipBiometric === true }),
+    );
+  },
+
+  [commandID("sync-code")]: async (input, ctx) => {
+    const params = asParams(input);
+    return getRuntime().sync.generatePairingCode(ctx, {
+      skipBiometric: params.skipBiometric === true,
+    });
+  },
+
+  [commandID("sync-join")]: async (input, ctx) => {
+    const params = asParams(input);
+    return stripSecretKeys(
+      await getRuntime().sync.joinWithPairingCode(
+        ctx,
+        {
+          code: asString(params.code),
+          device_name: asString(params.device_name ?? params.deviceName) || undefined,
+        },
+        { skipBiometric: params.skipBiometric === true },
+      ),
+    );
+  },
+
+  [commandID("legacy-probe")]: async (input) => {
+    const params = asParams(input);
+    return probeLegacySource({
+      socketPath: asString(params.socketPath) || undefined,
+      legacyDir: asString(params.legacyDir) || undefined,
+      prefixSuffix: asString(params.prefixSuffix) || undefined,
+    });
+  },
+
+  [commandID("migrate-legacy")]: async (input, ctx) => {
+    const params = asParams(input);
+    const { store, sync } = getRuntime();
+    return migrateFromLegacy(ctx, store, sync, {
+      socketPath: asString(params.socketPath) || undefined,
+      legacyDir: asString(params.legacyDir) || undefined,
+      prefixSuffix: asString(params.prefixSuffix) || undefined,
+      includeSecrets: params.includeSecrets !== false,
+      includeSyncRelays: params.includeSyncRelays !== false,
+      conflictPolicy: params.conflictPolicy === "overwrite" ? "overwrite" : "skip",
+      skipBiometric: params.skipBiometric === true,
+      deviceName: asString(params.device_name ?? params.deviceName) || undefined,
+    });
+  },
 };
 
 export default definePlugin({
   commands: passvaultCommands as never,
   mcpTools: {
-    passvault_status: (input: unknown, ctx: CommandContext) => statusCommand(input, ctx),
-    passvault_search: (input: unknown) => forwardCommand("search", input),
-    // MCP 安全边界：resolve 只返回投放回执（审批被拒 { delivered:false }），明文绝不回传。
-    passvault_resolve: (input: unknown, ctx: CommandContext) => resolveCommand(input, ctx),
-    passvault_item_list: (input: unknown) => forwardCommand("item-list", input),
-    passvault_audit_tail: (input: unknown) => forwardCommand("audit-tail", input),
+    passvault_status: async () => getRuntime().store.getStatus(),
+    passvault_search: (input, ctx) => passvaultCommands[commandID("search")](input, ctx),
+    passvault_resolve: (input, ctx) => resolveCommand(input, ctx),
+    passvault_item_list: (input, ctx) => passvaultCommands[commandID("item-list")](input, ctx),
+    passvault_audit_tail: (input, ctx) => passvaultCommands[commandID("audit-tail")](input, ctx),
+    passvault_add_item: (input, ctx) => passvaultCommands[commandID("item-add")](input, ctx),
+    passvault_update_item: (input, ctx) => passvaultCommands[commandID("item-update")](input, ctx),
   },
   async onUIEvent(event, ctx) {
     return onQuickSearchUIEvent(event as never, ctx as never);
   },
   async deactivate() {
-    // 释放守护进程连接；单例清空以便同进程 reload 后按最新环境变量重连。
-    sharedClient?.close();
-    sharedClient = undefined;
+    await cleanupAllTempFiles();
+    if (sharedRuntime) {
+      await sharedRuntime.sync.dispose();
+      await sharedRuntime.store.dispose();
+      sharedRuntime = undefined;
+    }
     lastQuickSearchItems = [];
-    lastQuickSearchQuery = "";
   },
 });

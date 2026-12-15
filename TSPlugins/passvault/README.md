@@ -1,152 +1,52 @@
-# 密码库（TypeScript 插件）
+# 密码库（纯 TypeScript 独立插件）
 
-`com.mactool.ts.passvault`：PassVault 的 100% TypeScript `extensionHost` 插件。它替代
-原「109 MB 静态库绑定 + SwiftUI 外壳」，但**不碰加密内核**：SQLCipher 保险库、
-钥匙串 DEK 与多设备端到端同步仍由现有 Rust 守护进程（`pwb` / `pwbd.sock`，存量
-Swift 插件进程兼任或独立 `pwb-rust daemon`）承载。本插件只是通过 pv-ipc 协议
-（Unix Domain Socket 上每行一个 JSON：`{"id":N,"method":"...","params":{...}}` →
-`{"id":N,"ok":bool,"result":...,"error":...}`）驱动它的薄外壳。
+`com.mactool.ts.passvault`：100% 纯 TypeScript `extensionHost` 独立加密密码库插件，**零外部守护进程 / 二进制依赖**（不依赖 `pwbd.sock` 或 Rust `pwb-rust`），完全基于 Node.js 内置密码学（`node:crypto`）、MacTool 宿主能力（macOS Keychain `secrets.*` + `auth.biometric` Touch ID + 宿主审批 + 隐秘剪贴板 + `ui.dialog.*` + `ui.list` + 托管 WebView）构建，同时完整保留 **多设备端到端加密同步（`fs` 文件夹 + `S3` 兼容对象存储双写）** 与 **旧版 `com.mactool.feature.passvault` 一键无损迁移**。
 
-存量插件 `Plugins/PassVault/**`（Swift/Rust）保持原样兼容，本目录不修改任何
-范围外文件。
-
-## 架构与数据流
+## 架构与安全设计
 
 ```
-Command Palette / 托管 WebView / MCP 网关
-        │
-MacTool 宿主（原生 UI、审批浮窗、统一 MCP 网关、热键）
-        │  Content-Length JSON-RPC（能力以 pluginToken 隔离）
-共享 Node Extension Host
-        │
-  TSPlugins/passvault/dist/index.mjs ──PvIpcClient──▶ pwbd.sock ──▶ Rust 内核
-        │  ui.list 快速搜索 / ui.approval.request / clipboard.write(concealed)
-  dist/web（托管 WKWebView 四页签）
+Command Palette (Option+Shift+P) / 托管 WebView (Option+Command+P) / MCP 网关
+                                │
+        MacTool 宿主（原生 UI、审批浮窗、Keychain、Touch ID、统一 MCP 网关）
+                                │  Content-Length JSON-RPC（pluginToken 隔离）
+                        共享 Node Extension Host
+                                │
+                    TSPlugins/passvault/dist/index.mjs
+       ├── vaultCrypto.ts     (AES-256-GCM / HKDF-SHA256 / scrypt / zeroBuffer)
+       ├── vaultStore.ts      (vault.enc.json + audit.jsonl + settings.json + 自动锁定)
+       ├── syncEngine.ts      (fs 文件夹 + S3 双写 / PVTS1 配对码 / 设备撤销)
+       ├── s3Client.ts        (纯 TS AWS SigV4：支持 path-style & virtual-host-style)
+       └── legacyMigration.ts (按需从 pwbd.sock + sync.json 迁移并自动隔离 ts-v1 前缀)
 ```
 
-## 命令
+### 密钥与数据隔离
+- **主密钥（DEK）**：32 字节随机密钥仅通过 `ctx.api.secrets.set/get` 保存在宿主管理的 macOS Keychain（`com.mactool.plugin.secret.com.mactool.ts.passvault` / `vault.dek`），`vault.enc.json` 与 `sync.enc.json` 磁盘仅保存 AES-256-GCM 密文（目录 `0700`，文件 `0600`）。
+- **锁定态**：锁定或插件停用时立即 `zeroBuffer(dek)` 清零内存密钥与无头审批队列，拒绝一切读取与同步操作。
+- **零明文泄漏**：`search` / `item-list` / `item-get` / `audit-tail` 与 WebView DOM 永远不含字段值；`resolve` 经宿主审批后仅写入 `concealed: true` 剪贴板（默认 30 秒 TTL）或 `0600` 临时文件（到期自动 `unlink`），只返回投放回执 `{ delivered: true, ... }`。
 
-清单共 25 条命令（前缀 `com.mactool.ts.passvault.`，连字符书写；转发到 pv-ipc
-时自动还原为下划线方法名）：
+## 多设备端到端加密同步
 
-| 命令 | 模式 | 说明 |
-| --- | --- | --- |
-| `open` | view | 打开托管 WebView 主界面（`Option+Command+P`） |
-| `quick-search` | view | 命令面板快速搜索（`Option+Shift+P`），渲染 `ui.list` 元数据列表 |
-| `status` / `search` / `item-list` / `item-get` / `audit-tail` / `pending-list` / `sync-status` / `sync-devices` | noView | 只读查询，透传守护进程响应 |
-| `resolve` | noView | 凭据披露唯一路径：批准后由守护进程投放剪贴板/文件，只回执不回明文 |
-| `item-add` / `item-update` / `item-remove` / `item-set-field` / `item-remove-field` | noView | 条目与字段维护 |
-| `lock` / `unlock` | noView | 锁定/解锁（解锁可带 `biometric: true` 先过宿主生物识别） |
-| `approve-headless` | noView | 用确认口令批准无头披露请求 |
-| `sync-now` / `sync-enable` / `sync-relay-update` / `sync-device-remove` / `sync-disable` | noView | 多设备同步管理 |
-| `settings` | noView | 打开 WebView 并切到「设置」页签 |
+- **fs 中继**：iCloud Drive / Syncthing / 本地共享文件夹（原子写 + 重命名），可在 WebView 中一键呼出原生文件夹选择框。
+- **S3 兼容中继**：内置零依赖纯 TS AWS Signature Version 4 客户端，支持 SevenCow/Qiniu Kodo、Cloudflare R2、MinIO、阿里云 OSS（`virtual_host_style` 开关）。
+- **双写备份与故障降级**：支持主/副最多 2 个中继同时写入；单中继离线时降级继续并上报 `relay_lag_objects` / `relay_degraded`，恢复后自动回填对账。
+- **多设备入网与撤销**：Touch ID 确认生成 `PVTS1.` 配对码；新设备可直接通过配对码拉取加密元数据与快照加入网格；支持设备指纹核对与撤销。
 
-视图：`vault`（webview，`index.html`，标准窗 980×680，不可钉位）。
+## 从旧版 `com.mactool.feature.passvault` 迁移
 
-## 快速搜索与凭据安全
+1. 暂时保持旧版插件启用且已解锁；
+2. 打开新版「密码库（TS）」点击 **「从旧版密码库迁移」**（首次引导页与「设置」页均有入口）；
+3. 勾选「同时迁移同步中继配置」：插件会通过旧版 `resolve(destination:"file")` 在本地进程内安全读取每条密文字段并立即删除临时文件，**同步配置自动为 `fs.path` 与 `s3.prefix` 追加 `/ts-v1` 隔离前缀**，绝不污染旧版数据或同步对象；
+4. 确认新版条目与同步均正常运行后，即可在 MacTool 插件管理页关闭旧版插件，彻底独立运行。
 
-- `quick-search` 只拉取 `item_list`/`search` **元数据**并构造 `ui.list`：
-  标题、用户名、URL、tags 徽标与 Markdown 元数据预览。列表与详情预览**绝不
-  含任何字段值**；`search`/`item-list` 的回传在 TS 侧还会逐条剥离秘密样式键
-  （`password`/`secret`/`token`/…）并只保留元数据字段。
-- `searchChanged` 事件实时重新拉取过滤并 `ui.view.update`；守护进程中途不可达
-  时回退到本地缓存过滤，视图不崩。
-- 选择「复制口令」先弹宿主非激活审批浮窗（`ui.approval.request`，120 秒），
-  拒绝时只弹 HUD 提示且**不调用守护进程**；批准后以
-  `resolve {ref: "pv://<id>#<字段>", destination: "clipboard", ttl: 30}`
-  让守护进程投放剪贴板，TS 侧只收到回执。若个别守护进程实现把明文回传给 TS，
-  兜底路径会立刻以 `clipboard.write {concealed: true, ttlSeconds: 30}` 写入
-  并把明文从一切回执剥离。
-- `resolve` 命令的交互模式（`approval: "popup"` 或 `interactive: true`）同样
-  先经宿主审批，拒绝返回 `{ "delivered": false, "reason": "rejected" }`；
-  无头模式（`headless: true` / `approval: "headless"`）不弹宿主审批，直接走
-  守护进程的 `pending_list` + `approve_headless` 流程。TS 自创旗标转发前剥离。
+## 命令与 MCP 工具
 
-## 守护进程连接（PvIpcClient）
+- **热键**：`Option+Command+P` 打开主界面；`Option+Shift+P` 唤出命令面板快速搜索（可在 MacTool 设置中自定义覆盖）。
+- **MCP 工具（共 7 个）**：`passvault_status`、`passvault_search`、`passvault_resolve`、`passvault_item_list`、`passvault_audit_tail`、`passvault_add_item`、`passvault_update_item`。
 
-零外部依赖的 `node:net` 客户端，实现完整 pv-ipc 换行 JSON（顺序 ID、多路复用、
-逐行缓冲、超时、错误原文透传）。socket 按优先级探测：
-
-1. 环境变量 `MACTOOL_PASSVAULT_SOCKET`；
-2. `~/Library/Application Support/MacTool-Data/plugins/com.mactool.feature.passvault/pwbd.sock`
-   （仅当路径 ≤100 字节，macOS `sun_path` 上限口径与 Swift 侧 `PassVaultPaths` 一致）；
-3. `~/Library/Application Support/passvault/pwbd.sock`（旧版短路径）。
-
-守护进程未运行时所有命令返回清晰可读的引导错误（说明先打开原密码库插件并解锁，
-或设置 `MACTOOL_PASSVAULT_SOCKET`），Extension Host 不会崩溃；`open` /
-`quick-search` 在守护进程不可达时仍能打开窗口并渲染错误视图。
-
-前提：MacTool 运行中、原密码库插件已激活并解锁（或独立的 `pwb-rust daemon`
-在监听），否则保险库数据面不可用——本插件不持有 DEK，也不做任何加解密。
-
-## WebView 主界面（`web/`）
-
-四页签经 `@mactool/sdk/web` 宿主桥（`window.mactool.invoke`）调用后端命令：
-
-- **保险库**：搜索、条目列表、详情字段元数据、复制字段（审批后投放）、
-  新增/编辑条目、字段设置/删除、锁定/解锁按钮；
-- **审计**：`audit_tail` 日志表；
-- **同步**：同步状态、立即同步、设备列表与撤销、停用同步；
-- **设置**：socket 路径说明、守护进程状态探测（`status` + 可选 `pwb` CLI
-  探测）、统一 MCP 网关配置指引。
-
-顶部待批准横幅每 5 秒轮询 `pending_list`，可就地输确认口令
-`approve-headless`。普通浏览器打开时是降级静态页（无宿主桥接）。
-
-## MCP 工具（统一网关）
-
-清单声明 5 个工具，全部只返回元数据或投放回执，**明文口令绝不进入 MCP 输出**：
-
-| 工具 | 命令 |
-| --- | --- |
-| `passvault_status` | `status` |
-| `passvault_search` | `search` |
-| `passvault_resolve` | `resolve`（只回 `delivered` 回执；拒绝回 `delivered:false`） |
-| `passvault_item_list` | `item-list` |
-| `passvault_audit_tail` | `audit-tail` |
-
-特意不暴露 `item-get`、条目写入与同步管理给 MCP（仍走存量
-`pwb` MCP 服务，见 `Plugins/PassVault/AGENT-GUIDE.md`）。
-
-## 构建、测试与打包验证
+## 构建与测试
 
 ```bash
-# 仓库根目录先构建 SDK（本插件以 file: 依赖引用其 dist 类型）
 cd SDK/TypeScript/sdk && npm install --no-package-lock && npm run build
-
-cd TSPlugins/passvault
-npm install --no-package-lock
+cd TSPlugins/passvault && npm install --no-package-lock
 npm run typecheck && npm run build && npm test
 ```
-
-`npm run build` 产出 `dist/index.mjs`（esbuild）与 `dist/web/index.html`
-（vite，`root: "web"`、`base: "./"`、`outDir: "../dist/web"`）。
-`npm test` 跑 `node --test test/*.test.mjs`，覆盖：
-
-- `PvIpcClient` 单测（连字符→下划线路由、顺序 ID、错误透传、socket 缺失降级、
-  超时、候选路径优先级）；
-- 全部核心命令的转发/透传、秘密剥离、`quick-search` 的 `InteractiveUIView`
-  与 `onUIEvent`（搜索过滤、复制口令审批批准/拒绝、复制用户名）、
-  `resolve` 审批批准/拒绝/无头三条路径；
-- 真实 `Runtime/ExtensionHost/dist/host.mjs` 端到端加载测试（未构建宿主时跳过）；
-- 真实 `pwb-rust` 集成测试（仅当 `Plugins/PassVault/Lib/pwb-rust` 存在时运行：
-  `/tmp` 隔离临时库 → daemon → `status`/`item_add`/`item_list`/`search`/
-  `audit_tail`/`lock` → 杀停并清理；不存在时跳过）。
-
-清单校验/打包（需先构建 `MacToolPluginTool`，见仓库根 `Scripts/verify-ts-plugin-platform.sh`
-的 DerivedData 约定）：
-
-```bash
-MacToolPluginTool validate TSPlugins/passvault
-MacToolPluginTool package <无 node_modules 的暂存副本> <输出目录>
-MacToolPluginTool verify <输出目录>   # integrity.json 应声明 noarch
-```
-
-## 能力声明
-
-清单只声明插件实际需要的标准能力（均为点分 kebab-case）：
-`clipboard.write`、`ui.hud`、`ui.toast`、`ui.view.render`、`ui.view.update`、
-`ui.webview.open`、`ui.webview.post-message`、`ui.webview.close`、
-`ui.approval.request`、`auth.biometric`、`storage.kv.get`、`storage.kv.set`，
-以及 `process.exec`（destinations 白名单 `pwb`、`pwb-rust`，仅用于
-`status`/`settings` 入参 `probePwb: true` 时的 CLI 探测）。

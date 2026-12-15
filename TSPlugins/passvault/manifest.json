@@ -38,29 +38,41 @@
     "onCommand:com.mactool.ts.passvault.sync-relay-update",
     "onCommand:com.mactool.ts.passvault.sync-device-remove",
     "onCommand:com.mactool.ts.passvault.sync-disable",
+    "onCommand:com.mactool.ts.passvault.sync-code",
+    "onCommand:com.mactool.ts.passvault.sync-join",
+    "onCommand:com.mactool.ts.passvault.vault-init",
+    "onCommand:com.mactool.ts.passvault.vault-settings",
+    "onCommand:com.mactool.ts.passvault.vault-export",
+    "onCommand:com.mactool.ts.passvault.vault-import",
+    "onCommand:com.mactool.ts.passvault.legacy-probe",
+    "onCommand:com.mactool.ts.passvault.migrate-legacy",
     "onCommand:com.mactool.ts.passvault.settings"
   ],
   "capabilities": [
     { "id": "clipboard.write", "purpose": "将已审批的凭据以隐秘模式投放系统剪贴板" },
     { "id": "ui.hud", "purpose": "显示复制完成、拒绝审批与锁定等提示" },
-    { "id": "ui.toast", "purpose": "守护进程不可用时显示通知提示" },
+    { "id": "ui.toast", "purpose": "重要操作或错误发生时显示通知提示" },
     { "id": "ui.view.render", "purpose": "在命令面板渲染密码库快速搜索列表" },
     { "id": "ui.view.update", "purpose": "快速搜索时实时更新列表视图" },
     { "id": "ui.webview.open", "purpose": "打开密码库托管 WebView 主界面" },
     { "id": "ui.webview.post-message", "purpose": "向密码库 WebView 推送初始状态与页签" },
     { "id": "ui.webview.close", "purpose": "关闭密码库 WebView 窗口" },
     { "id": "ui.approval.request", "purpose": "凭据披露前请求用户审批" },
-    { "id": "auth.biometric", "purpose": "解锁保险库时可选的生物识别确认" },
+    { "id": "ui.dialog.open-file", "purpose": "选择 fs 同步文件夹或加密备份文件" },
+    { "id": "ui.dialog.save-file", "purpose": "选择加密备份导出目标文件位置" },
+    { "id": "secrets.get", "purpose": "从系统钥匙串读取隔离存储的密码库主密钥（DEK）" },
+    { "id": "secrets.set", "purpose": "将密码库主密钥（DEK）写入系统钥匙串隔离存储" },
+    { "id": "secrets.delete", "purpose": "清理或重置本插件在钥匙串中保存的密钥" },
+    { "id": "auth.biometric", "purpose": "解锁密码库及更改同步/密钥配置前进行 Touch ID 身份验证" },
     { "id": "storage.kv.get", "purpose": "读取快速搜索的上次查询词" },
-    { "id": "storage.kv.set", "purpose": "保存快速搜索的查询词以便下次唤出" },
-    { "id": "process.exec", "purpose": "调用本机 pwb CLI 探测或初始化保险库", "destinations": ["pwb", "pwb-rust"] }
+    { "id": "storage.kv.set", "purpose": "保存快速搜索的查询词以便下次唤出" }
   ],
   "contributions": {
     "commands": [
       {
         "id": "com.mactool.ts.passvault.open",
         "title": "打开密码库",
-        "subtitle": "打开托管 WebView 主界面",
+        "subtitle": "打开纯 TS 独立密码库托管 WebView 主界面",
         "keywords": ["passvault", "vault", "password", "保险库", "密码"],
         "mode": "view",
         "inputSchema": { "type": "object", "additionalProperties": true },
@@ -80,12 +92,52 @@
       {
         "id": "com.mactool.ts.passvault.status",
         "title": "保险库状态",
-        "subtitle": "查询守护进程与保险库锁定状态",
+        "subtitle": "查询纯 TS 加密密码库建库与锁定状态",
         "keywords": ["passvault", "status"],
         "mode": "noView",
         "inputSchema": { "type": "object", "additionalProperties": true },
         "outputSchema": { "type": "object", "additionalProperties": true },
         "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.passvault.vault-init",
+        "title": "初始化密码库",
+        "subtitle": "创建全新 AES-256-GCM 独立加密密码库并将 DEK 存入钥匙串",
+        "keywords": ["passvault", "init", "初始化", "建库"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.vault-settings",
+        "title": "安全与锁定偏好",
+        "subtitle": "读取或更新自动锁定、剪贴板自动清除与无头口令配置",
+        "keywords": ["passvault", "preferences", "autoLock"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.vault-export",
+        "title": "导出加密备份",
+        "subtitle": "使用 scrypt 口令将密码库加密导出为 0600 备份文件",
+        "keywords": ["passvault", "export", "backup", "备份"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.vault-import",
+        "title": "导入加密备份",
+        "subtitle": "使用口令解密并合并加密备份文件到当前密码库",
+        "keywords": ["passvault", "import", "backup", "恢复"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
       },
       {
         "id": "com.mactool.ts.passvault.search",
@@ -100,7 +152,7 @@
       {
         "id": "com.mactool.ts.passvault.resolve",
         "title": "读取凭据",
-        "subtitle": "经审批后把凭据投放剪贴板或文件（不回传明文）",
+        "subtitle": "经审批后把凭据投放隐秘剪贴板或 0600 临时文件（绝不回传明文）",
         "keywords": ["passvault", "resolve", "secret", "clipboard"],
         "mode": "noView",
         "inputSchema": { "type": "object", "additionalProperties": true },
@@ -110,7 +162,7 @@
       {
         "id": "com.mactool.ts.passvault.item-add",
         "title": "新增条目",
-        "subtitle": "向保险库新增条目",
+        "subtitle": "向密码库新增条目",
         "keywords": ["passvault", "item-add", "新增"],
         "mode": "noView",
         "inputSchema": { "type": "object", "additionalProperties": true },
@@ -130,7 +182,7 @@
       {
         "id": "com.mactool.ts.passvault.item-remove",
         "title": "删除条目",
-        "subtitle": "从保险库删除条目",
+        "subtitle": "从密码库删除条目（含同步墓碑记录）",
         "keywords": ["passvault", "item-remove", "删除"],
         "mode": "noView",
         "inputSchema": { "type": "object", "additionalProperties": true },
@@ -180,7 +232,7 @@
       {
         "id": "com.mactool.ts.passvault.audit-tail",
         "title": "审计日志",
-        "subtitle": "读取最近的保险库审计日志",
+        "subtitle": "读取最近的密码库审计日志",
         "keywords": ["passvault", "audit", "审计"],
         "mode": "noView",
         "inputSchema": { "type": "object", "additionalProperties": true },
@@ -190,7 +242,7 @@
       {
         "id": "com.mactool.ts.passvault.lock",
         "title": "锁定保险库",
-        "subtitle": "锁定保险库",
+        "subtitle": "清零内存密钥并锁定密码库",
         "keywords": ["passvault", "lock", "锁定"],
         "mode": "noView",
         "inputSchema": { "type": "object", "additionalProperties": true },
@@ -200,7 +252,7 @@
       {
         "id": "com.mactool.ts.passvault.unlock",
         "title": "解锁保险库",
-        "subtitle": "解锁保险库（守护进程侧弹 Touch ID）",
+        "subtitle": "通过 Touch ID 鉴权后从系统钥匙串读取 DEK 解锁密码库",
         "keywords": ["passvault", "unlock", "解锁"],
         "mode": "noView",
         "inputSchema": { "type": "object", "additionalProperties": true },
@@ -230,7 +282,7 @@
       {
         "id": "com.mactool.ts.passvault.sync-status",
         "title": "同步状态",
-        "subtitle": "查询多设备同步状态",
+        "subtitle": "查询多设备同步状态与中继延迟信息",
         "keywords": ["passvault", "sync-status", "同步"],
         "mode": "noView",
         "inputSchema": { "type": "object", "additionalProperties": true },
@@ -240,7 +292,7 @@
       {
         "id": "com.mactool.ts.passvault.sync-now",
         "title": "立即同步",
-        "subtitle": "立即执行一轮多设备同步",
+        "subtitle": "立即执行一轮多设备 E2EE 同步与对账",
         "keywords": ["passvault", "sync-now", "同步"],
         "mode": "noView",
         "inputSchema": { "type": "object", "additionalProperties": true },
@@ -250,7 +302,7 @@
       {
         "id": "com.mactool.ts.passvault.sync-devices",
         "title": "同步设备列表",
-        "subtitle": "列出同步网格中的设备",
+        "subtitle": "列出同步网格中的设备与指纹",
         "keywords": ["passvault", "sync-devices", "设备"],
         "mode": "noView",
         "inputSchema": { "type": "object", "additionalProperties": true },
@@ -260,7 +312,7 @@
       {
         "id": "com.mactool.ts.passvault.sync-enable",
         "title": "启用同步",
-        "subtitle": "启用多设备同步",
+        "subtitle": "启用 fs/S3 多设备端到端加密同步",
         "keywords": ["passvault", "sync-enable", "同步"],
         "mode": "noView",
         "inputSchema": { "type": "object", "additionalProperties": true },
@@ -290,8 +342,48 @@
       {
         "id": "com.mactool.ts.passvault.sync-disable",
         "title": "停用同步",
-        "subtitle": "停用多设备同步",
+        "subtitle": "停用本机多设备同步",
         "keywords": ["passvault", "sync-disable", "同步"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.sync-code",
+        "title": "生成配对码",
+        "subtitle": "Touch ID 确认后生成用于新设备入网的 PVTS1 配对码",
+        "keywords": ["passvault", "sync-code", "配对码"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.sync-join",
+        "title": "配对码入网",
+        "subtitle": "使用 PVTS1 配对码初始化并同步加入已有设备网格",
+        "keywords": ["passvault", "sync-join", "加入", "配对"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "remoteMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.legacy-probe",
+        "title": "探测旧版密码库",
+        "subtitle": "检测旧版 com.mactool.feature.passvault 数据、同步配置与解锁状态",
+        "keywords": ["passvault", "legacy", "migrate", "迁移"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.passvault.migrate-legacy",
+        "title": "迁移旧版密码库",
+        "subtitle": "从已解锁的旧版密码库一次性无损迁入条目与同步中继配置",
+        "keywords": ["passvault", "legacy", "migrate", "迁移"],
         "mode": "noView",
         "inputSchema": { "type": "object", "additionalProperties": true },
         "outputSchema": { "type": "object", "additionalProperties": true },
@@ -325,7 +417,7 @@
     "mcpTools": [
       {
         "name": "passvault_status",
-        "description": "查询保险库守护进程状态（只返回元数据，不含任何口令明文）。",
+        "description": "查询纯 TS 密码库建库与锁定状态（只返回元数据，不含任何口令明文）。",
         "command": "com.mactool.ts.passvault.status",
         "inputSchema": { "type": "object", "additionalProperties": true }
       },
@@ -337,7 +429,7 @@
       },
       {
         "name": "passvault_resolve",
-        "description": "该工具不返回明文口令：仅在经宿主审批后把凭据投放系统剪贴板（隐秘模式、自动清除）并返回投放回执；审批被拒返回 delivered=false。无头模式下只返回待批准回执。",
+        "description": "该工具不返回明文口令：仅在经宿主审批后把凭据投放系统剪贴板（隐秘模式、自动清除）或 0600 临时文件并返回投放回执；审批被拒返回 delivered=false。",
         "command": "com.mactool.ts.passvault.resolve",
         "inputSchema": { "type": "object", "additionalProperties": true }
       },
@@ -352,6 +444,42 @@
         "description": "读取最近的审计日志行（时间/操作者/动作/对象/详情，不含凭据值）。",
         "command": "com.mactool.ts.passvault.audit-tail",
         "inputSchema": { "type": "object", "additionalProperties": true }
+      },
+      {
+        "name": "passvault_add_item",
+        "description": "向密码库新增条目（标题唯一且不区分大小写；只返回 {id, uid, title}，不回显口令）。",
+        "command": "com.mactool.ts.passvault.item-add",
+        "inputSchema": {
+          "type": "object",
+          "required": ["title"],
+          "properties": {
+            "title": { "type": "string" },
+            "username": { "type": "string" },
+            "url": { "type": "string" },
+            "notes": { "type": "string" },
+            "tags": { "type": "array", "items": { "type": "string" } },
+            "password": { "type": "string" }
+          },
+          "additionalProperties": true
+        }
+      },
+      {
+        "name": "passvault_update_item",
+        "description": "局部更新已有条目的非秘密元数据（支持 ref 或 id_or_title 定位；不改口令字段）。",
+        "command": "com.mactool.ts.passvault.item-update",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "ref": { "type": "string" },
+            "id_or_title": { "type": "string" },
+            "title": { "type": "string" },
+            "username": { "type": "string" },
+            "url": { "type": "string" },
+            "notes": { "type": "string" },
+            "tags": { "type": "array", "items": { "type": "string" } }
+          },
+          "additionalProperties": true
+        }
       }
     ]
   }
