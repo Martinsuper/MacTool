@@ -1,0 +1,358 @@
+{
+  "manifestVersion": 1,
+  "id": "com.mactool.ts.passvault",
+  "name": "密码库（TS）",
+  "version": "1.0.0",
+  "hostAPI": ">=1.0.0 <2.0.0",
+  "execution": {
+    "mode": "extensionHost",
+    "entry": "dist/index.mjs",
+    "webviewRoot": "dist/web"
+  },
+  "platform": {
+    "os": "macos",
+    "minimumVersion": "14.0"
+  },
+  "activation": [
+    "onCommand:com.mactool.ts.passvault.open",
+    "onCommand:com.mactool.ts.passvault.quick-search",
+    "onCommand:com.mactool.ts.passvault.status",
+    "onCommand:com.mactool.ts.passvault.search",
+    "onCommand:com.mactool.ts.passvault.resolve",
+    "onCommand:com.mactool.ts.passvault.item-add",
+    "onCommand:com.mactool.ts.passvault.item-update",
+    "onCommand:com.mactool.ts.passvault.item-remove",
+    "onCommand:com.mactool.ts.passvault.item-get",
+    "onCommand:com.mactool.ts.passvault.item-list",
+    "onCommand:com.mactool.ts.passvault.item-set-field",
+    "onCommand:com.mactool.ts.passvault.item-remove-field",
+    "onCommand:com.mactool.ts.passvault.audit-tail",
+    "onCommand:com.mactool.ts.passvault.lock",
+    "onCommand:com.mactool.ts.passvault.unlock",
+    "onCommand:com.mactool.ts.passvault.pending-list",
+    "onCommand:com.mactool.ts.passvault.approve-headless",
+    "onCommand:com.mactool.ts.passvault.sync-status",
+    "onCommand:com.mactool.ts.passvault.sync-now",
+    "onCommand:com.mactool.ts.passvault.sync-devices",
+    "onCommand:com.mactool.ts.passvault.sync-enable",
+    "onCommand:com.mactool.ts.passvault.sync-relay-update",
+    "onCommand:com.mactool.ts.passvault.sync-device-remove",
+    "onCommand:com.mactool.ts.passvault.sync-disable",
+    "onCommand:com.mactool.ts.passvault.settings"
+  ],
+  "capabilities": [
+    { "id": "clipboard.write", "purpose": "将已审批的凭据以隐秘模式投放系统剪贴板" },
+    { "id": "ui.hud", "purpose": "显示复制完成、拒绝审批与锁定等提示" },
+    { "id": "ui.toast", "purpose": "守护进程不可用时显示通知提示" },
+    { "id": "ui.view.render", "purpose": "在命令面板渲染密码库快速搜索列表" },
+    { "id": "ui.view.update", "purpose": "快速搜索时实时更新列表视图" },
+    { "id": "ui.webview.open", "purpose": "打开密码库托管 WebView 主界面" },
+    { "id": "ui.webview.post-message", "purpose": "向密码库 WebView 推送初始状态与页签" },
+    { "id": "ui.webview.close", "purpose": "关闭密码库 WebView 窗口" },
+    { "id": "ui.approval.request", "purpose": "凭据披露前请求用户审批" },
+    { "id": "auth.biometric", "purpose": "解锁保险库时可选的生物识别确认" },
+    { "id": "storage.kv.get", "purpose": "读取快速搜索的上次查询词" },
+    { "id": "storage.kv.set", "purpose": "保存快速搜索的查询词以便下次唤出" },
+    { "id": "process.exec", "purpose": "调用本机 pwb CLI 探测或初始化保险库", "destinations": ["pwb", "pwb-rust"] }
+  ],
+  "contributions": {
+    "commands": [
+      {
+        "id": "com.mactool.ts.passvault.open",
+        "title": "打开密码库",
+        "subtitle": "打开托管 WebView 主界面",
+        "keywords": ["passvault", "vault", "password", "保险库", "密码"],
+        "mode": "view",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.quick-search",
+        "title": "快速搜索密码",
+        "subtitle": "在命令面板即时搜索条目并复制凭据",
+        "keywords": ["passvault", "search", "quick", "搜索", "密码"],
+        "mode": "view",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.status",
+        "title": "保险库状态",
+        "subtitle": "查询守护进程与保险库锁定状态",
+        "keywords": ["passvault", "status"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.passvault.search",
+        "title": "搜索条目",
+        "subtitle": "按关键词搜索条目元数据",
+        "keywords": ["passvault", "search"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "array", "items": { "type": "object" } },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.passvault.resolve",
+        "title": "读取凭据",
+        "subtitle": "经审批后把凭据投放剪贴板或文件（不回传明文）",
+        "keywords": ["passvault", "resolve", "secret", "clipboard"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.item-add",
+        "title": "新增条目",
+        "subtitle": "向保险库新增条目",
+        "keywords": ["passvault", "item-add", "新增"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.item-update",
+        "title": "修改条目",
+        "subtitle": "修改条目元数据",
+        "keywords": ["passvault", "item-update", "修改"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.item-remove",
+        "title": "删除条目",
+        "subtitle": "从保险库删除条目",
+        "keywords": ["passvault", "item-remove", "删除"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.item-get",
+        "title": "读取条目详情",
+        "subtitle": "读取条目元数据与字段名（不含字段值）",
+        "keywords": ["passvault", "item-get", "详情"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.passvault.item-list",
+        "title": "条目列表",
+        "subtitle": "列出条目元数据",
+        "keywords": ["passvault", "item-list", "列表"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "array", "items": { "type": "object" } },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.passvault.item-set-field",
+        "title": "设置字段",
+        "subtitle": "新增或覆盖条目字段值",
+        "keywords": ["passvault", "item-set-field", "字段"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.item-remove-field",
+        "title": "删除字段",
+        "subtitle": "删除条目中的一个字段",
+        "keywords": ["passvault", "item-remove-field", "字段"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.audit-tail",
+        "title": "审计日志",
+        "subtitle": "读取最近的保险库审计日志",
+        "keywords": ["passvault", "audit", "审计"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "array", "items": { "type": "object" } },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.passvault.lock",
+        "title": "锁定保险库",
+        "subtitle": "锁定保险库",
+        "keywords": ["passvault", "lock", "锁定"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.unlock",
+        "title": "解锁保险库",
+        "subtitle": "解锁保险库（守护进程侧弹 Touch ID）",
+        "keywords": ["passvault", "unlock", "解锁"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.pending-list",
+        "title": "待批准列表",
+        "subtitle": "列出待批准的无头披露请求",
+        "keywords": ["passvault", "pending", "待批准"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.passvault.approve-headless",
+        "title": "远程批准",
+        "subtitle": "用确认口令批准一条待确认请求",
+        "keywords": ["passvault", "approve", "批准"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.sync-status",
+        "title": "同步状态",
+        "subtitle": "查询多设备同步状态",
+        "keywords": ["passvault", "sync-status", "同步"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.passvault.sync-now",
+        "title": "立即同步",
+        "subtitle": "立即执行一轮多设备同步",
+        "keywords": ["passvault", "sync-now", "同步"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "remoteMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.sync-devices",
+        "title": "同步设备列表",
+        "subtitle": "列出同步网格中的设备",
+        "keywords": ["passvault", "sync-devices", "设备"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "pure"
+      },
+      {
+        "id": "com.mactool.ts.passvault.sync-enable",
+        "title": "启用同步",
+        "subtitle": "启用多设备同步",
+        "keywords": ["passvault", "sync-enable", "同步"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "remoteMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.sync-relay-update",
+        "title": "更新同步中继",
+        "subtitle": "新增、替换或删除同步中继",
+        "keywords": ["passvault", "sync-relay-update", "中继"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "remoteMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.sync-device-remove",
+        "title": "撤销同步设备",
+        "subtitle": "从同步网格撤销一台设备",
+        "keywords": ["passvault", "sync-device-remove", "设备"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "remoteMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.sync-disable",
+        "title": "停用同步",
+        "subtitle": "停用多设备同步",
+        "keywords": ["passvault", "sync-disable", "同步"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      },
+      {
+        "id": "com.mactool.ts.passvault.settings",
+        "title": "密码库设置",
+        "subtitle": "打开密码库设置页",
+        "keywords": ["passvault", "settings", "设置"],
+        "mode": "noView",
+        "inputSchema": { "type": "object", "additionalProperties": true },
+        "outputSchema": { "type": "object", "additionalProperties": true },
+        "effect": "localMutation"
+      }
+    ],
+    "hotkeys": [
+      { "command": "com.mactool.ts.passvault.open", "defaultShortcut": "Option+Command+P" },
+      { "command": "com.mactool.ts.passvault.quick-search", "defaultShortcut": "Option+Shift+P" }
+    ],
+    "views": [
+      {
+        "id": "vault",
+        "title": "密码库",
+        "command": "com.mactool.ts.passvault.open",
+        "kind": "webview",
+        "entry": "index.html",
+        "window": { "style": "standard", "width": 980, "height": 680, "pinnable": false }
+      }
+    ],
+    "mcpTools": [
+      {
+        "name": "passvault_status",
+        "description": "查询保险库守护进程状态（只返回元数据，不含任何口令明文）。",
+        "command": "com.mactool.ts.passvault.status",
+        "inputSchema": { "type": "object", "additionalProperties": true }
+      },
+      {
+        "name": "passvault_search",
+        "description": "按关键词搜索条目元数据（标题/用户名/URL/标签），永不返回口令明文。",
+        "command": "com.mactool.ts.passvault.search",
+        "inputSchema": { "type": "object", "additionalProperties": true }
+      },
+      {
+        "name": "passvault_resolve",
+        "description": "该工具不返回明文口令：仅在经宿主审批后把凭据投放系统剪贴板（隐秘模式、自动清除）并返回投放回执；审批被拒返回 delivered=false。无头模式下只返回待批准回执。",
+        "command": "com.mactool.ts.passvault.resolve",
+        "inputSchema": { "type": "object", "additionalProperties": true }
+      },
+      {
+        "name": "passvault_item_list",
+        "description": "列出条目元数据（标题/用户名/URL/标签），永不返回口令明文。",
+        "command": "com.mactool.ts.passvault.item-list",
+        "inputSchema": { "type": "object", "additionalProperties": true }
+      },
+      {
+        "name": "passvault_audit_tail",
+        "description": "读取最近的审计日志行（时间/操作者/动作/对象/详情，不含凭据值）。",
+        "command": "com.mactool.ts.passvault.audit-tail",
+        "inputSchema": { "type": "object", "additionalProperties": true }
+      }
+    ]
+  }
+}

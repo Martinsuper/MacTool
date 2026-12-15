@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>密码库</title>
+  </head>
+  <body>
+    <div id="app" data-host-status="unknown">
+      <header class="topbar">
+        <h1>密码库</h1>
+        <span id="vault-state" class="state-badge">状态未知</span>
+        <div class="topbar-actions">
+          <button id="btn-refresh" type="button">刷新</button>
+          <button id="btn-lock" type="button">锁定</button>
+          <button id="btn-unlock" type="button">解锁</button>
+          <button id="btn-close" type="button">关闭窗口</button>
+        </div>
+      </header>
+
+      <div id="pending-banner" class="pending-banner" hidden>
+        <div class="pending-title">待批准的披露请求</div>
+        <ul id="pending-list"></ul>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="密码库页签">
+        <button type="button" role="tab" data-tab="vault" class="tab active">保险库</button>
+        <button type="button" role="tab" data-tab="audit" class="tab">审计</button>
+        <button type="button" role="tab" data-tab="sync" class="tab">同步</button>
+        <button type="button" role="tab" data-tab="settings" class="tab">设置</button>
+      </nav>
+
+      <p id="status" role="status">正在检测宿主桥接…</p>
+
+      <section id="tab-vault" class="tab-panel">
+        <div class="vault-layout">
+          <div class="vault-list-pane">
+            <form id="search-form" class="search-form">
+              <input
+                id="search-input"
+                type="search"
+                placeholder="搜索标题、用户名、URL 或标签（留空列出全部）"
+                autocomplete="off"
+              />
+              <button id="btn-search" type="submit">搜索</button>
+              <button id="btn-add-toggle" type="button">新增条目</button>
+            </form>
+            <ul id="items" class="items"></ul>
+          </div>
+
+          <aside class="vault-detail-pane">
+            <div id="detail-empty" class="empty-hint">选择左侧条目查看元数据详情。</div>
+
+            <article id="detail-view" hidden>
+              <h2 id="detail-title"></h2>
+              <dl id="detail-meta" class="detail-meta"></dl>
+              <div id="detail-notes" class="detail-notes"></div>
+              <h3>字段</h3>
+              <ul id="detail-fields" class="fields"></ul>
+
+              <div class="detail-actions">
+                <button id="btn-edit-toggle" type="button">编辑元数据</button>
+                <button id="btn-remove-item" type="button" class="danger">删除条目</button>
+              </div>
+
+              <form id="edit-form" hidden>
+                <label>标题 <input id="edit-title" type="text" required /></label>
+                <label>用户名 <input id="edit-username" type="text" /></label>
+                <label>URL <input id="edit-url" type="url" placeholder="https://…" /></label>
+                <label>标签（逗号分隔） <input id="edit-tags" type="text" /></label>
+                <label>备注（Markdown） <textarea id="edit-notes" rows="5"></textarea></label>
+                <button type="submit">保存修改</button>
+              </form>
+
+              <form id="set-field-form">
+                <label>字段名 <input id="set-field-name" type="text" placeholder="password" /></label>
+                <label>字段值 <input id="set-field-value" type="password" autocomplete="new-password" /></label>
+                <button type="submit">设置字段</button>
+              </form>
+            </article>
+
+            <form id="add-form" hidden>
+              <h3>新增条目</h3>
+              <label>标题 <input id="add-title" type="text" required /></label>
+              <label>用户名 <input id="add-username" type="text" /></label>
+              <label>URL <input id="add-url" type="url" placeholder="https://…" /></label>
+              <label>标签（逗号分隔） <input id="add-tags" type="text" /></label>
+              <label>口令（留空则不建口令字段） <input id="add-password" type="password" autocomplete="new-password" /></label>
+              <label>备注（Markdown） <textarea id="add-notes" rows="4"></textarea></label>
+              <button type="submit">创建条目</button>
+            </form>
+          </aside>
+        </div>
+      </section>
+
+      <section id="tab-audit" class="tab-panel" hidden>
+        <div class="panel-actions">
+          <button id="btn-audit-refresh" type="button">刷新审计日志</button>
+        </div>
+        <table class="audit-table">
+          <thead>
+            <tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>详情</th></tr>
+          </thead>
+          <tbody id="audit-rows"></tbody>
+        </table>
+      </section>
+
+      <section id="tab-sync" class="tab-panel" hidden>
+        <dl id="sync-status" class="detail-meta"></dl>
+        <div class="panel-actions">
+          <button id="btn-sync-refresh" type="button">刷新同步状态</button>
+          <button id="btn-sync-now" type="button">立即同步</button>
+          <button id="btn-sync-disable" type="button">停用同步</button>
+        </div>
+        <h3>同步设备</h3>
+        <ul id="sync-devices" class="items"></ul>
+      </section>
+
+      <section id="tab-settings" class="tab-panel" hidden>
+        <h2>守护进程与连接</h2>
+        <dl class="detail-meta">
+          <div><dt>pwbd socket（环境变量优先）</dt><dd><code>MACTOOL_PASSVAULT_SOCKET</code></dd></div>
+          <div><dt>插件数据目录 socket</dt><dd><code>~/Library/Application Support/MacTool-Data/plugins/com.mactool.feature.passvault/pwbd.sock</code>（路径 ≤100 字节时）</dd></div>
+          <div><dt>旧版目录 socket</dt><dd><code>~/Library/Application Support/passvault/pwbd.sock</code></dd></div>
+          <div><dt>守护进程状态</dt><dd id="settings-daemon-state">未探测</dd></div>
+        </dl>
+        <div class="panel-actions">
+          <button id="btn-probe" type="button">探测守护进程与 pwb CLI</button>
+        </div>
+        <pre id="probe-result" class="probe-result" hidden></pre>
+
+        <h2>统一 MCP 网关</h2>
+        <p>
+          Agent 经宿主 MCP 网关调用 <code>passvault_status</code>、<code>passvault_search</code>、
+          <code>passvault_resolve</code>、<code>passvault_item_list</code>、<code>passvault_audit_tail</code>。
+          网关 socket 为 <code>~/Library/Application Support/MacTool-Data/mcp.sock</code>，
+          客户端用 <code>MacToolPluginTool mcp</code> 转发标准输入输出。
+        </p>
+        <p class="security-note">
+          安全边界：MCP 工具只返回条目元数据或投放回执；口令明文经审批投放隐秘剪贴板后自动清除，
+          绝不进入 MCP 输出、日志或本页面。唤出窗口快捷键为 Option+Command+P，
+          快速搜索为 Option+Shift+P。
+        </p>
+      </section>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
