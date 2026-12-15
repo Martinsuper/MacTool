@@ -257,6 +257,7 @@ final class TSPluginToolTests: XCTestCase {
         let sourceText = try readText(storage, "tpl-ts/src/index.ts")
         XCTAssertTrue(sourceText.contains("com.example.ts-template"), sourceText)
         XCTAssertTrue(sourceText.contains("@mactool/sdk"), sourceText)
+        XCTAssertTrue(sourceText.contains("definePlugin"), sourceText)
         let lockText = try readText(storage, "tpl-ts/plugin.lock")
         XCTAssertTrue(lockText.contains("protocolVersion: \(PackageToolVersionLock.protocolVersion.major)"), lockText)
         XCTAssertTrue(lockText.contains("hostAPI: \(PackageToolVersionLock.hostAPI.description)"), lockText)
@@ -318,6 +319,7 @@ final class TSPluginToolTests: XCTestCase {
 
         let viteText = try readText(storage, "tpl-ts-webview/vite.config.ts")
         XCTAssertTrue(viteText.contains("dist/web"), viteText)
+        XCTAssertTrue(viteText.contains("base:"), viteText)
         let htmlText = try readText(storage, "tpl-ts-webview/web/index.html")
         XCTAssertTrue(htmlText.contains("main.ts"), htmlText)
         let webMainText = try readText(storage, "tpl-ts-webview/web/main.ts")

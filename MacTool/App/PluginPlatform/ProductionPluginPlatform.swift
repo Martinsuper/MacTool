@@ -432,7 +432,8 @@ final class ProductionPluginPlatform {
     /// 组装管理页生产处理实现，不改变既有对象图持有关系。每次
     /// 调用新建处理实例（其已激活观测以宿主启动报告播种）。
     func makePluginManagementPageHandler() -> ProductionPluginManagementPageHandler {
-        ProductionPluginManagementPageHandler(
+        let composition = extensionHostComposition
+        return ProductionPluginManagementPageHandler(
             catalog: catalog,
             managementStore: managementStore,
             activator: pluginActivator,
@@ -441,7 +442,14 @@ final class ProductionPluginPlatform {
             platformDirectory: platformDirectory,
             clock: operationClock,
             updateTransaction: updateTransaction,
-            settingsStore: settingsStore
+            settingsStore: settingsStore,
+            environment: PluginManagementEnvironment(
+                onStateChanged: {
+                    await MainActor.run {
+                        composition.refreshCommandPalette()
+                    }
+                }
+            )
         )
     }
 

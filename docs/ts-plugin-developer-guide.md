@@ -83,7 +83,7 @@ TOOL_BIN="<MacToolPluginTool 绝对路径>"
 "$TOOL_BIN" new --template ts-webview my-web-plugin-2
 ```
 
-> **核校注记（模板生成器与 SDK 导出的已知不一致）**：用 `new --template ts|ts-webview` 生成的 `src/index.ts` 当前引用 `defineExtension`，而 `@mactool/sdk` 实际导出的是 `definePlugin`（[index.ts](../SDK/TypeScript/sdk/src/index.ts) 末尾默认导出与命名导出均为 `definePlugin`，全仓检索无 `defineExtension` 导出）。开箱构建前，请按 §4.1 将入口改写为 `export default definePlugin({ commands: { … } })`；或直接以仓库内官方模板骨架为起点拷贝：[TS 模板](../SDK/TypeScript/templates/ts/src/index.ts) 与 [TS WebView 模板](../SDK/TypeScript/templates/ts-webview/src/index.ts)（两者均为 `definePlugin` 写法），其 `package.json` 已用 `file:` 依赖本地 SDK。
+> 说明：`new --template ts|ts-webview` 已直接生成 `definePlugin` 入口（见 §4.1）；`ts-webview` 模板的 `vite.config.ts` 已配置 `root: "web"`、`base: "./"` 与 `outDir: "../dist/web"` 以适配宿主 `mactool-plugin://` 资源加载。若需要更完整的命令面板交互列表或 WebView 双端桥接示例，也可参考仓库内的官方模板骨架：[TS 模板](../SDK/TypeScript/templates/ts/src/index.ts) 与 [TS WebView 模板](../SDK/TypeScript/templates/ts-webview/src/index.ts)，两者 `package.json` 使用 `file:` 依赖本地 SDK。
 
 ### 2.2 完整开发闭环（真实命令）
 
@@ -546,9 +546,14 @@ MacToolPluginTool mcp [--socket <path>]
 - **客户端转发器**：`MacToolPluginTool mcp [--socket <path>]` 把 stdin 逐行转发到 Unix Socket、响应原样逐行写回 stdout。`stdout` 严格纯净（只写 JSON-RPC 行），一切诊断只写 `stderr`；启动父进程看门狗（ppid 变化约 5 秒内自动退出）、忽略 `SIGPIPE`。无 `--socket` 时默认连接上述 `MacTool-Data/mcp.sock`。
 - **声明面**：工具只来自已启用插件清单的 `contributions.mcpTools`（见 §3.6）。插件侧 `definePlugin({ mcpTools })` 可声明同名处理器；清单声明决定网关路由，处理实现仍在插件代码中。
 
-### 6.2 设置面说明
+### 6.2 宿主「设置 → MCP 网关」面板
 
-网关的权威状态在宿主注册表：可用工具列表与跨插件冲突诊断（`conflicts`，字段见 §6.3）都可由宿主汇总展示。插件自身的 WebView 设置页也可承载同名说明区——如 passvault TS 插件设置页签内的「统一 MCP 网关」区块（列出工具、socket 路径与转发命令，见 [passvault web 设置区](../TSPlugins/passvault/web/index.html) 与 [passvault README](../TSPlugins/passvault/README.md)）。当前源码树中未检索到独立的「设置 → MCP 网关」SwiftUI 面板视图文件（`MacTool/PluginUI` 与 `MacTool/App` 内无 MCP 设置 UI 元素）；排查时请以 socket 文件是否存在、`tools/list` 输出与注册表冲突诊断为准，不要假设有独立开关面板。
+宿主统一设置页内建「**MCP 网关**」固定页签（[HostMCPGatewaySettingsView.swift](../MacTool/App/PluginPlatform/HostMCPGatewaySettingsView.swift)、侧栏路由见 [HostSettingsPageView.swift](../MacTool/App/PluginPlatform/HostSettingsPageView.swift)），提供一站式可视化诊断与接入：
+
+- **网关状态与启停卡**：显示 `mcp.sock` 监听状态（运行中 / 已停止）、手动启动/停止与刷新按钮、Socket 路径等宽展示与一键复制。
+- **AI 客户端接入卡**：实时生成开箱可用的 `claude mcp add mactool -- ...` 命令与通用 `mcpServers` JSON（Claude Desktop / Cursor / Codex），支持一键复制到剪贴板；自定义 `--socket` 时自动附带 `--socket <路径>`。
+- **已聚合工具列表卡**：展示 `MCPGatewayRegistry.listTools()` 汇总的每个工具名称、归属插件、路由命令 ID 与描述；插件侧设置页（如 [passvault web 设置区](../TSPlugins/passvault/web/index.html)）亦可附带各自工具摘要。
+- **冲突诊断告警卡**：仅当跨插件同名冲突发生（`conflicts` 非空）时呈现，标明胜出保留方与被跳过的冲突方。
 
 ### 6.3 跨插件工具名冲突：先到保留 + 诊断暴露
 
@@ -601,7 +606,7 @@ Claude Desktop（`claude_desktop_config.json`）与 Cursor（`mcp.json`）通用
 | 脚本 | 用途 | 关键参数/环境 |
 | --- | --- | --- |
 | [build-ts-plugins.sh](../Scripts/build-ts-plugins.sh) | 统一构建并打包全部 TS 插件：构建 SDK → 每插件 `typecheck` + `build` → `validate` → 暂存副本排除 `node_modules` → `package --arch noarch` → `verify` → zip 到 `dist/ts-plugins/<插件名>.mactool-plugin.zip` | `[<插件名> …]` 只构建指定插件；`--examples` 同时构建 `Examples/TSPlugins/*` 标杆插件；`--install-dev` 打包后 `install --dev` 覆盖安装；`--data-dir <目录>`（缺省 `~/Library/Application Support/MacTool-Data`）；`--output <目录>`（缺省仓库 `dist/ts-plugins`）；环境变量 `MACTOOL_PLUGIN_TOOL` / `MACTOOL_DERIVED_DATA` |
-| [verify-ts-plugin-platform.sh](../Scripts/verify-ts-plugin-platform.sh) | 平台全链路端到端验证：① SDK 与 Extension Host 构建并测试 ② 两标杆插件构建并断言产物 ③ 真实工具 `validate → package → verify` 且 `integrity.json` 含 `"noarch"` ④ 真实 Extension Host 同进程加载两插件驱动 Content-Length JSON-RPC 闭环（能力令牌隔离、List 视图、审批、reload 代次、EOF 退出）⑤ 临时 Unix Socket 模拟网关经 `MacToolPluginTool mcp --socket` 验证 `initialize → tools/list → tools/call` 且 stdout 纯净 | 环境变量 `MACTOOL_DERIVED_DATA`（缺省 `./DerivedData`） |
+| [verify-ts-plugin-platform.sh](../Scripts/verify-ts-plugin-platform.sh) | 平台全链路端到端验证（6 步）：① SDK 与 Extension Host 构建测试 ② 两标杆插件构建 ③ 工具 `validate → package → verify`（`noarch`）④ 真实 Extension Host JSON-RPC 闭环 ⑤ Unix Socket + `MacToolPluginTool mcp` 代理往返 ⑥ `TSPlugins/markreview` & `TSPlugins/passvault` 构建测试 + `build-ts-plugins.sh --examples` 产出 4 份 ZIP | 环境变量 `MACTOOL_DERIVED_DATA`（缺省 `./DerivedData`） |
 | [bundle-node-runtime.sh](../Scripts/bundle-node-runtime.sh) | 将 Node 二进制内置进 `MacTool.app` 的 `Contents/Resources/runtime/node`（可选，发行版） | `<MacTool.app 路径>` 必传；`--node <路径>`、`--dry-run`、`--codesign [--identity <身份>]`；环境变量 `MACTOOL_NODE_BIN` / `CODESIGN_IDENTITY` |
 
 常用入口：
@@ -610,7 +615,7 @@ Claude Desktop（`claude_desktop_config.json`）与 Cursor（`mcp.json`）通用
 ./Scripts/build-ts-plugins.sh                    # 构建 TSPlugins/* 全部插件并打包
 ./Scripts/build-ts-plugins.sh markreview         # 只构建指定插件
 ./Scripts/build-ts-plugins.sh --examples --install-dev   # 含标杆插件并覆盖安装到本机数据目录
-./Scripts/verify-ts-plugin-platform.sh           # 全链路验证（5 步）
+./Scripts/verify-ts-plugin-platform.sh           # 全链路验证（6 步）
 ```
 
 ### 7.2 内置 Node：官方自包含二进制与 Homebrew shim 的区别
@@ -673,7 +678,7 @@ Claude Desktop（`claude_desktop_config.json`）与 Cursor（`mcp.json`）通用
 | 现象 | 判因与处置 |
 | --- | --- |
 | `validate` 报执行入口缺失 | 先 `npm run build` 产出 `dist/index.mjs` 再校验；`validate` 要求 `entry` 产物在包内存在 |
-| 模板入口报找不到 `defineExtension` | 这是生成器已知不一致（见 §2.1 核校注记）：改用 `definePlugin` 默认导出，或以 `SDK/TypeScript/templates/ts{,-webview}` 骨架为起点 |
+| 入口命令未声明 `definePlugin` 默认导出 | 确认使用 `export default definePlugin({ commands: { ... } })`（见 §4.1）；`new --template ts\|ts-webview` 已默认按此格式生成 |
 | `package` 输出目录非空被拒 | 输出目录须不存在或为空；且不能是源目录本身或其祖先；嵌套在源目录内的输出前缀会被整体排除 |
 | 包里混入 `node_modules` | 打包前用暂存副本排除 `node_modules/`（SDK 已由 esbuild 打进 `dist`）；直接对源码目录打包会把构建期依赖一并登记 |
 | `install` 报目标已存在 | 同 ID 同版本目录已存在且未加 `--dev`：开发迭代用 `--dev`（新包全量校验通过后才覆盖，旧安装不会被半截替换） |

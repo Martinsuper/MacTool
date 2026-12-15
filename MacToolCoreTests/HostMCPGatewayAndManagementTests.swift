@@ -12,6 +12,7 @@
 //   activate/disable/uninstall 成功后的 onStateChanged 回调实发。
 //
 
+import ExtensionTransport
 import Foundation
 @testable import MacTool
 import PlatformServices
@@ -409,7 +410,100 @@ final class HostMCPGatewayAndManagementTests: XCTestCase {
         await fixture.cleanup()
     }
 
+    /// ProductionPluginPlatform.makePluginManagementPageHandler 状态变更后自动刷新
+    /// 命令面板、热键注册表与 WebView 根目录，无需手工调用 refreshCommandPalette。
+    func testProductionManagementHandlerAutoRefreshesExtensionHostState() async throws {
+        guard let nodeURL = NodeRuntimeLocator.locate(),
+              let scriptURL = ExtensionHostScriptLocator.locate() else {
+            throw XCTSkip("本机无可用 Node.js 或 host.mjs，跳过自动刷新联调断言")
+        }
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("mactool-auto-refresh-\(UUID().uuidString)", isDirectory: true)
+        let baseDirectory = tempRoot.appendingPathComponent("base", isDirectory: true)
+        try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        let platform = try XCTUnwrap(ProductionPluginPlatform.makeIfAvailable(
+            baseDirectory: baseDirectory,
+            hostScriptPath: scriptURL.path,
+            nodeExecutableURL: nodeURL,
+            presentsPanels: false
+        ))
+        do {
+            let id = "com.example.auto-refresh"
+            let manifest = try autoRefreshManifest(id: id)
+            let source = tempRoot.appendingPathComponent("source", isDirectory: true)
+            try writeExtensionPackage(at: source, manifest: manifest)
+            let handler = platform.makePluginManagementPageHandler()
+            try await handler.installPackage(from: source) { _ in true }
+            XCTAssertTrue(platform.extensionHostComposition.commandPaletteModel.entries.isEmpty)
+
+            try await handler.enable(pluginID: manifest.id)
+            XCTAssertTrue(
+                platform.extensionHostComposition.commandPaletteModel.entries.contains {
+                    $0.commandID == "\(id).echo"
+                }
+            )
+            let shortcut = try XCTUnwrap(ShortcutDescriptor.parse("Option+Command+T"))
+            XCTAssertEqual(
+                platform.extensionHostComposition.hotkeyRegistry.matchingBinding(
+                    keyCode: shortcut.keyCode, modifiers: shortcut.modifiers
+                )?.commandID.rawValue,
+                "\(id).echo"
+            )
+            XCTAssertNotNil(platform.extensionHostComposition.webViewRoots[id])
+
+            try await handler.disable(pluginID: manifest.id)
+            XCTAssertFalse(
+                platform.extensionHostComposition.commandPaletteModel.entries.contains {
+                    $0.commandID == "\(id).echo"
+                }
+            )
+            XCTAssertNil(
+                platform.extensionHostComposition.hotkeyRegistry.matchingBinding(
+                    keyCode: shortcut.keyCode, modifiers: shortcut.modifiers
+                )
+            )
+
+            try await handler.uninstall(pluginID: manifest.id, disposition: .purgeData)
+            XCTAssertNil(platform.extensionHostComposition.webViewRoots[id])
+        } catch {
+            await platform.shutdown()
+            try? FileManager.default.removeItem(at: tempRoot)
+            throw error
+        }
+        await platform.shutdown()
+        try? FileManager.default.removeItem(at: tempRoot)
+    }
+
     // MARK: 夹具构造
+
+    private func autoRefreshManifest(id: String) throws -> PluginManifest {
+        try PluginManifest(json: .object([
+            "manifestVersion": .number(.int(1)),
+            "id": .string(id), "name": .string("Auto Refresh TS"), "version": .string("1.0.0"),
+            "hostAPI": .string(">=1.0.0 <2.0.0"),
+            "execution": .object([
+                "mode": .string("extensionHost"),
+                "entry": .string("dist/index.mjs"),
+                "webviewRoot": .string("dist/web")
+            ]),
+            "platform": .object(["os": .string("macos"), "minimumVersion": .string("14.0")]),
+            "activation": .array([.string("onCommand:\(id).echo")]),
+            "capabilities": .array([]),
+            "contributions": .object([
+                "commands": .array([commandJSON(id + ".echo", "自动刷新回显")]),
+                "hotkeys": .array([
+                    .object(["command": .string(id + ".echo"), "defaultShortcut": .string("Option+Command+T")])
+                ]),
+                "views": .array([
+                    .object([
+                        "id": .string("main"), "title": .string("主视图"),
+                        "command": .string(id + ".echo"), "kind": .string("webview"),
+                        "entry": .string("index.html")
+                    ])
+                ])
+            ])
+        ]))
+    }
 
     /// 解析快照 clientConfigJSON 为 (command, args)，验证严格合法 JSON。
     private func clientConfig(

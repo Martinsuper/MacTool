@@ -619,7 +619,7 @@ extension PackageTool {
             "README.md": tsTemplateReadme(webview: webview),
             "package.json": utf8Text(try manifestJSONData(tsPackageJSON(pluginID: pluginID, webview: webview))),
             "tsconfig.json": utf8Text(try manifestJSONData(tsconfigJSONValue(webview: webview))),
-            "src/index.ts": tsTemplateSource(pluginID: pluginID)
+            "src/index.ts": tsTemplateSource(pluginID: pluginID, webview: webview)
         ]
         if webview {
             files["vite.config.ts"] = tsWebviewViteConfig()
@@ -740,22 +740,34 @@ extension PackageTool {
         ])
     }
 
-    private static func tsTemplateSource(pluginID: String) -> String {
-        """
-        import { defineExtension } from "@mactool/sdk";
+    private static func tsTemplateSource(pluginID: String, webview: Bool) -> String {
+        let openCommand = webview
+            ? """
+                "\(pluginID).open": async (_input, ctx) => {
+                  const { windowID } = await ctx.api.ui.openWebView({ viewID: "main" });
+                  return { windowID };
+                },
+            """
+            : ""
+        return """
+        import { definePlugin } from "@mactool/sdk";
+        import type { JsonValue } from "@mactool/sdk";
 
         // TypeScript 插件模板入口（extensionHost 模式）：manifest.json 的
         // execution.entry 指向构建产物 dist/index.mjs；本文件经 esbuild
         // 打包（见 package.json 的 build 脚本）。
-        export default defineExtension({
-          id: "\(pluginID)",
-          version: "\(tsTemplateVersion)",
-          activate(ctx) {
-            ctx.commands.register("\(pluginID).run", async (input: { text: string }) => {
+        export default definePlugin({
+          commands: {
+            "\(pluginID).run": async (input: unknown) => {
               // 模板示例：回显输入文本；替换为真实业务逻辑（宿主能力经
-              // @mactool/sdk 按 manifest capabilities 声明申请）。
-              return { text: input.text };
-            });
+              // ctx.api 按 manifest capabilities 声明调用）。
+              const text =
+                typeof input === "object" && input !== null && "text" in input
+                  ? String((input as { text?: unknown }).text ?? "")
+                  : "";
+              return { text } satisfies Record<string, JsonValue>;
+            },
+        \(openCommand)
           },
         });
         """
@@ -766,9 +778,10 @@ extension PackageTool {
         import { defineConfig } from "vite";
 
         // WebView 前端构建：web/ 为 Vite 根，产物输出到 dist/web（与
-        // manifest execution.webviewRoot 对齐），供宿主托管加载。
+        // manifest execution.webviewRoot 对齐），base "./" 适配 mactool-plugin://。
         export default defineConfig({
           root: "web",
+          base: "./",
           build: {
             outDir: "../dist/web",
             emptyOutDir: true,
