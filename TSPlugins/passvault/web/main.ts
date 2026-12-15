@@ -173,6 +173,7 @@ let relayEditorMode: RelayEditorMode = null;
 let generatedPairingCode: string | undefined;
 let backupImportPath: string | undefined;
 let setupProbeInFlight = false;
+let lastLegacyProbe: LegacyProbe | null = null; // 最近一次旧版探测结果（迁移前置拦截用）
 
 // ---------------------------------------------------------------------------
 // 基础工具
@@ -238,6 +239,40 @@ async function guard(action: () => Promise<unknown>): Promise<void> {
   } catch (error) {
     guardError(error);
   }
+}
+
+// 页内两段式确认：不依赖 WKUIDelegate 的 window.confirm（宿主未实际呈现原生
+// 对话框时 confirm 会静默返回 false，表现为按钮点了没反应）。首次点击把按钮
+// 置为待确认态并在状态行说明影响，5 秒内再次点击才真正执行；执行、超时或
+// 页面重绘后自动还原，绝不把「待确认」状态带到下一次无关点击。
+const armedConfirmState = new WeakMap<HTMLButtonElement, { label: string; timer: number }>();
+
+function disarmConfirm(button: HTMLButtonElement): void {
+  const armed = armedConfirmState.get(button);
+  if (!armed) return;
+  window.clearTimeout(armed.timer);
+  armedConfirmState.delete(button);
+  button.textContent = armed.label;
+  button.classList.remove("confirm-armed");
+}
+
+/** 已待确认时返回 true 并还原按钮；首次点击返回 false 并进入待确认态。 */
+async function confirmInline(
+  button: HTMLButtonElement,
+  message: string,
+  confirmLabel = "再次点击确认",
+): Promise<boolean> {
+  if (armedConfirmState.has(button)) {
+    disarmConfirm(button);
+    return true;
+  }
+  const label = button.textContent ?? "";
+  const timer = window.setTimeout(() => disarmConfirm(button), 5_000);
+  armedConfirmState.set(button, { label, timer });
+  button.textContent = confirmLabel;
+  button.classList.add("confirm-armed");
+  setStatus(message);
+  return false;
 }
 
 function formatTimestamp(ts: number): string {
@@ -448,6 +483,7 @@ async function probeLegacyAll(): Promise<void> {
   try {
     const raw = await invoke<unknown>("legacy-probe", {});
     const probe: LegacyProbe = isRecord(raw) ? (raw as LegacyProbe) : {};
+    lastLegacyProbe = probe;
     if (setupBox) renderProbe(setupBox, probe);
     if (settingsBox) renderProbe(settingsBox, probe);
   } catch (error) {
@@ -456,6 +492,7 @@ async function probeLegacyAll(): Promise<void> {
       legacyLocked: false,
       message: `探测失败：${errorText(error)}`,
     };
+    lastLegacyProbe = failed;
     if (setupBox) renderProbe(setupBox, failed);
     if (settingsBox) renderProbe(settingsBox, failed);
   } finally {
@@ -494,20 +531,65 @@ function renderMigrateResult(box: HTMLElement, raw: unknown): void {
   }
 }
 
-async function doMigrateLegacy(source: "setup" | "settings"): Promise<void> {
+async function doMigrateLegacy(source: "setup" | "settings", button: HTMLButtonElement): Promise<void> {
   const prefix = source === "setup" ? "#setup" : "#settings";
   const includeSync = qs<HTMLInputElement>(`${prefix}-include-sync`)?.checked === true;
   const conflict = qs<HTMLSelectElement>(`${prefix}-conflict`)?.value === "overwrite" ? "overwrite" : "skip";
   const resultBox = qs<HTMLElement>(`${prefix}-migrate-result`);
-  const raw = await invoke<unknown>("migrate-legacy", {
-    includeSyncRelays: includeSync,
-    includeSecrets: true,
-    conflictPolicy: conflict,
-  });
-  if (resultBox) renderMigrateResult(resultBox, raw);
-  setStatus("旧版数据迁移完成。");
-  await refreshStatus({ probeIfSetup: false });
-  await probeLegacyAll();
+
+  // 前置探测拦截：守护不可达/已锁定时立即在按钮旁的结果框给出可操作指引，
+  // 既不静默无反应，也不会先创建一个空库再报错留下半截状态。
+  const showGuidance = (text: string): void => {
+    if (resultBox) {
+      resultBox.hidden = false;
+      resultBox.textContent = text;
+    }
+    setStatus(text, "error");
+  };
+  if (lastLegacyProbe && !lastLegacyProbe.daemonReachable) {
+    showGuidance(
+      "旧版守护进程未运行，暂时无法迁移。请先在 MacTool「设置」中启用旧版「密码库」插件并打开其窗口解锁，然后点击「探测旧版」确认显示已解锁，再点击迁移。",
+    );
+    return;
+  }
+  if (lastLegacyProbe?.legacyLocked) {
+    showGuidance("旧版密码库已锁定。请先在旧版密码库窗口解锁，然后点击「探测旧版」确认已解锁，再点击迁移。");
+    return;
+  }
+
+  const confirmed = await confirmInline(
+    button,
+    source === "setup"
+      ? "确定从旧版密码库迁移全部数据吗？旧版数据不会被删除或修改。再次点击按钮确认。"
+      : "确定从旧版密码库增量迁移吗？旧版数据不会被删除或修改。再次点击按钮确认。",
+    "再次点击确认迁移",
+  );
+  if (!confirmed) return;
+
+  if (resultBox) {
+    resultBox.hidden = false;
+    resultBox.textContent = "正在连接旧版守护进程并迁移数据…";
+  }
+  button.disabled = true;
+  try {
+    const raw = await invoke<unknown>("migrate-legacy", {
+      includeSyncRelays: includeSync,
+      includeSecrets: true,
+      conflictPolicy: conflict,
+    });
+    if (resultBox) renderMigrateResult(resultBox, raw);
+    setStatus("旧版数据迁移完成。");
+    await refreshStatus({ probeIfSetup: false });
+    await probeLegacyAll();
+  } catch (error) {
+    if (resultBox) {
+      resultBox.hidden = false;
+      resultBox.textContent = `迁移失败：${errorText(error)}`;
+    }
+    throw error;
+  } finally {
+    button.disabled = false;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -655,7 +737,7 @@ function renderDetail(detail: ItemDetail): void {
       removeBtn.className = "danger";
       removeBtn.addEventListener("click", () => {
         void guard(async () => {
-          if (!window.confirm(`确定删除字段「${field.name}」吗？`)) return;
+          if (!(await confirmInline(removeBtn, `确定删除字段「${field.name}」吗？再次点击删除确认。`))) return;
           await invoke("item-remove-field", {
             id_or_title: String(detail.id),
             name: field.name,
@@ -1119,7 +1201,7 @@ function renderSyncDevices(peers: SyncPeer[]): void {
         removeBtn.className = "danger";
         removeBtn.addEventListener("click", () => {
           void guard(async () => {
-            if (!window.confirm(`确定撤销设备「${peer.name || peer.device_id}」吗？`)) return;
+            if (!(await confirmInline(removeBtn, `确定撤销设备「${peer.name || peer.device_id}」吗？再次点击撤销确认。`))) return;
             await invoke("sync-device-remove", { device_id: peer.device_id });
             setStatus("已撤销设备。");
             await refreshSync();
@@ -1186,7 +1268,7 @@ function renderSyncRelays(status: SyncStatus): void {
         removeBtn.className = "danger";
         removeBtn.addEventListener("click", () => {
           void guard(async () => {
-            if (!window.confirm("确定移除副中继吗？主中继不受影响。")) return;
+            if (!(await confirmInline(removeBtn, "确定移除副中继吗？主中继不受影响。再次点击移除确认。"))) return;
             await invoke("sync-relay-update", { kind: "remove", index });
             setStatus("副中继已移除。");
             await refreshSync();
@@ -1373,10 +1455,10 @@ function wireEvents(): void {
   qs<HTMLButtonElement>("#btn-setup-probe")?.addEventListener("click", () => {
     void guard(() => probeLegacyAll());
   });
-  qs<HTMLButtonElement>("#btn-setup-migrate")?.addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-setup-migrate")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
-      if (!window.confirm("确定从旧版密码库迁移全部数据吗？旧版数据不会被删除或修改。")) return;
-      await doMigrateLegacy("setup");
+      await doMigrateLegacy("setup", button);
     });
   });
   qs<HTMLButtonElement>("#btn-vault-init")?.addEventListener("click", () => {
@@ -1508,10 +1590,11 @@ function wireEvents(): void {
       await selectItem(String(currentDetail.id));
     });
   });
-  qs<HTMLButtonElement>("#btn-remove-item")?.addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-remove-item")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
       if (!currentDetail) throw new Error("尚未选中条目");
-      if (!window.confirm(`确定删除条目「${currentDetail.title}」吗？`)) return;
+      if (!(await confirmInline(button, `确定删除条目「${currentDetail.title}」吗？再次点击删除确认。`))) return;
       await invoke("item-remove", { id_or_title: String(currentDetail.id) });
       clearDetail();
       await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
@@ -1648,9 +1731,10 @@ function wireEvents(): void {
       await refreshSync();
     });
   });
-  qs<HTMLButtonElement>("#btn-sync-disable")?.addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-sync-disable")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
-      if (!window.confirm("确定停用同步吗？本地数据不受影响，远端对象保留。")) return;
+      if (!(await confirmInline(button, "确定停用同步吗？本地数据不受影响，远端对象保留。再次点击停用确认。"))) return;
       await invoke("sync-disable", {});
       generatedPairingCode = undefined;
       setStatus("同步已停用。");
@@ -1691,10 +1775,10 @@ function wireEvents(): void {
   qs<HTMLButtonElement>("#btn-settings-probe")?.addEventListener("click", () => {
     void guard(() => probeLegacyAll());
   });
-  qs<HTMLButtonElement>("#btn-settings-migrate")?.addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-settings-migrate")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
-      if (!window.confirm("确定从旧版密码库增量迁移吗？旧版数据不会被删除或修改。")) return;
-      await doMigrateLegacy("settings");
+      await doMigrateLegacy("settings", button);
     });
   });
 

@@ -73,8 +73,16 @@ private final class ManagedWebViewUIDelegate: NSObject, WKUIDelegate {
         alert.messageText = message
         alert.addButton(withTitle: "确定")
         alert.addButton(withTitle: "取消")
-        let response = alert.runModal()
-        completionHandler(response == .alertFirstButtonReturn)
+        if let window, window.isVisible {
+            // sheet 呈现（与 alert 同口径）：runModal 在 WKUIDelegate 回调内
+            // 可能不实际呈现而让 JS confirm 静默返回 false、按钮形同无反应。
+            alert.beginSheetModal(for: window) { response in
+                completionHandler(response == .alertFirstButtonReturn)
+            }
+        } else {
+            let response = alert.runModal()
+            completionHandler(response == .alertFirstButtonReturn)
+        }
     }
 
     func webView(
@@ -90,8 +98,14 @@ private final class ManagedWebViewUIDelegate: NSObject, WKUIDelegate {
         alert.accessoryView = textField
         alert.addButton(withTitle: "确定")
         alert.addButton(withTitle: "取消")
-        let response = alert.runModal()
-        completionHandler(response == .alertFirstButtonReturn ? textField.stringValue : nil)
+        if let window, window.isVisible {
+            alert.beginSheetModal(for: window) { response in
+                completionHandler(response == .alertFirstButtonReturn ? textField.stringValue : nil)
+            }
+        } else {
+            let response = alert.runModal()
+            completionHandler(response == .alertFirstButtonReturn ? textField.stringValue : nil)
+        }
     }
 }
 

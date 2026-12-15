@@ -349,16 +349,6 @@ export async function migrateFromLegacy(
   const includeSyncRelays = options.includeSyncRelays !== false;
   const conflictPolicy = options.conflictPolicy === "overwrite" ? "overwrite" : "skip";
 
-  const status = await store.getStatus();
-  if (status.needsSetup) {
-    await store.initVault(ctx, {
-      skipBiometric: options.skipBiometric,
-      actor: "com.mactool.ts.passvault/migrate",
-    });
-  } else if (status.locked) {
-    throw new Error("新版密码库当前处于锁定状态，请先解锁后再执行迁移");
-  }
-
   const client = new PvIpcClient({
     ...(options.socketPath ? { socketPath: options.socketPath } : {}),
     timeoutMs: 30_000,
@@ -373,9 +363,30 @@ export async function migrateFromLegacy(
   let relayCount = 0;
 
   try {
-    const daemonStatus = asObj(await client.request("status", {}));
+    // 先探测旧版守护进程：不可达/锁定时直接失败，绝不先创建新空库再报错留半截状态。
+    let daemonStatus: Record<string, unknown> | null;
+    try {
+      daemonStatus = asObj(await client.request("status", {}, { timeoutMs: 5_000 }));
+    } catch (error) {
+      if (error instanceof PvIpcUnavailableError) {
+        throw new Error(
+          `旧版密码库守护进程不可达，尚未创建新库：请先在 MacTool「设置」中启用旧版「密码库」插件并打开其窗口解锁，然后重试迁移。原始错误：${error.message}`,
+        );
+      }
+      throw error;
+    }
     if (daemonStatus?.locked === true) {
       throw new Error("旧版密码库当前已锁定，请先在旧版密码库窗口通过 Touch ID 解锁后再点击迁移");
+    }
+
+    const status = await store.getStatus();
+    if (status.needsSetup) {
+      await store.initVault(ctx, {
+        skipBiometric: options.skipBiometric,
+        actor: "com.mactool.ts.passvault/migrate",
+      });
+    } else if (status.locked) {
+      throw new Error("新版密码库当前处于锁定状态，请先解锁后再执行迁移");
     }
 
     const rawList = await client.request("item_list", { query: "" });

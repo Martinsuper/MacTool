@@ -46,6 +46,8 @@ button.primary:hover { background: #0060c9; }
 button.big { padding: 10px 28px; font-size: 15px; }
 button.small { padding: 3px 10px; font-size: 12px; }
 button.danger { color: #b42318; border-color: #f0b8b3; }
+button.confirm-armed { background: #b42318; border-color: #b42318; color: #ffffff; font-weight: 600; }
+button.confirm-armed:hover { background: #912b20; }
 
 input, textarea, select {
   padding: 6px 10px;

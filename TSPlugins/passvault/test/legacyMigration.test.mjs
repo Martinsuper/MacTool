@@ -342,6 +342,34 @@ test("probeLegacySource 与 migrateFromLegacy：锁定对齐、全量迁入、�
   }
 });
 
+test("守护不可达时迁移直接拒绝且不创建新空库", async () => {
+  const legacyDir = mkdtempSync(path.join(tmpdir(), "pv-legacy-down-dir-"));
+  const dataDir = mkdtempSync(path.join(tmpdir(), "pv-legacy-down-store-"));
+  const { ctx } = makeMockCtx();
+  const store = new VaultStore({ dataDir });
+  const sync = new SyncEngine(store);
+  try {
+    writeFileSync(path.join(legacyDir, "vault.db"), "dummy-legacy-db-bytes");
+    await assert.rejects(
+      migrateFromLegacy(ctx, store, sync, {
+        socketPath: path.join(legacyDir, "pwbd.sock"), // 不起任何守护进程
+        legacyDir,
+        skipBiometric: true,
+      }),
+      /守护进程不可达，尚未创建新库/,
+    );
+    // 关键回归：失败不得留下已初始化的空库（否则用户会卡在空库解锁页）
+    const status = await store.getStatus();
+    assert.equal(status.needsSetup, true);
+    assert.equal(existsSync(path.join(dataDir, "vault.enc.json")), false);
+  } finally {
+    await sync.dispose().catch(() => undefined);
+    await store.dispose().catch(() => undefined);
+    rmSync(legacyDir, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test("resolve 0600 临时文件：交付瞬间权限为 0600（由守护进程侧记录）", async () => {
   // 独立验证 mock 交付文件在交付时刻的 mode（migrate 会立即删除，故在此单独留存校验）。
   const resolveDir = mkdtempSync(path.join(tmpdir(), "pv-legacy-mode-"));
