@@ -22,6 +22,7 @@ struct HostKeyRecorderView: View {
     let kind: String
     var label: String?
     var isEnabled = true
+    var onListeningChanged: ((Bool) -> Void)?
     let onCapture: (JSONValue) -> Void
 
     @State private var listening = false
@@ -42,6 +43,7 @@ struct HostKeyRecorderView: View {
     private func start() {
         stop()
         listening = true
+        onListeningChanged?(true)
         var mask: NSEvent.EventTypeMask = [.keyDown, .flagsChanged]
         if kind == "inputChord" {
             mask.formUnion([.rightMouseDown, .otherMouseDown])
@@ -55,7 +57,11 @@ struct HostKeyRecorderView: View {
     private func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        let wasListening = listening
         listening = false
+        if wasListening {
+            onListeningChanged?(false)
+        }
     }
 
     private func finish(_ value: JSONValue?) {

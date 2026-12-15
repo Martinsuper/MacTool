@@ -196,6 +196,8 @@ final class ExtensionHostComposition {
     let bundledNodePath: String?
     /// 是否真实呈现宿主面板（无头测试模式为 false：建窗登记但不前置）。
     let presentsPanels: Bool
+    /// 插件热键自定义覆盖持久化存储（`<dataDir>/extension-host-hotkeys.json`）。
+    let hotkeyOverridesStore: ExtensionHostHotkeyOverridesStore
     /// 插件热键注册表（随命令面板刷新同步，运行时服务启动时挂载监听）。
     let hotkeyRegistry: ExtensionHostHotkeyRegistry
 
@@ -332,7 +334,11 @@ final class ExtensionHostComposition {
             }
         )
 
-        self.hotkeyRegistry = ExtensionHostHotkeyRegistry()
+        let overridesStore = ExtensionHostHotkeyOverridesStore(
+            fileURL: platformDirectory.appendingPathComponent("extension-host-hotkeys.json")
+        )
+        self.hotkeyOverridesStore = overridesStore
+        self.hotkeyRegistry = ExtensionHostHotkeyRegistry(overridesStore: overridesStore)
         coordinatorBox.composition = self
         uiResponder.host = self
         hotkeyRegistry.onInvoke = { [coordinatorBox] pluginID, commandID in

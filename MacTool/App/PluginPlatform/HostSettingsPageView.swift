@@ -40,6 +40,10 @@ private struct HostSettingsEntry: Identifiable {
     let settingsCommandID: CommandID?
     /// 宿主管理命令 ID（清单声明了「<插件ID>.manage」时非 nil）。
     let managementCommandID: CommandID?
+    /// 清单声明的全局热键列表。
+    let hotkeys: [HotkeyContribution]
+    /// 清单命令 ID → 展示标题（供快捷键等区域按命令呈现中文名）。
+    let commandTitles: [CommandID: String]
     /// 清单版本文案（页头副题呈现；插件 ID 同排常显）。
     let versionDescription: String
     /// 启用意图（管理记录 enabledIntent；无记录为 false）。
@@ -76,13 +80,18 @@ private struct HostSettingsEntry: Identifiable {
                 let managementCommandID = manifest.contributions.commands
                     .first { $0.id.rawValue == manifest.id.rawValue + ".manage" }?.id
                 guard !manifest.contributions.settings.isEmpty || commandID != nil
-                        || managementCommandID != nil else { return nil }
+                        || managementCommandID != nil
+                        || !manifest.contributions.hotkeys.isEmpty else { return nil }
                 return HostSettingsEntry(
                     pluginID: manifest.id,
                     displayName: manifest.name,
                     contributions: manifest.contributions.settings,
                     settingsCommandID: commandID,
                     managementCommandID: managementCommandID,
+                    hotkeys: manifest.contributions.hotkeys,
+                    commandTitles: Dictionary(
+                        uniqueKeysWithValues: manifest.contributions.commands.map { ($0.id, $0.title) }
+                    ),
                     versionDescription: manifest.version.description,
                     isEnabledIntent: enabledPluginIDs.contains(manifest.id)
                 )
@@ -373,14 +382,28 @@ struct HostSettingsPageView: View {
         let hasManagement = entry.managementCommandID != nil
         if !entry.isEnabledIntent {
             disabledGuidance(entry: entry)
-        } else if hasManagement {
-            managementColumn(entry: entry) {
-                if hasForm { formColumn(entry: entry) }
+        } else {
+            VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
+                if hasManagement {
+                    managementColumn(entry: entry) {
+                        if hasForm { formColumn(entry: entry) }
+                    }
+                } else if hasForm {
+                    formColumn(entry: entry)
+                }
+                if !entry.hotkeys.isEmpty {
+                    HostPluginHotkeysSectionView(
+                        platform: platform,
+                        pluginID: entry.pluginID,
+                        hotkeys: entry.hotkeys,
+                        commandTitles: entry.commandTitles
+                    )
+                    .id("hotkeys-\(entry.pluginID.rawValue)")
+                }
+                if !hasManagement && !hasForm && entry.settingsCommandID != nil {
+                    settingsOnlyGuidance(entry: entry)
+                }
             }
-        } else if hasForm {
-            formColumn(entry: entry)
-        } else if entry.settingsCommandID != nil {
-            settingsOnlyGuidance(entry: entry)
         }
     }
 

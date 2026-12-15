@@ -388,6 +388,7 @@ final class ProductionPluginManagementPageHandler:
                     hasSettings: manifest?.contributions.commands.contains { $0.id.rawValue == pluginID.rawValue + ".settings" } ?? false,
                     hasHostSettings: manifest.map { manifest in
                         !manifest.contributions.settings.isEmpty
+                            || !manifest.contributions.hotkeys.isEmpty
                             || manifest.contributions.commands.contains {
                                 $0.id.rawValue == pluginID.rawValue + ".settings"
                                     || $0.id.rawValue == pluginID.rawValue + ".manage"
