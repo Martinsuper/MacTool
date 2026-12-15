@@ -11,7 +11,10 @@
 #      JSON-RPC 2.0 闭环（能力令牌隔离、List 视图、审批、reload 代次、EOF 退出）；
 #   5. 起临时 Unix Domain Socket 模拟 MCP 网关，经真实
 #      `MacToolPluginTool mcp --socket` 验证 initialize -> tools/list ->
-#      tools/call 全链路往返且 stdout 纯净。
+#      tools/call 全链路往返且 stdout 纯净；
+#   6. 构建并测试 TSPlugins/{markreview,passvault}（依赖经
+#      ensure_node_deps 以 --no-package-lock 就绪），再运行
+#      build-ts-plugins.sh --examples 并断言四份插件 ZIP 均非空产出。
 #
 # 环境变量：
 #   MACTOOL_DERIVED_DATA  覆盖 Xcode DerivedData 路径（缺省 ./DerivedData）
@@ -29,6 +32,8 @@ SDK_DIR="$REPO_ROOT/SDK/TypeScript/sdk"
 HOST_DIR="$REPO_ROOT/Runtime/ExtensionHost"
 JSON_DIR="$REPO_ROOT/Examples/TSPlugins/json-toolbox"
 MINI_DIR="$REPO_ROOT/Examples/TSPlugins/mini-review"
+MARK_DIR="$REPO_ROOT/TSPlugins/markreview"
+PASS_DIR="$REPO_ROOT/TSPlugins/passvault"
 DERIVED_DATA_INPUT="${MACTOOL_DERIVED_DATA:-./DerivedData}"
 case "$DERIVED_DATA_INPUT" in
   /*) DERIVED_DATA="$DERIVED_DATA_INPUT" ;;
@@ -92,7 +97,7 @@ step1() {
   (cd "$HOST_DIR" && npm run build && npm run typecheck && npm test)
   [ -f "$HOST_DIR/dist/host.mjs" ] || fail "Extension Host dist/host.mjs 缺失"
 }
-run_step "[1/5] 构建并测试 SDK 与 Extension Host" step1
+run_step "[1/6] 构建并测试 SDK 与 Extension Host" step1
 
 # ---------------------------------------------------------------------------
 # 步骤 2：两标杆插件构建并类型检查
@@ -108,7 +113,7 @@ step2() {
   [ -f "$MINI_DIR/dist/web/index.html" ] || fail "mini-review dist/web/index.html 缺失"
   grep -q "assets/" "$MINI_DIR/dist/web/index.html" || fail "mini-review dist/web/index.html 未引用构建产物"
 }
-run_step "[2/5] 构建并类型检查 json-toolbox 与 mini-review" step2
+run_step "[2/6] 构建并类型检查 json-toolbox 与 mini-review" step2
 
 # ---------------------------------------------------------------------------
 # 步骤 3：MacToolPluginTool validate -> package -> verify（noarch）
@@ -171,7 +176,7 @@ step3() {
   [ -f "$TMP_WORK/pkg-mini-review/dist/web/index.html" ] \
     || fail "mini-review 包内 dist/web/index.html 缺失"
 }
-run_step "[3/5] MacToolPluginTool 校验/打包/验证（noarch）" step3
+run_step "[3/6] MacToolPluginTool 校验/打包/验证（noarch）" step3
 
 # ---------------------------------------------------------------------------
 # 步骤 4：真实 Extension Host Content-Length JSON-RPC 闭环
@@ -580,7 +585,7 @@ main().then(
 STEP4_EOF
 )" || fail "Extension Host 闭环验证失败"
 }
-run_step "[4/5] 真实 Extension Host 端到端闭环" step4
+run_step "[4/6] 真实 Extension Host 端到端闭环" step4
 
 # ---------------------------------------------------------------------------
 # 步骤 5：临时 Unix Socket MCP 网关 + 真实 mcp 代理往返
@@ -766,6 +771,30 @@ try {
 STEP5_EOF
 )" || fail "MCP 网关全链路验证失败"
 }
-run_step "[5/5] Unix Socket MCP 网关 + 真实 mcp 代理往返" step5
+run_step "[5/6] Unix Socket MCP 网关 + 真实 mcp 代理往返" step5
+
+# ---------------------------------------------------------------------------
+# 步骤 6：markreview / passvault 构建测试 + 四插件 ZIP 产出断言
+# ---------------------------------------------------------------------------
+step6() {
+  ensure_node_deps "$MARK_DIR"
+  (cd "$MARK_DIR" && npm run typecheck && npm run build && npm test)
+  [ -f "$MARK_DIR/dist/index.mjs" ] || fail "markreview dist/index.mjs 缺失"
+  [ -f "$MARK_DIR/dist/web/index.html" ] || fail "markreview dist/web/index.html 缺失"
+
+  ensure_node_deps "$PASS_DIR"
+  (cd "$PASS_DIR" && npm run typecheck && npm run build && npm test)
+  [ -f "$PASS_DIR/dist/index.mjs" ] || fail "passvault dist/index.mjs 缺失"
+  [ -f "$PASS_DIR/dist/web/index.html" ] || fail "passvault dist/web/index.html 缺失"
+
+  ./Scripts/build-ts-plugins.sh --examples
+  local name zip_path
+  for name in json-toolbox mini-review markreview passvault; do
+    zip_path="$REPO_ROOT/dist/ts-plugins/$name.mactool-plugin.zip"
+    [ -s "$zip_path" ] || fail "$name 插件 ZIP 缺失或为空：$zip_path"
+    echo "    $name: $zip_path 非空产出"
+  done
+}
+run_step "[6/6] 构建测试 markreview/passvault 并断言四插件 ZIP 产出" step6
 
 echo "==> verify-ts-plugin-platform: ALL OK"

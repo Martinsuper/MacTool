@@ -170,6 +170,8 @@ final class ExtensionHostComposition {
         var permissionPolicy: (any SystemPermissionPolicy)?
         var mcpSocketPath: String?
         var presentsPanels: Bool = true
+        /// 额外注入 Extension Host 子进程的环境变量（供隔离测试/多插件并存）。
+        var additionalEnvironment: [String: String] = [:]
     }
 
     let catalog: PluginCatalog
@@ -246,7 +248,8 @@ final class ExtensionHostComposition {
             nodeExecutableURL: options.nodeExecutableURL,
             bundledNodePath: resolvedBundledNodePath,
             hostScriptPath: Self.resolvedHostScriptPath(options.hostScriptPath),
-            hostSessionID: sessionID
+            hostSessionID: sessionID,
+            additionalEnvironment: options.additionalEnvironment
         )
         let policy: any SystemPermissionPolicy = options.permissionPolicy
             ?? HostCapabilityPermissionPolicy(catalog: catalog, managementStore: managementStore)
