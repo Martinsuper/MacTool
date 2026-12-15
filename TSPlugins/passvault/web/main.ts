@@ -578,6 +578,14 @@ function requestedTabFromPayload(payload: unknown): TabName | undefined {
 // 旧版探测与一键迁移（页面与结果绝不显示口令/密钥）
 // ---------------------------------------------------------------------------
 
+/** 中继类型友好标签：概览与空态使用（与设计稿一致，不显示原始码）。 */
+function relayKindLabel(kind: unknown): string {
+  const k = asString(kind).toLowerCase();
+  if (k === "s3") return "S3 对象存储";
+  if (k === "fs") return "文件夹 (fs)";
+  return displayValue(kind);
+}
+
 function relaySummaryText(relay: RelayPublic): string {
   if (relay.kind === "fs") return `fs · ${relay.path || "（无路径）"}`;
   if (relay.kind === "s3") {
@@ -1441,7 +1449,7 @@ function renderSyncRelays(status: SyncStatus): void {
   if (relays.length === 0) {
     const li = document.createElement("li");
     li.className = "no-click";
-    li.textContent = `中继类型：${displayValue(status.relay_kind)}`;
+    li.textContent = `中继类型：${relayKindLabel(status.relay_kind)}`;
     list.replaceChildren(li);
     return;
   }
@@ -1560,7 +1568,7 @@ async function refreshSync(): Promise<void> {
       ["保险库 ID", displayValue(status.vault_id)],
       ["设备名称", displayValue(status.device_name)],
       ["设备 ID", displayValue(status.device_id)],
-      ["中继类型", displayValue(status.relay_kind)],
+      ["中继类型", relayKindLabel(status.relay_kind)],
       ["中继数量", String(relays.length > 0 ? relays.length : 1)],
       ["轮询间隔（秒）", displayValue(status.poll_secs)],
       ["元数据版本", displayValue(status.meta_version)],
