@@ -246,6 +246,10 @@ fieldset legend { font-size: 13px; font-weight: 600; color: var(--text); padding
 .detail-meta { display: grid; grid-template-columns: 88px 1fr; gap: 6px 12px; font-size: 13px; }
 .detail-meta dt { color: var(--secondary); }
 .detail-meta dd { margin: 0; word-break: break-all; }
+/* 长路径/长值卡片：标签与值上下堆叠，避免两列网格被长值挤乱 */
+.detail-meta.stacked { grid-template-columns: minmax(0, 1fr); gap: 10px 0; }
+.detail-meta.stacked dt { margin-top: 2px; }
+.detail-meta.stacked dd { overflow-wrap: anywhere; }
 
 .detail-notes {
   margin: 10px 0;

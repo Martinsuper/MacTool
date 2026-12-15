@@ -246,6 +246,7 @@ body {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 5px;
   min-width: 34px;
   height: 32px;
   padding: 0 8px;
@@ -257,6 +258,12 @@ body {
   font-size: 12px;
   cursor: pointer;
   transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
+}
+
+.mr-icon-btn svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
 }
 
 .mr-icon-btn:hover {
