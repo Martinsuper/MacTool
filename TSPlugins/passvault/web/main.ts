@@ -174,6 +174,10 @@ let generatedPairingCode: string | undefined;
 let backupImportPath: string | undefined;
 let setupProbeInFlight = false;
 let lastLegacyProbe: LegacyProbe | null = null; // 最近一次旧版探测结果（迁移前置拦截用）
+let viewSeq = 0; // 视图代次：锁定/失效时递增，过期异步响应不再回写界面
+let selectSeq = 0; // 条目选择代次：防止慢返回的旧详情覆盖新选择
+let pendingTabRequest: TabName | undefined; // 未解锁时收到的页签请求，解锁后重放
+const prefsTouched = new Set<string>(); // 用户已编辑的安全偏好字段，状态刷新不覆盖
 
 // ---------------------------------------------------------------------------
 // 基础工具
@@ -194,6 +198,7 @@ function setStatus(text: string, tone: "info" | "error" = "info"): void {
   if (node) {
     node.textContent = text;
     node.dataset.tone = tone;
+    node.setAttribute("aria-live", tone === "error" ? "assertive" : "polite");
   }
 }
 
@@ -275,6 +280,60 @@ async function confirmInline(
   return false;
 }
 
+/** 当前视图代次仍有效且保险库处于已解锁状态（异步响应回写前的复检）。 */
+function isCurrentView(seq: number): boolean {
+  return seq === viewSeq && vaultReady;
+}
+
+/** 成功后的刷新失败不推翻已生效的操作结果（吞错，状态行保留成功提示）。 */
+async function quiet(action: () => Promise<unknown>): Promise<void> {
+  try {
+    await action();
+  } catch {
+    // 刷新失败仅意味着界面暂旧，用户点「刷新」即可恢复。
+  }
+}
+
+const busyPromises = new WeakMap<HTMLButtonElement, Promise<unknown>>();
+
+/** 执行期间禁用按钮防重复提交；重复触发直接复用在飞的那次结果。 */
+async function withBusy<T>(
+  button: HTMLButtonElement | null | undefined,
+  action: () => Promise<T>,
+): Promise<T> {
+  if (!button) return action();
+  const existing = busyPromises.get(button);
+  if (existing) return existing as Promise<T>;
+  button.disabled = true;
+  const promise = (async (): Promise<T> => {
+    try {
+      return await action();
+    } finally {
+      button.disabled = false;
+      busyPromises.delete(button);
+    }
+  })();
+  busyPromises.set(button, promise);
+  return promise;
+}
+
+/** 两段确认 + 执行期禁用：确认后到动作完成前按钮不可再点，杜绝并发重复执行。 */
+async function confirmAction(
+  button: HTMLButtonElement,
+  message: string,
+  confirmLabel: string,
+  action: () => Promise<unknown>,
+): Promise<boolean> {
+  if (!(await confirmInline(button, message, confirmLabel))) return false;
+  button.disabled = true;
+  try {
+    await action();
+  } finally {
+    button.disabled = false;
+  }
+  return true;
+}
+
 function formatTimestamp(ts: number): string {
   if (!ts) return "—";
   const ms = ts < 10_000_000_000 ? ts * 1000 : ts;
@@ -329,36 +388,73 @@ function setVaultBadge(state: "setup" | "locked" | "unlocked" | "unknown"): void
 
 /** 锁定/未初始化时清掉 DOM 中的列表、详情与一切敏感输入缓存。 */
 function clearSensitiveDom(): void {
+  selectSeq += 1; // 在飞的条目详情请求回来也不得回写详情
   selectedID = undefined;
   currentDetail = undefined;
   currentItems = [];
   generatedPairingCode = undefined;
   backupImportPath = undefined;
-  relayEditorMode = null;
+  lastSyncStatus = undefined;
+  closeRelayEditor();
   const list = qs<HTMLUListElement>("#items");
   if (list) list.replaceChildren();
   const detailEmpty = qs<HTMLElement>("#detail-empty");
   const detailView = qs<HTMLElement>("#detail-view");
   if (detailEmpty) detailEmpty.hidden = false;
   if (detailView) detailView.hidden = true;
-  const joinCode = qs<HTMLTextAreaElement>("#setup-join-code");
-  if (joinCode) joinCode.value = "";
+  resetItemForms();
+  // 详情已渲染的标题/元数据/备注/字段、审计行、同步概览与设备列表不得在锁定后残留于隐藏 DOM。
+  const detailTitle = qs<HTMLElement>("#detail-title");
+  if (detailTitle) detailTitle.textContent = "";
+  qs<HTMLElement>("#detail-meta")?.replaceChildren();
+  const notesEl = qs<HTMLElement>("#detail-notes");
+  if (notesEl) notesEl.textContent = "";
+  qs<HTMLElement>("#detail-fields")?.replaceChildren();
+  qs<HTMLTableSectionElement>("#audit-rows")?.replaceChildren();
+  const auditMeta = qs<HTMLElement>("#audit-meta");
+  if (auditMeta) auditMeta.textContent = "";
+  qs<HTMLElement>("#sync-overview")?.replaceChildren();
+  qs<HTMLUListElement>("#sync-relays")?.replaceChildren();
+  qs<HTMLUListElement>("#sync-devices")?.replaceChildren();
+  qs<HTMLElement>("#sync-notice")?.toggleAttribute("hidden", true);
+  const noticeText = qs<HTMLElement>("#sync-notice-text");
+  if (noticeText) noticeText.textContent = "";
+  // 设置页状态文本回退占位（解锁后由 renderSettingsStatus 重新填充）。
+  for (const selector of ["#settings-vaultid", "#settings-itemcount", "#settings-headless-state"]) {
+    const node = qs<HTMLElement>(selector);
+    if (node) node.textContent = "—";
+  }
   const pairingText = qs<HTMLTextAreaElement>("#pairing-code-text");
   if (pairingText) pairingText.value = "";
   qs<HTMLElement>("#pairing-code-box")?.toggleAttribute("hidden", true);
   qs<HTMLElement>("#pairing-generate-row")?.removeAttribute("hidden");
-  for (const selector of [
-    "#add-password",
-    "#set-field-value",
-    "#pref-headless",
-    "#backup-export-pass",
-    "#backup-import-pass",
-  ]) {
-    const input = qs<HTMLInputElement>(selector);
-    if (input) input.value = "";
+  // 工作区内全部输入（含中继凭据 rp/rs/re-*、备份路径显示、搜索词、偏好口令）一律清零。
+  for (const input of Array.from(
+    document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+      "#workspace input, #workspace textarea, #workspace select",
+    ),
+  )) {
+    if (input instanceof HTMLSelectElement) {
+      input.selectedIndex = 0;
+    } else if (
+      input instanceof HTMLInputElement &&
+      (input.type === "checkbox" || input.type === "radio")
+    ) {
+      input.checked = false;
+    } else {
+      input.value = "";
+    }
+  }
+  for (const selector of ["#setup-migrate-result", "#settings-migrate-result", "#setup-join-result", "#backup-result"]) {
+    const box = qs<HTMLElement>(selector);
+    if (box) {
+      box.hidden = true;
+      box.textContent = "";
+    }
   }
   const banner = qs<HTMLElement>("#pending-banner");
   if (banner) banner.hidden = true;
+  qs<HTMLUListElement>("#pending-list")?.replaceChildren();
 }
 
 function applyStatus(raw: unknown): VaultStatus | undefined {
@@ -368,7 +464,9 @@ function applyStatus(raw: unknown): VaultStatus | undefined {
   const lockedView = qs<HTMLElement>("#locked-view");
   const workspace = qs<HTMLElement>("#workspace");
   const needsSetup = status.needsSetup === true;
-  const locked = !needsSetup && status.locked === true;
+  // 失败关闭：空对象/畸形状态绝不当作已解锁（原生默认 false 会误判为 unlocked）。
+  const known = typeof status.needsSetup === "boolean" || typeof status.locked === "boolean";
+  const locked = !needsSetup && (status.locked !== false || !known);
   vaultReady = !needsSetup && !locked;
 
   if (setupView) setupView.hidden = !needsSetup;
@@ -384,26 +482,54 @@ function applyStatus(raw: unknown): VaultStatus | undefined {
   else if (locked) setVaultBadge("locked");
   else setVaultBadge("unlocked");
 
-  if (!vaultReady) clearSensitiveDom();
+  if (!vaultReady) {
+    viewSeq += 1; // 代次失效：在飞的列表/同步/审计响应回来后不再回写
+    clearSensitiveDom();
+  }
   return status;
 }
 
 async function refreshStatus(options: { probeIfSetup?: boolean } = {}): Promise<VaultStatus | undefined> {
-  const raw = await invoke<unknown>("status", {});
+  let raw: unknown;
+  try {
+    raw = await invoke<unknown>("status", {});
+  } catch (error) {
+    // 状态获取失败按失败关闭处理：切到锁定视图而不是保留过期的已解锁界面。
+    applyStatus({ needsSetup: false, locked: true });
+    throw error;
+  }
   const status = applyStatus(raw);
   if (status?.needsSetup && options.probeIfSetup) {
     void probeLegacyAll();
   }
   if (vaultReady) {
     renderSettingsStatus();
-    if (activeTab === "vault") {
-      await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
-    } else if (activeTab === "audit") {
-      await refreshAudit();
-    } else if (activeTab === "sync") {
-      await refreshSync();
+    // 未解锁时收到的页签请求现在重放（解锁后落到正确页签）。
+    if (pendingTabRequest) {
+      const requested = pendingTabRequest;
+      pendingTabRequest = undefined;
+      switchTab(requested);
     }
-    await refreshPending();
+    let firstError: unknown;
+    try {
+      if (activeTab === "vault") {
+        await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
+      } else if (activeTab === "audit") {
+        await refreshAudit();
+      } else if (activeTab === "sync") {
+        await refreshSync();
+      }
+    } catch (error) {
+      firstError = error; // 单页签失败不连坐其余刷新，只提示一次
+    }
+    try {
+      await refreshPending();
+    } catch (error) {
+      firstError ??= error;
+    }
+    if (firstError !== undefined) {
+      setStatus(`部分数据刷新失败：${errorText(firstError)}`, "error");
+    }
   }
   return status;
 }
@@ -412,10 +538,20 @@ async function refreshStatus(options: { probeIfSetup?: boolean } = {}): Promise<
 // 页签
 // ---------------------------------------------------------------------------
 
+const VALID_TABS: readonly TabName[] = ["vault", "audit", "sync", "settings"];
+
+function isValidTab(value: unknown): value is TabName {
+  return typeof value === "string" && (VALID_TABS as readonly string[]).includes(value);
+}
+
 function switchTab(tab: TabName): void {
+  if (!isValidTab(tab)) return; // 未知页签值直接忽略，避免全部面板被隐藏
   activeTab = tab;
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>("[data-tab]"))) {
-    button.classList.toggle("active", button.dataset.tab === tab);
+    const isActive = button.dataset.tab === tab;
+    button.classList.toggle("active", isActive);
+    button.setAttribute("aria-selected", String(isActive));
+    button.tabIndex = isActive ? 0 : -1;
   }
   for (const panel of Array.from(document.querySelectorAll<HTMLElement>(".tab-panel"))) {
     panel.hidden = panel.id !== `tab-${tab}`;
@@ -431,9 +567,9 @@ function switchTab(tab: TabName): void {
 
 function requestedTabFromPayload(payload: unknown): TabName | undefined {
   if (!isRecord(payload)) return undefined;
-  if (typeof payload.tab === "string") return payload.tab as TabName;
-  if (isRecord(payload.status) && typeof payload.status.requestedTab === "string") {
-    return payload.status.requestedTab as TabName;
+  if (isValidTab(payload.tab)) return payload.tab;
+  if (isRecord(payload.status) && isValidTab(payload.status.requestedTab)) {
+    return payload.status.requestedTab;
   }
   return undefined;
 }
@@ -546,6 +682,10 @@ async function doMigrateLegacy(source: "setup" | "settings", button: HTMLButtonE
     }
     setStatus(text, "error");
   };
+  // 从未探测过时先补一次探测，避免前置拦截被空状态绕过。
+  if (!lastLegacyProbe) {
+    await probeLegacyAll();
+  }
   if (lastLegacyProbe && !lastLegacyProbe.daemonReachable) {
     showGuidance(
       "旧版守护进程未运行，暂时无法迁移。请先在 MacTool「设置」中启用旧版「密码库」插件并打开其窗口解锁，然后点击「探测旧版」确认显示已解锁，再点击迁移。",
@@ -571,16 +711,13 @@ async function doMigrateLegacy(source: "setup" | "settings", button: HTMLButtonE
     resultBox.textContent = "正在连接旧版守护进程并迁移数据…";
   }
   button.disabled = true;
+  let raw: unknown;
   try {
-    const raw = await invoke<unknown>("migrate-legacy", {
+    raw = await invoke<unknown>("migrate-legacy", {
       includeSyncRelays: includeSync,
       includeSecrets: true,
       conflictPolicy: conflict,
     });
-    if (resultBox) renderMigrateResult(resultBox, raw);
-    setStatus("旧版数据迁移完成。");
-    await refreshStatus({ probeIfSetup: false });
-    await probeLegacyAll();
   } catch (error) {
     if (resultBox) {
       resultBox.hidden = false;
@@ -589,6 +726,15 @@ async function doMigrateLegacy(source: "setup" | "settings", button: HTMLButtonE
     throw error;
   } finally {
     button.disabled = false;
+  }
+  // 迁移本身已成功：后续刷新失败不得把结果改写成「迁移失败」诱导重复迁移。
+  if (resultBox) renderMigrateResult(resultBox, raw);
+  setStatus("旧版数据迁移完成。");
+  try {
+    await refreshStatus({ probeIfSetup: false });
+    await probeLegacyAll();
+  } catch {
+    setStatus("迁移完成，但界面刷新失败，请点击顶部「刷新」。", "error");
   }
 }
 
@@ -658,8 +804,17 @@ function renderItems(items: ItemMeta[]): void {
         }
         li.append(tags);
       }
+      li.tabIndex = 0;
+      li.setAttribute("role", "button");
+      if (String(item.id) === selectedID) li.setAttribute("aria-current", "true");
       li.addEventListener("click", () => {
         void guard(() => selectItem(String(item.id)));
+      });
+      li.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          void guard(() => selectItem(String(item.id)));
+        }
       });
       return li;
     }),
@@ -724,11 +879,13 @@ function renderDetail(detail: ItemDetail): void {
           });
           const delivered = isRecord(receipt) ? receipt.delivered : undefined;
           const reason = isRecord(receipt) ? asString(receipt.reason) : "";
-          setStatus(
-            delivered === false
-              ? `未投放：${reason || "已拒绝审批"}`
-              : `已复制字段 ${field.name} 到剪贴板，将按设置自动清除。`,
-          );
+          if (delivered === false) {
+            setStatus(`未投放：${reason || "已拒绝审批"}`, "error");
+          } else if (delivered === true) {
+            setStatus(`已复制字段 ${field.name} 到剪贴板，将按设置自动清除。`);
+          } else {
+            throw new Error("投放回执异常，未能确认是否已复制，请到目标处核对后再试");
+          }
         });
       });
       const removeBtn = document.createElement("button");
@@ -737,13 +894,21 @@ function renderDetail(detail: ItemDetail): void {
       removeBtn.className = "danger";
       removeBtn.addEventListener("click", () => {
         void guard(async () => {
-          if (!(await confirmInline(removeBtn, `确定删除字段「${field.name}」吗？再次点击删除确认。`))) return;
-          await invoke("item-remove-field", {
-            id_or_title: String(detail.id),
-            name: field.name,
-          });
+          const detailID = String(detail.id);
+          const removed = await confirmAction(
+            removeBtn,
+            `确定删除字段「${field.name}」吗？再次点击删除确认。`,
+            "再次点击删除确认",
+            async () => {
+              await invoke("item-remove-field", {
+                id_or_title: detailID,
+                name: field.name,
+              });
+            },
+          );
+          if (!removed) return;
           setStatus(`已删除字段 ${field.name}。`);
-          await selectItem(String(detail.id));
+          await quiet(() => selectItem(detailID));
         });
       });
       li.append(copyBtn, removeBtn);
@@ -752,9 +917,21 @@ function renderDetail(detail: ItemDetail): void {
   );
 }
 
+/** 切条目/清详情时隐藏并重置编辑与设字段表单，杜绝跨条目残留值误提交。 */
+function resetItemForms(): void {
+  const edit = qs<HTMLFormElement>("#edit-form");
+  if (edit) {
+    edit.hidden = true;
+    edit.reset();
+  }
+  qs<HTMLFormElement>("#set-field-form")?.reset();
+}
+
 function clearDetail(): void {
+  selectSeq += 1; // 在飞的详情响应不再回写
   currentDetail = undefined;
   selectedID = undefined;
+  resetItemForms();
   const empty = qs<HTMLElement>("#detail-empty");
   const view = qs<HTMLElement>("#detail-view");
   if (empty) empty.hidden = false;
@@ -762,9 +939,20 @@ function clearDetail(): void {
 }
 
 async function selectItem(id: string): Promise<void> {
+  const seq = ++selectSeq;
+  const vseq = viewSeq;
   selectedID = id;
+  resetItemForms();
   renderItems(currentItems);
-  const raw = await invoke<unknown>("item-get", { id_or_title: id });
+  let raw: unknown;
+  try {
+    raw = await invoke<unknown>("item-get", { id_or_title: id });
+  } catch (error) {
+    if (seq === selectSeq) clearDetail();
+    throw error;
+  }
+  // 慢返回的旧选择/锁定后到达的响应一律丢弃，避免详情与高亮错位。
+  if (seq !== selectSeq || !isCurrentView(vseq)) return;
   if (!isRecord(raw)) throw new Error("读取条目详情失败：响应不是对象");
   const detail: ItemDetail = {
     id: (raw.id as number | string | undefined) ?? id,
@@ -795,11 +983,18 @@ async function selectItem(id: string): Promise<void> {
 
 async function refreshItems(query = ""): Promise<void> {
   if (!vaultReady) return;
+  const seq = viewSeq;
   const raw = query.trim()
     ? await invoke<unknown>("search", { query: query.trim() })
     : await invoke<unknown>("item-list", { query: "" });
+  if (!isCurrentView(seq)) return; // 锁定后到达的响应不得回写
   currentItems = normalizeItems(raw);
   renderItems(currentItems);
+  // 无查询全量刷新后若当前详情条目已不存在（被同步删改），详情一并失效。
+  if (!query.trim() && currentDetail) {
+    const stillThere = currentItems.some((item) => String(item.id) === String(currentDetail?.id));
+    if (!stillThere) clearDetail();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -835,13 +1030,14 @@ async function refreshPending(): Promise<void> {
     banner.hidden = true;
     return;
   }
+  const seq = viewSeq;
   let requests: PendingRequest[];
   try {
     requests = normalizePending(await invoke<unknown>("pending-list", {}));
   } catch {
-    banner.hidden = true;
-    return;
+    return; // 加载失败保留上一帧横幅内容，不与「无待批准请求」混淆
   }
+  if (!isCurrentView(seq)) return;
   banner.hidden = requests.length === 0;
   list.replaceChildren(
     ...requests.map((request) => {
@@ -861,6 +1057,7 @@ async function refreshPending(): Promise<void> {
       const input = document.createElement("input");
       input.type = "password";
       input.placeholder = "确认口令";
+      input.setAttribute("aria-label", "确认口令");
       input.autocomplete = "off";
       const button = document.createElement("button");
       button.type = "button";
@@ -868,11 +1065,13 @@ async function refreshPending(): Promise<void> {
       button.addEventListener("click", () => {
         void guard(async () => {
           const passphrase = input.value;
-          input.value = "";
           if (!passphrase) throw new Error("请输入确认口令");
-          await invoke("approve-headless", { request_id: request.id, passphrase });
+          input.value = "";
+          await withBusy(button, async () => {
+            await invoke("approve-headless", { request_id: request.id, passphrase });
+          });
           setStatus("已批准待确认请求。");
-          await refreshPending();
+          await quiet(() => refreshPending());
         });
       });
       li.append(label, input, button);
@@ -889,8 +1088,10 @@ async function refreshAudit(): Promise<void> {
   if (!vaultReady) return;
   const btn = qs<HTMLButtonElement>("#btn-audit-refresh");
   if (btn) btn.disabled = true;
+  const seq = viewSeq;
   try {
     const raw = await invoke<unknown>("audit-tail", { limit: 100 });
+    if (!isCurrentView(seq)) return;
     const rows = (Array.isArray(raw) ? raw : []).flatMap((entry): AuditRow[] => {
       if (!isRecord(entry)) return [];
       return [
@@ -1048,6 +1249,8 @@ function captureRelay(prefix: string): RelayFormValues {
   const secretInput = qs<HTMLInputElement>(`#${prefix}-secretkey`);
   const secretKey = secretInput?.value ?? "";
   if (secretInput) secretInput.value = "";
+  const accessInput = qs<HTMLInputElement>(`#${prefix}-accesskey`);
+  if (accessInput) accessInput.value = ""; // 两把凭据读完即清，不在 DOM 残留
   return {
     kind: "s3",
     endpoint: (qs<HTMLInputElement>(`#${prefix}-endpoint`)?.value ?? "").trim(),
@@ -1067,6 +1270,12 @@ function validateRelay(relay: RelayFormValues): string | undefined {
   for (const key of ["endpoint", "region", "bucket", "access_key", "secret_key"] as const) {
     if (!asString(relay[key]).trim()) return `S3 中继缺少必填字段：${key}`;
   }
+  try {
+    const url = new URL(asString(relay.endpoint).trim());
+    if (url.protocol !== "http:" && url.protocol !== "https:") return "S3 Endpoint 必须是 http(s) URL";
+  } catch {
+    return "S3 Endpoint 不是有效的 URL";
+  }
   return undefined;
 }
 
@@ -1078,12 +1287,13 @@ function fillRelayForm(prefix: string, relay: RelayPublic | undefined): void {
   };
   if (!kindSelect) return;
   if (!relay) {
-    kindSelect.value = "s3";
+    // 新增中继与启用表单保持同一默认（fs、空字段），避免预填 s3/prefix 误建错中继。
+    kindSelect.value = "fs";
     set("path", "");
     set("endpoint", "");
     set("region", "");
     set("bucket", "");
-    set("prefix", "passvault");
+    set("prefix", "");
     set("accesskey", "");
     set("secretkey", "");
     const vhost = qs<HTMLInputElement>(`#${prefix}-vhost`);
@@ -1162,13 +1372,13 @@ function normalizePeers(raw: unknown): SyncPeer[] {
   return out;
 }
 
-function renderSyncDevices(peers: SyncPeer[]): void {
+function renderSyncDevices(peers: SyncPeer[], loadFailed = false): void {
   const list = qs<HTMLUListElement>("#sync-devices");
   if (!list) return;
   if (peers.length === 0) {
     const li = document.createElement("li");
     li.className = "no-click";
-    li.textContent = "暂无设备信息。";
+    li.textContent = loadFailed ? "设备信息加载失败，请点击「刷新同步状态」重试。" : "暂无设备信息。";
     list.replaceChildren(li);
     return;
   }
@@ -1201,10 +1411,17 @@ function renderSyncDevices(peers: SyncPeer[]): void {
         removeBtn.className = "danger";
         removeBtn.addEventListener("click", () => {
           void guard(async () => {
-            if (!(await confirmInline(removeBtn, `确定撤销设备「${peer.name || peer.device_id}」吗？再次点击撤销确认。`))) return;
-            await invoke("sync-device-remove", { device_id: peer.device_id });
+            const removed = await confirmAction(
+              removeBtn,
+              `确定撤销设备「${peer.name || peer.device_id}」吗？再次点击撤销确认。`,
+              "再次点击撤销确认",
+              async () => {
+                await invoke("sync-device-remove", { device_id: peer.device_id });
+              },
+            );
+            if (!removed) return;
             setStatus("已撤销设备。");
-            await refreshSync();
+            await quiet(() => refreshSync());
           });
         });
         li.append(removeBtn);
@@ -1268,10 +1485,17 @@ function renderSyncRelays(status: SyncStatus): void {
         removeBtn.className = "danger";
         removeBtn.addEventListener("click", () => {
           void guard(async () => {
-            if (!(await confirmInline(removeBtn, "确定移除副中继吗？主中继不受影响。再次点击移除确认。"))) return;
-            await invoke("sync-relay-update", { kind: "remove", index });
+            const removed = await confirmAction(
+              removeBtn,
+              "确定移除副中继吗？主中继不受影响。再次点击移除确认。",
+              "再次点击移除确认",
+              async () => {
+                await invoke("sync-relay-update", { kind: "remove", index });
+              },
+            );
+            if (!removed) return;
             setStatus("副中继已移除。");
-            await refreshSync();
+            await quiet(() => refreshSync());
           });
         });
         row.append(removeBtn);
@@ -1309,7 +1533,9 @@ function closeRelayEditor(): void {
 
 async function refreshSync(): Promise<void> {
   if (!vaultReady) return;
+  const seq = viewSeq;
   const raw = await invoke<unknown>("sync-status", {});
+  if (!isCurrentView(seq)) return; // 锁定后到达的响应不得回写
   const status: SyncStatus = isRecord(raw) ? (raw as SyncStatus) : {};
   lastSyncStatus = status;
   renderSyncNotice(status);
@@ -1346,15 +1572,17 @@ async function refreshSync(): Promise<void> {
   renderSyncRelays(status);
 
   let peers = normalizePeers(status.peers);
+  let devicesLoadFailed = false;
   if (peers.length === 0) {
     try {
       const devicesRaw = await invoke<unknown>("sync-devices", {});
+      if (!isCurrentView(seq)) return;
       if (isRecord(devicesRaw)) peers = normalizePeers(devicesRaw.peers);
     } catch {
-      peers = [];
+      devicesLoadFailed = true; // 与「暂无设备」区分显示，见 renderSyncDevices
     }
   }
-  renderSyncDevices(peers);
+  renderSyncDevices(peers, devicesLoadFailed);
 }
 
 // ---------------------------------------------------------------------------
@@ -1384,14 +1612,15 @@ function renderSettingsStatus(): void {
   );
   const settings = status.settings;
   if (settings) {
-    if (typeof settings.autoLockMinutes === "number") {
+    // 用户已改动过的字段不再被周期刷新覆盖（保存成功后在提交处理里清 touched）。
+    if (typeof settings.autoLockMinutes === "number" && !prefsTouched.has("#pref-autolock")) {
       setInputValueIfNotFocused("#pref-autolock", String(settings.autoLockMinutes));
     }
-    if (typeof settings.clipboardTtlSeconds === "number") {
+    if (typeof settings.clipboardTtlSeconds === "number" && !prefsTouched.has("#pref-clipboard-ttl")) {
       setInputValueIfNotFocused("#pref-clipboard-ttl", String(settings.clipboardTtlSeconds));
     }
     const biometric = qs<HTMLInputElement>("#pref-biometric");
-    if (biometric && document.activeElement !== biometric) {
+    if (biometric && document.activeElement !== biometric && !prefsTouched.has("#pref-biometric")) {
       biometric.checked = settings.requireBiometricOnUnlock === true;
     }
   }
@@ -1405,16 +1634,17 @@ async function unlockVault(): Promise<void> {
   await invoke("unlock", { caller: "com.mactool.ts.passvault/web" });
   generatedPairingCode = undefined;
   await refreshStatus();
+  if (!vaultReady) throw new Error("解锁未生效：状态仍为锁定或未初始化，请重试");
   setStatus("保险库已解锁。");
-  if (vaultReady && currentItems.length > 0 && !currentDetail) {
-    await selectItem(String(currentItems[0].id));
+  if (currentItems.length > 0 && !currentDetail) {
+    await quiet(() => selectItem(String(currentItems[0].id)));
   }
 }
 
 async function lockVault(): Promise<void> {
   await invoke("lock", { caller: "com.mactool.ts.passvault/web" });
-  applyStatus({ needsSetup: false, locked: true, ...lastStatus });
-  clearSensitiveDom();
+  // 显式 locked:true 必须在展开之后，否则 lastStatus.locked=false 会把它覆盖回去。
+  applyStatus({ ...lastStatus, needsSetup: false, locked: true });
   setStatus("保险库已锁定。");
 }
 
@@ -1441,14 +1671,17 @@ function wireEvents(): void {
       setStatus("已刷新。");
     });
   });
-  qs<HTMLButtonElement>("#btn-lock")?.addEventListener("click", () => {
-    void guard(() => lockVault());
+  qs<HTMLButtonElement>("#btn-lock")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
+    void guard(() => withBusy(button, () => lockVault()));
   });
-  qs<HTMLButtonElement>("#btn-unlock")?.addEventListener("click", () => {
-    void guard(() => unlockVault());
+  qs<HTMLButtonElement>("#btn-unlock")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
+    void guard(() => withBusy(button, () => unlockVault()));
   });
-  qs<HTMLButtonElement>("#btn-locked-unlock")?.addEventListener("click", () => {
-    void guard(() => unlockVault());
+  qs<HTMLButtonElement>("#btn-locked-unlock")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
+    void guard(() => withBusy(button, () => unlockVault()));
   });
 
   // 首次引导
@@ -1461,20 +1694,28 @@ function wireEvents(): void {
       await doMigrateLegacy("setup", button);
     });
   });
-  qs<HTMLButtonElement>("#btn-vault-init")?.addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-vault-init")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
-      await invoke("vault-init", { caller: "com.mactool.ts.passvault/web" });
+      await withBusy(button, async () => {
+        await invoke("vault-init", { caller: "com.mactool.ts.passvault/web" });
+      });
       await refreshStatus();
+      if (!vaultReady) throw new Error("密码库创建后状态未达已解锁，请点击「刷新」确认");
       setStatus("全新纯 TS 密码库已创建并解锁。");
     });
   });
-  qs<HTMLButtonElement>("#btn-sync-join")?.addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-sync-join")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
+      if (button.disabled) return;
       const codeInput = qs<HTMLTextAreaElement>("#setup-join-code");
       const code = codeInput?.value ?? "";
+      if (!code.trim()) throw new Error("请先粘贴配对码");
       if (codeInput) codeInput.value = ""; // 提交瞬间清空，DOM 不留配对码。
       const deviceName = qs<HTMLInputElement>("#setup-join-device")?.value.trim() ?? "";
       const resultBox = qs<HTMLElement>("#setup-join-result");
+      button.disabled = true;
       try {
         const raw = await invoke<unknown>("sync-join", {
           code: code.trim(),
@@ -1485,15 +1726,16 @@ function wireEvents(): void {
           const joined = isRecord(raw) ? raw : {};
           resultBox.textContent = `已加入同步网格：保险库 ${displayValue(joined.vault_id)}，共 ${displayValue(joined.item_count)} 个条目。`;
         }
-        if (codeInput) codeInput.value = "";
-        await refreshStatus();
         setStatus("已通过配对码加入同步网格。");
+        await quiet(() => refreshStatus());
       } catch (error) {
         if (resultBox) {
           resultBox.hidden = false;
           resultBox.textContent = `加入失败：${errorText(error)}（配对码输入已清空，请重新粘贴）。`;
         }
         throw error;
+      } finally {
+        button.disabled = false;
       }
     });
   });
@@ -1513,32 +1755,40 @@ function wireEvents(): void {
   });
   qs<HTMLFormElement>("#add-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
+    const submitBtn = qs<HTMLButtonElement>("#add-form button[type='submit']");
     void guard(async () => {
       const passwordInput = qs<HTMLInputElement>("#add-password");
       const password = passwordInput?.value ?? "";
       if (passwordInput) passwordInput.value = ""; // 先清口令输入，再发请求。
-      const created = await invoke<unknown>("item-add", {
-        title: qs<HTMLInputElement>("#add-title")?.value.trim() ?? "",
-        username: optionalOrNull(qs<HTMLInputElement>("#add-username")?.value ?? ""),
-        url: optionalOrNull(qs<HTMLInputElement>("#add-url")?.value ?? ""),
-        notes: optionalOrNull(qs<HTMLTextAreaElement>("#add-notes")?.value ?? ""),
-        tags: parseTags(qs<HTMLInputElement>("#add-tags")?.value ?? ""),
-        fields: password ? [{ name: "password", value: password, sensitive: true }] : [],
-      });
+      const created = await withBusy(submitBtn, async () =>
+        invoke<unknown>("item-add", {
+          title: qs<HTMLInputElement>("#add-title")?.value.trim() ?? "",
+          username: optionalOrNull(qs<HTMLInputElement>("#add-username")?.value ?? ""),
+          url: optionalOrNull(qs<HTMLInputElement>("#add-url")?.value ?? ""),
+          notes: optionalOrNull(qs<HTMLTextAreaElement>("#add-notes")?.value ?? ""),
+          tags: parseTags(qs<HTMLInputElement>("#add-tags")?.value ?? ""),
+          fields: password ? [{ name: "password", value: password, sensitive: true }] : [],
+        }),
+      );
       const form = qs<HTMLFormElement>("#add-form");
       form?.reset();
       if (form) form.hidden = true;
       setStatus("已新增条目。");
-      await refreshStatus();
-      await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
-      const newID = isRecord(created) ? created.id : undefined;
-      if (typeof newID === "number" || typeof newID === "string") {
-        await selectItem(String(newID));
-      }
+      await quiet(async () => {
+        await refreshStatus();
+        await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
+        const newID = isRecord(created) ? created.id : undefined;
+        if (typeof newID === "number" || typeof newID === "string") {
+          await selectItem(String(newID));
+        }
+      });
     });
   });
   qs<HTMLButtonElement>("#btn-edit-toggle")?.addEventListener("click", () => {
-    if (!currentDetail) return;
+    if (!currentDetail) {
+      setStatus("请先选择左侧条目，再编辑元数据。", "error");
+      return;
+    }
     const setVal = (selector: string, value: string) => {
       const input = qs<HTMLInputElement | HTMLTextAreaElement>(selector);
       if (input) input.value = value;
@@ -1553,52 +1803,74 @@ function wireEvents(): void {
   });
   qs<HTMLFormElement>("#edit-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
+    const submitBtn = qs<HTMLButtonElement>("#edit-form button[type='submit']");
     void guard(async () => {
       if (!currentDetail) throw new Error("尚未选中条目");
-      await invoke("item-update", {
-        id_or_title: String(currentDetail.id),
-        title: qs<HTMLInputElement>("#edit-title")?.value.trim() ?? "",
-        url: optionalOrNull(qs<HTMLInputElement>("#edit-url")?.value ?? ""),
-        username: optionalOrNull(qs<HTMLInputElement>("#edit-username")?.value ?? ""),
-        notes: optionalOrNull(qs<HTMLTextAreaElement>("#edit-notes")?.value ?? ""),
-        tags: parseTags(qs<HTMLInputElement>("#edit-tags")?.value ?? ""),
+      const detailID = String(currentDetail.id); // 提交瞬间锁定目标条目，防切换串扰
+      await withBusy(submitBtn, async () => {
+        await invoke("item-update", {
+          id_or_title: detailID,
+          title: qs<HTMLInputElement>("#edit-title")?.value.trim() ?? "",
+          url: optionalOrNull(qs<HTMLInputElement>("#edit-url")?.value ?? ""),
+          username: optionalOrNull(qs<HTMLInputElement>("#edit-username")?.value ?? ""),
+          notes: optionalOrNull(qs<HTMLTextAreaElement>("#edit-notes")?.value ?? ""),
+          tags: parseTags(qs<HTMLInputElement>("#edit-tags")?.value ?? ""),
+        });
       });
       const form = qs<HTMLFormElement>("#edit-form");
       if (form) form.hidden = true;
       setStatus("已保存修改。");
-      await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
-      await selectItem(String(currentDetail.id));
+      await quiet(async () => {
+        await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
+        await selectItem(detailID);
+      });
     });
   });
   qs<HTMLFormElement>("#set-field-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
+    const submitBtn = qs<HTMLButtonElement>("#set-field-form button[type='submit']");
     void guard(async () => {
       if (!currentDetail) throw new Error("尚未选中条目");
+      const detailID = String(currentDetail.id);
+      // 先校验后清输入：校验失败不得吞掉用户已填的字段值。
+      const name = qs<HTMLInputElement>("#set-field-name")?.value.trim() ?? "";
       const valueInput = qs<HTMLInputElement>("#set-field-value");
       const value = valueInput?.value ?? "";
-      if (valueInput) valueInput.value = ""; // 提交瞬间清空字段值。
-      const name = qs<HTMLInputElement>("#set-field-name")?.value.trim() ?? "";
       if (!name) throw new Error("请填写字段名");
+      if (/[#\n\r]/.test(name)) throw new Error("字段名不能包含 # 或换行（会影响 pv:// 引用解析）");
       if (!value) throw new Error("请填写字段值");
-      await invoke("item-set-field", {
-        id_or_title: String(currentDetail.id),
-        name,
-        value,
-        sensitive: qs<HTMLInputElement>("#set-field-sensitive")?.checked === true,
+      const sensitive = qs<HTMLInputElement>("#set-field-sensitive")?.checked === true;
+      if (valueInput) valueInput.value = ""; // 提交瞬间清空字段值。
+      await withBusy(submitBtn, async () => {
+        await invoke("item-set-field", {
+          id_or_title: detailID,
+          name,
+          value,
+          sensitive,
+        });
       });
       setStatus(`已更新字段 ${name}。`);
-      await selectItem(String(currentDetail.id));
+      await quiet(() => selectItem(detailID));
     });
   });
   qs<HTMLButtonElement>("#btn-remove-item")?.addEventListener("click", (event) => {
     const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
       if (!currentDetail) throw new Error("尚未选中条目");
-      if (!(await confirmInline(button, `确定删除条目「${currentDetail.title}」吗？再次点击删除确认。`))) return;
-      await invoke("item-remove", { id_or_title: String(currentDetail.id) });
+      const detailID = String(currentDetail.id);
+      const detailTitle = currentDetail.title;
+      const removed = await confirmAction(
+        button,
+        `确定删除条目「${detailTitle}」吗？再次点击删除确认。`,
+        "再次点击删除确认",
+        async () => {
+          await invoke("item-remove", { id_or_title: detailID });
+        },
+      );
+      if (!removed) return;
       clearDetail();
-      await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
       setStatus("已删除条目。");
+      await quiet(() => refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? ""));
     });
   });
 
@@ -1625,6 +1897,7 @@ function wireEvents(): void {
   });
   qs<HTMLFormElement>("#sync-enable-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
+    const submitBtn = qs<HTMLButtonElement>("#btn-sync-enable");
     void guard(async () => {
       const deviceName = qs<HTMLInputElement>("#sync-device-name")?.value.trim() ?? "";
       if (!deviceName) throw new Error("请填写设备名称");
@@ -1638,14 +1911,21 @@ function wireEvents(): void {
         if (secondaryError) throw new Error(`第二中继：${secondaryError}`);
         relays.push(secondary);
       }
-      const pollSecs = Math.max(5, Math.round(Number(qs<HTMLInputElement>("#sync-poll-secs")?.value) || 300));
-      await invoke("sync-enable", {
-        device_name: deviceName,
-        relays,
-        poll_secs: pollSecs,
+      const pollRaw = (qs<HTMLInputElement>("#sync-poll-secs")?.value ?? "").trim();
+      const pollParsed = pollRaw === "" ? 300 : Number(pollRaw);
+      if (!Number.isFinite(pollParsed) || pollParsed < 5) {
+        throw new Error("轮询间隔必须是大于等于 5 的数字（秒）");
+      }
+      const pollSecs = Math.round(pollParsed);
+      await withBusy(submitBtn, async () => {
+        await invoke("sync-enable", {
+          device_name: deviceName,
+          relays,
+          poll_secs: pollSecs,
+        });
       });
       setStatus("同步已启用。");
-      await refreshSync();
+      await quiet(() => refreshSync());
     });
   });
 
@@ -1655,36 +1935,42 @@ function wireEvents(): void {
   });
   qs<HTMLButtonElement>("#btn-relay-editor-cancel")?.addEventListener("click", () => {
     closeRelayEditor();
-    // 取消编辑时一并清掉可能已填的 Secret Key。
+    // 取消编辑时一并清掉可能已填的 Access/Secret Key。
     const secret = qs<HTMLInputElement>("#re-secretkey");
     if (secret) secret.value = "";
+    const access = qs<HTMLInputElement>("#re-accesskey");
+    if (access) access.value = "";
   });
-  qs<HTMLButtonElement>("#btn-relay-editor-save")?.addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-relay-editor-save")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
       if (!relayEditorMode) throw new Error("尚未打开中继编辑器");
       const relay = captureRelay("re");
       const relayError = validateRelay(relay);
       if (relayError) throw new Error(relayError);
-      if (relayEditorMode.type === "add") {
-        await invoke("sync-relay-update", { kind: "add", relay });
-        setStatus("第二中继已添加并完成回填。");
-      } else {
-        await invoke("sync-relay-update", {
-          kind: "replace",
-          index: relayEditorMode.index,
-          relay,
-        });
-        setStatus("中继已替换。");
-      }
+      const mode = relayEditorMode;
+      await withBusy(button, async () => {
+        if (mode.type === "add") {
+          await invoke("sync-relay-update", { kind: "add", relay });
+        } else {
+          await invoke("sync-relay-update", {
+            kind: "replace",
+            index: mode.index,
+            relay,
+          });
+        }
+      });
+      setStatus(mode.type === "add" ? "第二中继已添加并完成回填。" : "中继已替换。");
       closeRelayEditor();
-      await refreshSync();
+      await quiet(() => refreshSync());
     });
   });
 
   // 同步：配对码
-  qs<HTMLButtonElement>("#btn-pairing-generate")?.addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-pairing-generate")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
-      const raw = await invoke<unknown>("sync-code", {});
+      const raw = await withBusy(button, async () => invoke<unknown>("sync-code", {}));
       const code = isRecord(raw) ? asString(raw.code) : "";
       if (!code) throw new Error("生成配对码失败：后端未返回配对码");
       generatedPairingCode = code;
@@ -1721,53 +2007,86 @@ function wireEvents(): void {
   qs<HTMLButtonElement>("#btn-sync-refresh")?.addEventListener("click", () => {
     void guard(() => refreshSync());
   });
-  qs<HTMLButtonElement>("#btn-sync-now")?.addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-sync-now")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
-      const raw = await invoke<unknown>("sync-now", {});
+      const raw = await withBusy(button, async () => invoke<unknown>("sync-now", {}));
       const summary = isRecord(raw)
         ? `同步完成：拉取 ${displayValue(raw.pulled_ops)}，推送 ${displayValue(raw.pushed_ops)}，应用 ${displayValue(raw.applied)}，冲突重命名 ${displayValue(raw.renamed_conflicts)}`
         : "同步完成。";
       setStatus(summary);
-      await refreshSync();
+      await quiet(() => refreshSync());
     });
   });
   qs<HTMLButtonElement>("#btn-sync-disable")?.addEventListener("click", (event) => {
     const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
-      if (!(await confirmInline(button, "确定停用同步吗？本地数据不受影响，远端对象保留。再次点击停用确认。"))) return;
-      await invoke("sync-disable", {});
+      const disabled = await confirmAction(
+        button,
+        "确定停用同步吗？本地数据不受影响，远端对象保留。再次点击停用确认。",
+        "再次点击停用确认",
+        async () => {
+          await invoke("sync-disable", {});
+        },
+      );
+      if (!disabled) return;
+      // 配对码变量与 DOM 文本框/容器一并清掉，停用后不得残留可见。
       generatedPairingCode = undefined;
+      const text = qs<HTMLTextAreaElement>("#pairing-code-text");
+      if (text) text.value = "";
+      qs<HTMLElement>("#pairing-code-box")?.toggleAttribute("hidden", true);
+      qs<HTMLElement>("#pairing-generate-row")?.removeAttribute("hidden");
       setStatus("同步已停用。");
-      await refreshSync();
+      await quiet(() => refreshSync());
     });
   });
 
   // 设置：安全偏好
+  for (const selector of ["#pref-autolock", "#pref-clipboard-ttl", "#pref-biometric"]) {
+    qs<HTMLInputElement>(selector)?.addEventListener("input", () => prefsTouched.add(selector));
+    qs<HTMLInputElement>(selector)?.addEventListener("change", () => prefsTouched.add(selector));
+  }
   qs<HTMLFormElement>("#prefs-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
+    const submitBtn = qs<HTMLButtonElement>("#prefs-form button[type='submit']");
     void guard(async () => {
+      const prev = lastStatus?.settings;
+      // 留空表示保持现值，绝不静默变成 0（不自动锁定）；非法输入明确报错。
+      const autoRaw = (qs<HTMLInputElement>("#pref-autolock")?.value ?? "").trim();
+      const autoParsed = autoRaw === "" ? (prev?.autoLockMinutes ?? 15) : Number(autoRaw);
+      if (!Number.isFinite(autoParsed) || autoParsed < 0) {
+        throw new Error("自动锁定分钟数必须是非负数字（0 表示不自动锁定）");
+      }
+      const ttlRaw = (qs<HTMLInputElement>("#pref-clipboard-ttl")?.value ?? "").trim();
+      const ttlParsed = ttlRaw === "" ? (prev?.clipboardTtlSeconds ?? 30) : Number(ttlRaw);
+      if (!Number.isFinite(ttlParsed) || ttlParsed < 1 || ttlParsed > 300) {
+        throw new Error("剪贴板清除秒数必须是 1–300 的数字");
+      }
       const headlessInput = qs<HTMLInputElement>("#pref-headless");
       const headlessValue = headlessInput?.value ?? "";
-      if (headlessInput) headlessInput.value = ""; // 提交瞬间清空口令输入。
       const clearHeadless = qs<HTMLInputElement>("#pref-headless-clear")?.checked === true;
       const patch: Record<string, unknown> = {
-        autoLockMinutes: Math.max(0, Math.round(Number(qs<HTMLInputElement>("#pref-autolock")?.value) || 0)),
-        clipboardTtlSeconds: Math.min(
-          300,
-          Math.max(1, Math.round(Number(qs<HTMLInputElement>("#pref-clipboard-ttl")?.value) || 30)),
-        ),
+        autoLockMinutes: Math.round(autoParsed),
+        clipboardTtlSeconds: Math.round(ttlParsed),
         requireBiometricOnUnlock: qs<HTMLInputElement>("#pref-biometric")?.checked === true,
       };
       if (clearHeadless) {
         patch.headlessPassphrase = null;
-        const clearBox = qs<HTMLInputElement>("#pref-headless-clear");
-        if (clearBox) clearBox.checked = false;
       } else if (headlessValue.length > 0) {
         patch.headlessPassphrase = headlessValue;
       }
-      await invoke("vault-settings", patch);
+      if (headlessInput) headlessInput.value = ""; // 提交瞬间清空口令输入。
+      await withBusy(submitBtn, async () => {
+        await invoke("vault-settings", patch);
+      });
+      // 保存成功后才取消「清除」勾选并解除 touched，失败时重试仍可清除。
+      if (clearHeadless) {
+        const clearBox = qs<HTMLInputElement>("#pref-headless-clear");
+        if (clearBox) clearBox.checked = false;
+      }
+      prefsTouched.clear();
       setStatus("安全偏好已保存。");
-      await refreshStatus();
+      await quiet(() => refreshStatus());
     });
   });
 
@@ -1783,31 +2102,41 @@ function wireEvents(): void {
   });
 
   // 设置：加密备份导出 / 导入
-  qs<HTMLButtonElement>("#btn-backup-export")?.addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-backup-export")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
       const passInput = qs<HTMLInputElement>("#backup-export-pass");
       const passphrase = passInput?.value ?? "";
-      if (passInput) passInput.value = ""; // 提交瞬间清空备份口令。
       if (!passphrase) throw new Error("请填写备份加密口令");
       const resultBox = qs<HTMLElement>("#backup-result");
-      const dialog = await mactool.dialog.save({
-        title: "导出加密备份",
-        defaultName: "passvault-backup.json",
-      });
-      if (dialog.cancelled || !dialog.path) {
-        setStatus("已取消导出（备份口令已清空，请重新输入）。");
-        return;
-      }
-      const raw = await invoke<unknown>("vault-export", {
-        passphrase,
-        filePath: dialog.path,
-      });
-      if (resultBox) {
-        resultBox.hidden = false;
-        const info = isRecord(raw) ? raw : {};
-        resultBox.textContent = `导出完成：${displayValue(info.path)}，共 ${displayValue(info.itemCount)} 个条目。`;
-      }
-      setStatus("加密备份导出完成。");
+      // 口令输错则备份不可恢复：先页内二次确认，确认后再弹保存对话框。
+      const confirmed = await confirmAction(
+        button,
+        "确定导出加密备份吗？此口令若输错将无法恢复，请确认已记牢。再次点击确认。",
+        "再次点击确认导出",
+        async () => {
+          if (passInput) passInput.value = ""; // 提交瞬间清空备份口令。
+          const dialog = await mactool.dialog.save({
+            title: "导出加密备份",
+            defaultName: "passvault-backup.json",
+          });
+          if (dialog.cancelled || !dialog.path) {
+            setStatus("已取消导出（备份口令已清空，请重新输入）。");
+            return;
+          }
+          const raw = await invoke<unknown>("vault-export", {
+            passphrase,
+            filePath: dialog.path,
+          });
+          if (resultBox) {
+            resultBox.hidden = false;
+            const info = isRecord(raw) ? raw : {};
+            resultBox.textContent = `导出完成：${displayValue(info.path)}，共 ${displayValue(info.itemCount)} 个条目。`;
+          }
+          setStatus("加密备份导出完成。");
+        },
+      );
+      void confirmed;
     });
   });
   qs<HTMLButtonElement>("#btn-backup-import-pick")?.addEventListener("click", () => {
@@ -1823,28 +2152,36 @@ function wireEvents(): void {
       if (display) display.value = backupImportPath;
     });
   });
-  qs<HTMLButtonElement>("#btn-backup-import")?.addEventListener("click", () => {
+  qs<HTMLButtonElement>("#btn-backup-import")?.addEventListener("click", (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
     void guard(async () => {
       const passInput = qs<HTMLInputElement>("#backup-import-pass");
       const passphrase = passInput?.value ?? "";
-      if (passInput) passInput.value = ""; // 提交瞬间清空备份口令。
       if (!passphrase) throw new Error("请填写备份解密口令");
       if (!backupImportPath) throw new Error("请先选择备份文件");
       const conflictPolicy =
         qs<HTMLSelectElement>("#backup-import-policy")?.value === "overwrite" ? "overwrite" : "skip";
+      const filePath = backupImportPath;
       const resultBox = qs<HTMLElement>("#backup-result");
-      const raw = await invoke<unknown>("vault-import", {
-        passphrase,
-        filePath: backupImportPath,
-        conflictPolicy,
-      });
+      if (passInput) passInput.value = ""; // 提交瞬间清空备份口令。
+      const raw = await withBusy(button, async () =>
+        invoke<unknown>("vault-import", {
+          passphrase,
+          filePath,
+          conflictPolicy,
+        }),
+      );
       if (resultBox) {
         resultBox.hidden = false;
         const info = isRecord(raw) ? raw : {};
         resultBox.textContent = `导入完成：新增 ${displayValue(info.imported)}，更新 ${displayValue(info.updated)}，跳过 ${displayValue(info.skipped)}。`;
       }
       setStatus("加密备份导入完成。");
-      await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
+      await quiet(async () => {
+        await refreshStatus(); // 条目数等状态同步刷新，不只刷列表
+        await refreshItems(qs<HTMLInputElement>("#search-input")?.value ?? "");
+        if (currentDetail) await selectItem(String(currentDetail.id));
+      });
     });
   });
 }
@@ -1879,23 +2216,26 @@ async function main(): Promise<void> {
   }
 
   if (app) app.dataset.hostStatus = "mactool";
+  const applyRequestedTab = (payload: unknown): void => {
+    const tab = requestedTabFromPayload(payload);
+    if (!tab) return;
+    if (vaultReady) {
+      switchTab(tab);
+    } else {
+      pendingTabRequest = tab; // 未解锁先存着，解锁后的 refreshStatus 会重放
+    }
+  };
   const offReady = on("vault:ready", (payload) => {
     if (isRecord(payload) && isRecord(payload.status)) {
       applyStatus(payload.status);
     }
-    const tab = requestedTabFromPayload(payload);
-    if (vaultReady && tab) {
-      switchTab(tab);
-    }
+    applyRequestedTab(payload);
   });
   const offTab = on("vault:tab", (payload) => {
     if (isRecord(payload) && isRecord(payload.status)) {
       applyStatus(payload.status);
     }
-    const tab = requestedTabFromPayload(payload);
-    if (vaultReady && tab) {
-      switchTab(tab);
-    }
+    applyRequestedTab(payload);
   });
   window.addEventListener(
     "pagehide",
@@ -1913,14 +2253,17 @@ async function main(): Promise<void> {
 
   try {
     const status = await refreshStatus({ probeIfSetup: true });
-    if (vaultReady && status?.requestedTab === "settings") {
-      switchTab("settings");
+    const initialTab = status?.requestedTab;
+    if (vaultReady && isValidTab(initialTab)) {
+      switchTab(initialTab);
     }
     if (vaultReady) {
-      await refreshPending();
-      if (currentItems.length > 0 && !currentDetail) {
-        await selectItem(String(currentItems[0].id));
-      }
+      await quiet(async () => {
+        await refreshPending();
+        if (currentItems.length > 0 && !currentDetail) {
+          await selectItem(String(currentItems[0].id));
+        }
+      });
       setStatus("已连接纯 TS 独立密码库。");
     } else if (status?.needsSetup) {
       setStatus("密码库尚未初始化，请选择迁移、新建或配对码加入。");
@@ -1928,8 +2271,10 @@ async function main(): Promise<void> {
       setStatus("密码库已锁定，请通过 Touch ID 解锁。");
     }
   } catch (error) {
+    // 启动状态获取失败时失败关闭到锁定视图，避免只剩顶栏的空白页。
+    applyStatus({ needsSetup: false, locked: true });
     setVaultBadge("unknown");
-    setStatus(`获取保险库状态失败：${errorText(error)}`, "error");
+    setStatus(`获取保险库状态失败：${errorText(error)}，请点击「刷新」重试。`, "error");
   }
 }
 

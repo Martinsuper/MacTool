@@ -96,19 +96,20 @@
         </div>
 
         <nav class="tabs" role="tablist" aria-label="密码库页签">
-          <button type="button" role="tab" data-tab="vault" class="tab active">保险库</button>
-          <button type="button" role="tab" data-tab="audit" class="tab">审计</button>
-          <button type="button" role="tab" data-tab="sync" class="tab">同步</button>
-          <button type="button" role="tab" data-tab="settings" class="tab">设置</button>
+          <button type="button" id="tabbtn-vault" role="tab" aria-controls="tab-vault" aria-selected="true" data-tab="vault" class="tab active">保险库</button>
+          <button type="button" id="tabbtn-audit" role="tab" aria-controls="tab-audit" aria-selected="false" tabindex="-1" data-tab="audit" class="tab">审计</button>
+          <button type="button" id="tabbtn-sync" role="tab" aria-controls="tab-sync" aria-selected="false" tabindex="-1" data-tab="sync" class="tab">同步</button>
+          <button type="button" id="tabbtn-settings" role="tab" aria-controls="tab-settings" aria-selected="false" tabindex="-1" data-tab="settings" class="tab">设置</button>
         </nav>
 
-        <section id="tab-vault" class="tab-panel">
+        <section id="tab-vault" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-vault" tabindex="0">
           <div class="vault-layout">
             <div class="vault-list-pane">
               <form id="search-form" class="search-form">
                 <input
                   id="search-input"
                   type="search"
+                  aria-label="搜索条目"
                   placeholder="搜索标题、用户名、URL 或标签（留空列出全部）"
                   autocomplete="off"
                 />
@@ -145,7 +146,7 @@
                 <form id="set-field-form">
                   <label>字段名 <input id="set-field-name" type="text" placeholder="password" /></label>
                   <label>字段值 <input id="set-field-value" type="password" autocomplete="new-password" /></label>
-                  <label>敏感字段 <input id="set-field-sensitive" type="checkbox" checked /></label>
+                  <label class="inline-check"><input id="set-field-sensitive" type="checkbox" checked /> 敏感字段</label>
                   <button type="submit">设置字段</button>
                 </form>
               </article>
@@ -164,20 +165,22 @@
           </div>
         </section>
 
-        <section id="tab-audit" class="tab-panel" hidden>
+        <section id="tab-audit" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-audit" tabindex="0" hidden>
           <div class="panel-actions">
             <button id="btn-audit-refresh" type="button">刷新审计日志</button>
             <span id="audit-meta" class="card-hint"></span>
           </div>
-          <table class="audit-table">
-            <thead>
-              <tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>详情</th></tr>
-            </thead>
-            <tbody id="audit-rows"></tbody>
-          </table>
+          <div class="table-scroll">
+            <table class="audit-table">
+              <thead>
+                <tr><th>时间</th><th>操作者</th><th>动作</th><th>对象</th><th>详情</th></tr>
+              </thead>
+              <tbody id="audit-rows"></tbody>
+            </table>
+          </div>
         </section>
 
-        <section id="tab-sync" class="tab-panel" hidden>
+        <section id="tab-sync" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-sync" tabindex="0" hidden>
           <div id="sync-notice" class="sync-notice" hidden>
             <div class="sync-notice-main">
               <span id="sync-notice-text"></span>
@@ -273,7 +276,7 @@
           </div>
         </section>
 
-        <section id="tab-settings" class="tab-panel" hidden>
+        <section id="tab-settings" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-settings" tabindex="0" hidden>
           <div class="card">
             <h3>纯 TS 独立引擎状态</h3>
             <dl class="detail-meta">
@@ -289,9 +292,9 @@
 
           <form id="prefs-form" class="card">
             <h3>本地安全偏好</h3>
-            <label>自动锁定（分钟，0 表示不自动锁定） <input id="pref-autolock" type="number" min="0" step="1" /></label>
-            <label>剪贴板自动清除（秒，1–300） <input id="pref-clipboard-ttl" type="number" min="1" max="300" step="1" /></label>
-            <label class="inline-check"> <input id="pref-biometric" type="checkbox" /> 解锁需要 Touch ID </label>
+            <label>自动锁定（分钟，0 表示不自动锁定） <input id="pref-autolock" type="number" min="0" step="1" value="15" /></label>
+            <label>剪贴板自动清除（秒，1–300） <input id="pref-clipboard-ttl" type="number" min="1" max="300" step="1" value="30" /></label>
+            <label class="inline-check"> <input id="pref-biometric" type="checkbox" checked /> 解锁需要 Touch ID </label>
             <label>无头批准确认口令（留空表示不变；填写则设置新口令） <input id="pref-headless" type="password" autocomplete="new-password" placeholder="可选" /></label>
             <label class="inline-check"> <input id="pref-headless-clear" type="checkbox" /> 清除已设置的无头确认口令 </label>
             <div class="panel-actions">
