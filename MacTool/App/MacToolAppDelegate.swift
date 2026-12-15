@@ -474,6 +474,8 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     if let activationObserver { DistributedNotificationCenter.default().removeObserver(activationObserver) }
     for monitor in commandPaletteHotkeyMonitors { NSEvent.removeMonitor(monitor) }
     commandPaletteHotkeyMonitors.removeAll()
+    // 插件热键监听同步移除（优雅停机路径已在装配层移除，此处幂等兜底）。
+    platform?.extensionHostComposition.hotkeyRegistry.removeAllMonitors()
   }
 
   // 菜单栏常驻应用：插件管理/设置等窗口只是临时面板，关掉最后一个
