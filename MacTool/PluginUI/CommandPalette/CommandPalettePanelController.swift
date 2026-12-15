@@ -157,6 +157,7 @@ public final class CommandPalettePanelController {
     /// 返回是否已消费：Esc 收窗、回车确认（含异步执行触发）均算消费。
     @discardableResult
     public func handleKey(_ key: CommandPaletteKey) -> Bool {
+        if model.isShowingPushedView, key != .escape { return false }
         switch key {
         case .up:
             model.moveSelectionUp()

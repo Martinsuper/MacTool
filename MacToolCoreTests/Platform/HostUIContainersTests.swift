@@ -814,4 +814,126 @@ final class HostUIContainersTests: XCTestCase {
             XCTAssertNil(controller)
         }
     }
+
+    /// Vite module 脚本在自定义 scheme 下经 CORS 头放行后实际执行。
+    func testPluginSchemeHandlerLoadsViteModuleScriptWithCORS() throws {
+        let root = try hostUITempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try hostUIWrite(
+            root, "index.html",
+            "<!doctype html><html><head><title>BOOT</title>"
+                + "<script type=\"module\" crossorigin src=\"./assets/app.js\"></script>"
+                + "</head><body></body></html>"
+        )
+        try hostUIWrite(root, "assets/app.js", "document.title = \"MODULE_OK\";")
+        let controller = ManagedWebViewPanelController(
+            spec: ManagedWebViewOpenSpec(
+                viewID: "cors-main", title: "CORS 测试", entry: "index.html",
+                width: 480, height: 320, style: .standard, pinnable: false
+            ),
+            pluginID: "com.example.webview-cors",
+            schemeRoots: ["com.example.webview-cors": root]
+        )
+        controller.load()
+        let deadline = Date().addingTimeInterval(5)
+        var title: String?
+        while Date() < deadline {
+            var evaluated: String?
+            controller.webView.evaluateJavaScript("document.title") { result, _ in
+                evaluated = result as? String
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            if evaluated == "MODULE_OK" {
+                title = evaluated
+                break
+            }
+        }
+        XCTAssertEqual(title, "MODULE_OK")
+    }
+
+    /// WebView 具备 UI 委托且桥错误信封使页面 Promise 以错误消息 reject。
+    func testManagedWebViewHasUIDelegateAndRejectsBridgeError() throws {
+        XCTAssertEqual(ManagedWebViewBridge.bridgeErrorKey, "__mactoolBridgeError")
+        let encoded = ManagedWebViewBridge.encodedBridgeError(message: "钥匙串未授权")
+        XCTAssertEqual(
+            ManagedWebViewBridge.extractBridgeError(from: encoded), "钥匙串未授权"
+        )
+        XCTAssertNil(ManagedWebViewBridge.extractBridgeError(from: ""))
+        XCTAssertNil(ManagedWebViewBridge.extractBridgeError(from: "{}"))
+        XCTAssertNil(
+            ManagedWebViewBridge.extractBridgeError(
+                from: "{\"__mactoolBridgeError\":\"\"}"
+            )
+        )
+        let errorScript = ManagedWebViewBridge.invokeErrorScript(
+            id: "inv-9", errorMessage: "钥匙串未授权"
+        )
+        XCTAssertTrue(errorScript.contains("mactool:invokeResult"))
+        XCTAssertTrue(errorScript.contains("error"))
+        XCTAssertTrue(errorScript.contains("inv-9"))
+        XCTAssertTrue(errorScript.contains("钥匙串未授权"))
+
+        let root = try hostUITempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try hostUIWrite(
+            root, "index.html",
+            "<!doctype html><html><head><title>BOOT</title></head><body><script>"
+                + "window.__bridgeError = \"\";"
+                + "window.mactool.invoke(\"fail-cmd\")"
+                + ".then(function () { window.__bridgeError = \"RESOLVED\"; })"
+                + ".catch(function (e) {"
+                + "window.__bridgeError = e && e.message ? e.message : String(e);"
+                + "});</script></body></html>"
+        )
+        let controller = ManagedWebViewPanelController(
+            spec: ManagedWebViewOpenSpec(
+                viewID: "bridge-error-main", title: "Bridge 错误测试", entry: "index.html",
+                width: 480, height: 320, style: .standard, pinnable: false
+            ),
+            pluginID: "com.example.webview-bridge-error",
+            schemeRoots: ["com.example.webview-bridge-error": root]
+        )
+        XCTAssertNotNil(controller.webView.uiDelegate)
+        controller.onInvoke = { commandID, _ in
+            commandID == "fail-cmd"
+                ? ManagedWebViewBridge.encodedBridgeError(message: "钥匙串未授权")
+                : "{}"
+        }
+        controller.load()
+        let deadline = Date().addingTimeInterval(5)
+        var captured: String?
+        while Date() < deadline {
+            var evaluated: String?
+            controller.webView.evaluateJavaScript("window.__bridgeError") { result, _ in
+                evaluated = result as? String
+            }
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            if evaluated == "钥匙串未授权" {
+                captured = evaluated
+                break
+            }
+        }
+        XCTAssertEqual(captured, "钥匙串未授权")
+    }
+
+    /// 推送视图在栈上时窗口层放行导航键，仅 Esc 退栈被消费。
+    func testCommandPaletteHandleKeyPassesThroughWhenPushedViewActive() {
+        let model = CommandPaletteModel(entries: hostUIEntries())
+        let controller = CommandPalettePanelController(model: model)
+        model.pushView(InteractiveUIView.list(InteractiveListView(
+            id: "pushed-list",
+            sections: [InteractiveListSection(id: "s1", items: [
+                InteractiveListItem(id: "i1", title: "条目一")
+            ])]
+        )))
+        XCTAssertTrue(model.isShowingPushedView)
+        XCTAssertFalse(controller.handleKey(.up))
+        XCTAssertFalse(controller.handleKey(.down))
+        XCTAssertFalse(controller.handleKey(.confirm))
+        XCTAssertFalse(controller.handleKey(.commandK))
+        XCTAssertTrue(model.isShowingPushedView)
+        XCTAssertTrue(controller.handleKey(.escape))
+        XCTAssertFalse(model.isShowingPushedView)
+        XCTAssertTrue(controller.handleKey(.up))
+    }
 }

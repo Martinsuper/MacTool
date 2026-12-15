@@ -124,6 +124,9 @@ public final class ManagedWebViewBridge: NSObject, WKScriptMessageHandler {
     /// 脚本消息处理器名（JS 侧 `webkit.messageHandlers.mactoolBridge`）。
     public static let handlerName = "mactoolBridge"
 
+    /// 公开错误信封键：结果 JSON 若含此键的非空字符串，页面 Promise 以其 reject。
+    public static let bridgeErrorKey = "__mactoolBridgeError"
+
     /// 解码后消息回调（宿主窗口控制器实现执行面）。
     public let onMessage: (@MainActor (ManagedWebViewBridgeMessage) -> Void)?
 
@@ -165,19 +168,25 @@ public final class ManagedWebViewBridge: NSObject, WKScriptMessageHandler {
           var pending = {};
           var listeners = {};
           function request(type, fields) {
-            return new Promise(function (resolve) {
+            return new Promise(function (resolve, reject) {
               var id = nextId("mactool");
-              pending[id] = resolve;
+              pending[id] = { resolve: resolve, reject: reject };
               var message = Object.assign({ type: type, id: id }, fields || {});
               post(message);
             });
           }
           window.addEventListener("mactool:invokeResult", function (event) {
             var detail = (event && event.detail) || {};
-            var resolve = detail.id ? pending[detail.id] : null;
-            if (resolve) {
+            var entry = detail.id ? pending[detail.id] : null;
+            if (entry) {
               delete pending[detail.id];
-              resolve(detail.result === undefined ? null : detail.result);
+              if (typeof detail.error === "string" && detail.error.length > 0) {
+                entry.reject(new Error(detail.error));
+              } else if (detail.result && typeof detail.result === "object" && typeof detail.result.__mactoolBridgeError === "string" && detail.result.__mactoolBridgeError.length > 0) {
+                entry.reject(new Error(detail.result.__mactoolBridgeError));
+              } else {
+                entry.resolve(detail.result === undefined ? null : detail.result);
+              }
             }
           });
           window.addEventListener("mactool:event", function (event) {
@@ -232,6 +241,38 @@ public final class ManagedWebViewBridge: NSObject, WKScriptMessageHandler {
         let payloadLiteral = payloadJSON.isEmpty ? "null" : payloadJSON
         return "window.dispatchEvent(new CustomEvent(\"mactool:event\", "
             + "{ detail: { event: \(eventLiteral), payload: \(payloadLiteral) } }));"
+    }
+
+    /// 编码错误信封：`{"__mactoolBridgeError":"<message>"}`（失败回退 `"{}"`）。
+    public static func encodedBridgeError(message: String) -> String {
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: [bridgeErrorKey: message]
+        ),
+            let text = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return text
+    }
+
+    /// 从结果 JSON 提取错误信封消息（非信封/空消息返回 nil）。
+    public static func extractBridgeError(from resultJSON: String) -> String? {
+        guard !resultJSON.isEmpty,
+            let data = resultJSON.data(using: .utf8),
+            let object = try? JSONSerialization.jsonObject(with: data),
+            let dictionary = object as? [String: Any],
+            let message = dictionary[bridgeErrorKey] as? String,
+            !message.isEmpty else {
+            return nil
+        }
+        return message
+    }
+
+    /// invoke 错误脚本：以 mactool:invokeResult 派发 error，页面 Promise 据此 reject。
+    public static func invokeErrorScript(id: String, errorMessage: String) -> String {
+        let idLiteral = jsStringLiteral(id)
+        let errorLiteral = jsStringLiteral(errorMessage)
+        return "window.dispatchEvent(new CustomEvent(\"mactool:invokeResult\", "
+            + "{ detail: { id: \(idLiteral), error: \(errorLiteral) } }));"
     }
 
     /// invoke 结果脚本：以 mactool:invokeResult 派发，id 关联待决 Promise。

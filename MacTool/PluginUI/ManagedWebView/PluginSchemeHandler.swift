@@ -187,7 +187,9 @@ public final class PluginSchemeHandler: NSObject, WKURLSchemeHandler {
                 httpVersion: "HTTP/1.1",
                 headerFields: [
                     "Content-Type": mimeType,
-                    "Content-Length": String(data.count)
+                    "Content-Length": String(data.count),
+                    "Access-Control-Allow-Origin": "*",
+                    "Cache-Control": "no-store"
                 ]
             )
             guard let httpResponse = response else {
@@ -228,7 +230,9 @@ public final class PluginSchemeHandler: NSObject, WKURLSchemeHandler {
             httpVersion: "HTTP/1.1",
             headerFields: [
                 "Content-Type": "text/plain; charset=utf-8",
-                "Content-Length": String(data.count)
+                "Content-Length": String(data.count),
+                "Access-Control-Allow-Origin": "*",
+                "Cache-Control": "no-store"
             ]
         ) else { return }
         urlSchemeTask.didReceive(response)

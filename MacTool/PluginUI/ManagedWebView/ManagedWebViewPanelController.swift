@@ -34,6 +34,67 @@ private final class RetainedCloseObjectsBox: @unchecked Sendable {
     }
 }
 
+/// JS 对话框委托：alert/confirm/prompt 经 NSAlert 呈现（弱持有窗口）。
+@MainActor
+private final class ManagedWebViewUIDelegate: NSObject, WKUIDelegate {
+    weak var window: NSWindow?
+
+    init(window: NSWindow?) {
+        self.window = window
+        super.init()
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptAlertPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping () -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "确定")
+        if let window, window.isVisible {
+            alert.beginSheetModal(for: window) { _ in
+                completionHandler()
+            }
+        } else {
+            _ = alert.runModal()
+            completionHandler()
+        }
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        let response = alert.runModal()
+        completionHandler(response == .alertFirstButtonReturn)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptTextInputPanelWithPrompt prompt: String,
+        defaultText: String?,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (String?) -> Void
+    ) {
+        let alert = NSAlert()
+        alert.messageText = prompt
+        let textField = NSTextField(string: defaultText ?? "")
+        alert.accessoryView = textField
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        let response = alert.runModal()
+        completionHandler(response == .alertFirstButtonReturn ? textField.stringValue : nil)
+    }
+}
+
 /// 托管 WebView 窗口控制器（每窗口一实例，主线程序列化）。
 @MainActor
 public final class ManagedWebViewPanelController {
@@ -57,6 +118,7 @@ public final class ManagedWebViewPanelController {
     public let webView: WKWebView
 
     private var window: NSWindow
+    private let uiDelegate: ManagedWebViewUIDelegate
     private var closeNotified = false
     private var keyMonitor: Any?
     private var closeObserver: NSObjectProtocol?
@@ -119,6 +181,8 @@ public final class ManagedWebViewPanelController {
         webView = createdWebView
 
         window = Self.makeWindow(spec: spec, contentSize: Self.expandedSizeOf(spec))
+        uiDelegate = ManagedWebViewUIDelegate(window: window)
+        createdWebView.uiDelegate = uiDelegate
         window.contentView = createdWebView
         if let title = spec.title {
             window.title = title
@@ -167,6 +231,7 @@ public final class ManagedWebViewPanelController {
             window.orderFrontRegardless()
             window.makeKey()
         } else {
+            NSApp.activate(ignoringOtherApps: true)
             window.makeKeyAndOrderFront(nil)
         }
     }
@@ -199,6 +264,7 @@ public final class ManagedWebViewPanelController {
             NotificationCenter.default.removeObserver(closeObserver)
             self.closeObserver = nil
         }
+        webView.uiDelegate = nil
         webView.configuration.userContentController.removeScriptMessageHandler(
             forName: ManagedWebViewBridge.handlerName
         )
@@ -400,10 +466,20 @@ public final class ManagedWebViewPanelController {
     }
 
     private func deliverInvokeResult(id: String?, resultJSON: String) {
-        guard let id else { return }
-        let script = ManagedWebViewBridge.invokeResultScript(
-            id: id, resultJSON: resultJSON
-        )
+        let script: String
+        if let id, let errorMessage = ManagedWebViewBridge.extractBridgeError(
+            from: resultJSON
+        ) {
+            script = ManagedWebViewBridge.invokeErrorScript(
+                id: id, errorMessage: errorMessage
+            )
+        } else if let id {
+            script = ManagedWebViewBridge.invokeResultScript(
+                id: id, resultJSON: resultJSON
+            )
+        } else {
+            return
+        }
         webView.evaluateJavaScript(script)
     }
 }
