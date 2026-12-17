@@ -89,7 +89,7 @@ jobs:
         run: |
           set -euo pipefail
           (cd SDK/TypeScript/sdk && npm install --no-package-lock && npm run build)
-          (cd TSPlugins/passvault && npm ci && npm run typecheck && npm run build)
+          (cd TSPlugins/passvault && npm install --no-package-lock && npm run typecheck && npm run build)
       - name: Install XcodeGen and generate project
         run: |
           set -euo pipefail
