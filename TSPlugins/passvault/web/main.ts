@@ -372,7 +372,7 @@ function setVaultBadge(state: "setup" | "locked" | "unlocked" | "unknown"): void
   const badge = qs<HTMLSpanElement>("#vault-state");
   if (!badge) return;
   if (state === "setup") {
-    badge.textContent = "未初始化";
+    badge.textContent = "尚未创建保险库";
     badge.className = "state-badge setup";
   } else if (state === "locked") {
     badge.textContent = "已锁定";
@@ -384,6 +384,14 @@ function setVaultBadge(state: "setup" | "locked" | "unlocked" | "unknown"): void
     badge.textContent = "状态未知";
     badge.className = "state-badge";
   }
+}
+
+/** 顶部同步状态文案（旧版 headerBar 同款，peerCount 不含本机）；仅同步页刷新后更新。 */
+function setSyncStateCaption(enabled: boolean, peerCount: number): void {
+  const node = qs<HTMLElement>("#sync-state");
+  if (!node) return;
+  node.hidden = !enabled || !vaultReady;
+  node.textContent = peerCount > 0 ? `同步已启用 · ${peerCount} 台设备` : "同步已启用";
 }
 
 /** 锁定/未初始化时清掉 DOM 中的列表、详情与一切敏感输入缓存。 */
@@ -406,6 +414,12 @@ function clearSensitiveDom(): void {
   // 详情已渲染的标题/元数据/备注/字段、审计行、同步概览与设备列表不得在锁定后残留于隐藏 DOM。
   const detailTitle = qs<HTMLElement>("#detail-title");
   if (detailTitle) detailTitle.textContent = "";
+  qs<HTMLElement>("#detail-subtitle")?.replaceChildren();
+  qs<HTMLElement>("#detail-tags")?.replaceChildren();
+  qs<HTMLElement>("#detail-avatar")?.replaceChildren();
+  detailTab = "notes";
+  applyDetailTab(0);
+  setSyncStateCaption(false, 0);
   qs<HTMLElement>("#detail-meta")?.replaceChildren();
   const notesEl = qs<HTMLElement>("#detail-notes");
   if (notesEl) notesEl.textContent = "";
@@ -477,6 +491,16 @@ function applyStatus(raw: unknown): VaultStatus | undefined {
   const unlockBtn = qs<HTMLButtonElement>("#btn-unlock");
   if (lockBtn) lockBtn.hidden = !vaultReady;
   if (unlockBtn) unlockBtn.hidden = !locked;
+
+  // 页签栏与新增入口只在已解锁工作区可用；状态徽标只在未初始化时单独展示，
+  // 已解锁/已锁定由右侧锁定胶囊按钮本身表达（与旧版 headerBar 一致）。
+  const tabsNav = qs<HTMLElement>("#tabs-nav");
+  if (tabsNav) tabsNav.hidden = !vaultReady;
+  const stateBadge = qs<HTMLSpanElement>("#vault-state");
+  if (stateBadge) stateBadge.hidden = vaultReady || locked;
+  const addToggleBtn = qs<HTMLButtonElement>("#btn-add-toggle");
+  if (addToggleBtn) addToggleBtn.disabled = !vaultReady;
+  if (!vaultReady) setSyncStateCaption(false, 0);
 
   if (needsSetup) setVaultBadge("setup");
   else if (locked) setVaultBadge("locked");
@@ -776,11 +800,43 @@ function normalizeItems(raw: unknown): ItemMeta[] {
   return out;
 }
 
+// 条目头像色板与旧版原生一致（系统色按标题 Unicode 标量和取色，标题首字为字母）。
+const AVATAR_COLORS = [
+  "rgb(0, 122, 255)",
+  "rgb(175, 82, 222)",
+  "rgb(255, 45, 85)",
+  "rgb(255, 149, 0)",
+  "rgb(48, 176, 199)",
+  "rgb(52, 199, 89)",
+  "rgb(88, 86, 214)",
+  "rgb(162, 132, 94)",
+];
+
+function avatarElement(title: string, large = false): HTMLSpanElement {
+  let seed = 0;
+  for (const ch of title) seed += ch.codePointAt(0) ?? 0;
+  const avatar = document.createElement("span");
+  avatar.className = large ? "avatar avatar-lg" : "avatar";
+  avatar.setAttribute("aria-hidden", "true");
+  avatar.style.backgroundColor = AVATAR_COLORS[seed % AVATAR_COLORS.length];
+  avatar.textContent = ([...title][0] ?? "?").toUpperCase();
+  return avatar;
+}
+
+const KEY_ICON_SVG =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M11 12 21 2"/><path d="M16 7l3 3"/></svg>';
+
 function renderItems(items: ItemMeta[]): void {
   const list = qs<HTMLUListElement>("#items");
   if (!list) return;
+  const count = qs<HTMLElement>("#items-count");
+  if (count) {
+    count.hidden = items.length === 0;
+    count.textContent = items.length > 0 ? `共 ${items.length} 个条目` : "";
+  }
   if (items.length === 0) {
     const li = document.createElement("li");
+    li.className = "no-click";
     li.textContent = vaultReady ? "没有匹配的条目。" : "（保险库未解锁或尚未初始化）";
     list.replaceChildren(li);
     return;
@@ -790,28 +846,29 @@ function renderItems(items: ItemMeta[]): void {
       const li = document.createElement("li");
       li.dataset.id = String(item.id);
       if (String(item.id) === selectedID) li.className = "selected";
+      li.append(avatarElement(item.title));
+      const body = document.createElement("div");
+      body.className = "item-body";
       const title = document.createElement("div");
       title.className = "item-title";
       title.textContent = item.title;
-      li.append(title);
-      const subtitleParts = [item.username ?? "", item.url ?? ""].filter((part) => part.length > 0);
-      if (subtitleParts.length > 0) {
-        const subtitle = document.createElement("div");
-        subtitle.className = "item-subtitle";
-        subtitle.textContent = subtitleParts.join(" · ");
-        li.append(subtitle);
-      }
+      body.append(title);
+      const subtitle = document.createElement("div");
+      subtitle.className = "item-subtitle";
+      subtitle.textContent = item.username || item.url || "—";
+      body.append(subtitle);
       if (item.tags && item.tags.length > 0) {
         const tags = document.createElement("div");
         tags.className = "item-tags";
-        for (const tag of item.tags) {
+        for (const tag of item.tags.slice(0, 3)) {
           const span = document.createElement("span");
           span.className = "tag";
           span.textContent = tag;
           tags.append(span);
         }
-        li.append(tags);
+        body.append(tags);
       }
+      li.append(body);
       li.tabIndex = 0;
       li.setAttribute("role", "button");
       if (String(item.id) === selectedID) li.setAttribute("aria-current", "true");
@@ -829,6 +886,33 @@ function renderItems(items: ItemMeta[]): void {
   );
 }
 
+// 条目详情页签（备注/字段，与旧版 detailTab 同构）：切换条目时回到备注页。
+let detailTab: "notes" | "fields" = "notes";
+
+function applyDetailTab(fieldCount?: number): void {
+  const isNotes = detailTab === "notes";
+  const notesSection = qs<HTMLElement>("#detail-notes-section");
+  const fieldsSection = qs<HTMLElement>("#detail-fields-section");
+  if (notesSection) notesSection.hidden = !isNotes;
+  if (fieldsSection) fieldsSection.hidden = isNotes;
+  const notesBtn = qs<HTMLButtonElement>("#detail-tab-notes");
+  const fieldsBtn = qs<HTMLButtonElement>("#detail-tab-fields");
+  notesBtn?.classList.toggle("active", isNotes);
+  notesBtn?.setAttribute("aria-selected", String(isNotes));
+  fieldsBtn?.classList.toggle("active", !isNotes);
+  fieldsBtn?.setAttribute("aria-selected", String(!isNotes));
+  const editNotesBtn = qs<HTMLButtonElement>("#btn-edit-notes");
+  if (editNotesBtn) editNotesBtn.hidden = !isNotes;
+  const addFieldBtn = qs<HTMLButtonElement>("#btn-add-field");
+  if (addFieldBtn) addFieldBtn.hidden = isNotes;
+  const badge = qs<HTMLElement>("#detail-fields-count");
+  if (badge) {
+    const n = fieldCount ?? currentDetail?.fields?.length ?? 0;
+    badge.hidden = n === 0;
+    badge.textContent = String(n);
+  }
+}
+
 function renderDetail(detail: ItemDetail): void {
   currentDetail = detail;
   const empty = qs<HTMLElement>("#detail-empty");
@@ -838,34 +922,62 @@ function renderDetail(detail: ItemDetail): void {
   const titleEl = qs<HTMLHeadingElement>("#detail-title");
   if (titleEl) titleEl.textContent = detail.title;
 
+  const avatarBox = qs<HTMLElement>("#detail-avatar");
+  if (avatarBox) avatarBox.replaceChildren(avatarElement(detail.title, true));
+  const subtitleEl = qs<HTMLElement>("#detail-subtitle");
+  if (subtitleEl) {
+    subtitleEl.textContent = [detail.username ?? "", detail.url ?? ""]
+      .filter((part) => part.length > 0)
+      .join(" · ");
+  }
+  const tagsEl = qs<HTMLElement>("#detail-tags");
+  if (tagsEl) {
+    tagsEl.replaceChildren(
+      ...(detail.tags ?? []).map((tag) => {
+        const span = document.createElement("span");
+        span.className = "tag";
+        span.textContent = tag;
+        return span;
+      }),
+    );
+  }
+
   const meta = qs<HTMLElement>("#detail-meta");
   if (meta) {
-    const rows: Array<[string, string]> = [
-      ["ID", String(detail.id)],
-      ["标题", detail.title],
-    ];
-    if (detail.username) rows.push(["用户名", detail.username]);
-    if (detail.url) rows.push(["URL", detail.url]);
-    if (detail.tags && detail.tags.length > 0) rows.push(["标签", detail.tags.join("、")]);
-    renderKeyValues(meta, rows);
+    renderKeyValues(meta, [["ID", String(detail.id)]]);
   }
 
   const notesEl = qs<HTMLDivElement>("#detail-notes");
-  if (notesEl) notesEl.textContent = detail.notes ?? "";
+  const hasNotes = (detail.notes ?? "").trim().length > 0;
+  if (notesEl) {
+    notesEl.textContent = detail.notes ?? "";
+    notesEl.hidden = !hasNotes;
+  }
+  const notesEmpty = qs<HTMLElement>("#detail-notes-empty");
+  if (notesEmpty) notesEmpty.hidden = hasNotes;
 
   const fieldsEl = qs<HTMLUListElement>("#detail-fields");
   if (!fieldsEl) return;
   const fields = Array.isArray(detail.fields) ? detail.fields : [];
+  detailTab = "notes";
+  applyDetailTab(fields.length);
   if (fields.length === 0) {
     const li = document.createElement("li");
-    li.textContent = "（无字段）";
+    li.className = "empty-fields";
+    li.textContent = "尚未设置字段";
     fieldsEl.replaceChildren(li);
     return;
   }
   fieldsEl.replaceChildren(
     ...fields.map((field) => {
       const li = document.createElement("li");
+      const keyIcon = document.createElement("span");
+      keyIcon.className = "field-icon";
+      keyIcon.setAttribute("aria-hidden", "true");
+      keyIcon.innerHTML = KEY_ICON_SVG;
+      li.append(keyIcon);
       const name = document.createElement("span");
+      name.className = "field-name";
       name.textContent = field.name;
       li.append(name);
       if (field.sensitive === true) {
@@ -874,8 +986,24 @@ function renderDetail(detail: ItemDetail): void {
         badge.textContent = "敏感";
         li.append(badge);
       }
+      const actions = document.createElement("span");
+      actions.className = "field-actions";
+      const setBtn = document.createElement("button");
+      setBtn.type = "button";
+      setBtn.className = "small";
+      setBtn.textContent = "设值";
+      setBtn.addEventListener("click", () => {
+        const nameInput = qs<HTMLInputElement>("#set-field-name");
+        if (nameInput) {
+          nameInput.value = field.name;
+          nameInput.readOnly = true; // 已有字段名只读，防改名写错
+        }
+        qs<HTMLInputElement>("#set-field-value")?.focus();
+      });
+      actions.append(setBtn);
       const copyBtn = document.createElement("button");
       copyBtn.type = "button";
+      copyBtn.className = "primary small";
       copyBtn.textContent = "复制";
       copyBtn.addEventListener("click", () => {
         void guard(async () => {
@@ -896,10 +1024,13 @@ function renderDetail(detail: ItemDetail): void {
           }
         });
       });
+      actions.append(copyBtn);
       const removeBtn = document.createElement("button");
       removeBtn.type = "button";
-      removeBtn.textContent = "删除字段";
-      removeBtn.className = "danger";
+      removeBtn.textContent = "删除";
+      removeBtn.className = "danger small";
+      removeBtn.setAttribute("aria-label", `删除字段 ${field.name}`);
+      removeBtn.title = "删除字段（需二次确认）";
       removeBtn.addEventListener("click", () => {
         void guard(async () => {
           const detailID = String(detail.id);
@@ -919,7 +1050,8 @@ function renderDetail(detail: ItemDetail): void {
           await quiet(() => selectItem(detailID));
         });
       });
-      li.append(copyBtn, removeBtn);
+      actions.append(removeBtn);
+      li.append(actions);
       return li;
     }),
   );
@@ -933,6 +1065,8 @@ function resetItemForms(): void {
     edit.reset();
   }
   qs<HTMLFormElement>("#set-field-form")?.reset();
+  const fieldNameInput = qs<HTMLInputElement>("#set-field-name");
+  if (fieldNameInput) fieldNameInput.readOnly = false;
 }
 
 function clearDetail(): void {
@@ -1553,7 +1687,10 @@ async function refreshSync(): Promise<void> {
   const enabledView = qs<HTMLElement>("#sync-enabled-view");
   if (enableForm) enableForm.hidden = enabled;
   if (enabledView) enabledView.hidden = !enabled;
-  if (!enabled) return;
+  if (!enabled) {
+    setSyncStateCaption(false, 0);
+    return;
+  }
 
   const relays = Array.isArray(status.relays) ? status.relays : [];
   const lags = Array.isArray(status.relay_lag_objects) ? status.relay_lag_objects : [];
@@ -1590,6 +1727,7 @@ async function refreshSync(): Promise<void> {
       devicesLoadFailed = true; // 与「暂无设备」区分显示，见 renderSyncDevices
     }
   }
+  setSyncStateCaption(true, peers.filter((peer) => !peer.is_self).length);
   renderSyncDevices(peers, devicesLoadFailed);
 }
 
@@ -1669,6 +1807,32 @@ function wireEvents(): void {
   for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>("[data-tab]"))) {
     button.addEventListener("click", () => switchTab(button.dataset.tab as TabName));
   }
+
+  qs<HTMLButtonElement>("#detail-tab-notes")?.addEventListener("click", () => {
+    detailTab = "notes";
+    applyDetailTab();
+  });
+  qs<HTMLButtonElement>("#detail-tab-fields")?.addEventListener("click", () => {
+    detailTab = "fields";
+    applyDetailTab();
+  });
+  qs<HTMLButtonElement>("#btn-add-field")?.addEventListener("click", () => {
+    const nameInput = qs<HTMLInputElement>("#set-field-name");
+    if (nameInput) {
+      nameInput.readOnly = false;
+      nameInput.value = "";
+      nameInput.focus();
+    }
+  });
+  for (const button of Array.from(document.querySelectorAll<HTMLButtonElement>(".form-cancel"))) {
+    button.addEventListener("click", () => {
+      const form = button.closest("form");
+      if (form) form.hidden = true;
+    });
+  }
+  qs<HTMLParagraphElement>("#status")?.addEventListener("click", (event) => {
+    (event.currentTarget as HTMLElement).textContent = "";
+  });
 
   qs<HTMLButtonElement>("#btn-close")?.addEventListener("click", () => {
     void guard(() => mactool.close());
@@ -1761,6 +1925,10 @@ function wireEvents(): void {
     const form = qs<HTMLFormElement>("#add-form");
     if (form) form.hidden = !form.hidden;
   });
+  qs<HTMLButtonElement>("#btn-empty-add")?.addEventListener("click", () => {
+    const form = qs<HTMLFormElement>("#add-form");
+    if (form) form.hidden = false;
+  });
   qs<HTMLFormElement>("#add-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const submitBtn = qs<HTMLButtonElement>("#add-form button[type='submit']");
@@ -1792,7 +1960,7 @@ function wireEvents(): void {
       });
     });
   });
-  qs<HTMLButtonElement>("#btn-edit-toggle")?.addEventListener("click", () => {
+  const toggleEditForm = (forceShow = false): void => {
     if (!currentDetail) {
       setStatus("请先选择左侧条目，再编辑元数据。", "error");
       return;
@@ -1807,8 +1975,11 @@ function wireEvents(): void {
     setVal("#edit-tags", (currentDetail.tags ?? []).join(", "));
     setVal("#edit-notes", currentDetail.notes ?? "");
     const form = qs<HTMLFormElement>("#edit-form");
-    if (form) form.hidden = !form.hidden;
-  });
+    if (form) form.hidden = forceShow ? false : !form.hidden;
+  };
+  qs<HTMLButtonElement>("#btn-edit-toggle")?.addEventListener("click", () => toggleEditForm());
+  qs<HTMLButtonElement>("#btn-edit-notes")?.addEventListener("click", () => toggleEditForm(true));
+  qs<HTMLButtonElement>("#btn-add-notes")?.addEventListener("click", () => toggleEditForm(true));
   qs<HTMLFormElement>("#edit-form")?.addEventListener("submit", (event) => {
     event.preventDefault();
     const submitBtn = qs<HTMLButtonElement>("#edit-form button[type='submit']");
@@ -2214,6 +2385,11 @@ async function main(): Promise<void> {
     if (lockedView) lockedView.hidden = true;
     if (workspace) workspace.hidden = false;
     vaultReady = true;
+    // 顶栏页签/新增入口直接展示（未走 applyStatus）：与降级工作区同步可见。
+    const tabsNav = qs<HTMLElement>("#tabs-nav");
+    if (tabsNav) tabsNav.hidden = false;
+    const addToggleBtn = qs<HTMLButtonElement>("#btn-add-toggle");
+    if (addToggleBtn) addToggleBtn.disabled = false;
     setStatus(
       "浏览器降级模式：未检测到 window.mactool，以下为静态示例条目。" +
         "请在 MacTool 密码库面板中打开以获得完整功能。",

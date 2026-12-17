@@ -55,6 +55,12 @@ private struct HostSettingsEntry: Identifiable {
 
     var id: PluginID { pluginID }
 
+    /// 页头「打开主界面」按钮是否展示：启动器主界面是浮动应用菜单，
+    /// 设置页不再重复提供打开按钮（命令/菜单入口仍保留）。
+    var showsHeaderOpenAction: Bool {
+        pluginID.rawValue != "com.mactool.feature.launcher"
+    }
+
     /// 侧栏/页头图标：内置功能插件按身份映射系统符号，其余用扩展符号兜底。
     static func symbolName(for pluginID: PluginID) -> String {
         switch pluginID.rawValue {
@@ -63,7 +69,6 @@ private struct HostSettingsEntry: Identifiable {
         case "com.mactool.feature.launcher": "square.grid.2x2"
         case "com.mactool.feature.scroll": "scroll"
         case "com.mactool.feature.passvault": "lock.doc"
-        case "com.mactool.ts.markreview": "doc.richtext"
         case "com.mactool.ts.passvault": "lock.doc"
         case "com.folo.voiceinput": "mic"
         default: "puzzlepiece.extension"
@@ -384,8 +389,8 @@ struct HostSettingsPageView: View {
                 detailColumns(entry: entry)
                     .padding(SettingsDesignMetrics.pagePadding)
                     // 拉宽窗口时正文不无限伸展（标签与控件间距随窗宽拉大）：
-                    // 内容封顶 880pt 左对齐，页头仍保持全宽。
-                    .frame(maxWidth: 880, alignment: .leading)
+                    // 内容封顶 880pt 居中，页头仍保持全宽。
+                    .frame(maxWidth: 880)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -484,17 +489,16 @@ struct HostSettingsPageView: View {
         }
     }
 
-    /// 表单列：各设置贡献一张分节卡（单列全宽，控件在详情宽度内弹性排布）。
+    /// 表单列：各设置贡献一张分节卡（单列全宽，控件右对齐在详情宽度内弹性排布；
+    /// 卡片与卡头保存栏由表单视图自行承载）。
     @ViewBuilder
     private func formColumn(entry: HostSettingsEntry) -> some View {
         VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
             ForEach(entry.contributions, id: \.route) { contribution in
-                SettingsDesignSectionCard(title: contribution.title) {
-                    HostSettingsFormSection(
-                        platform: platform, pluginID: entry.pluginID,
-                        contribution: contribution
-                    )
-                }
+                HostSettingsFormSection(
+                    platform: platform, pluginID: entry.pluginID,
+                    contribution: contribution
+                )
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -584,7 +588,7 @@ struct HostSettingsPageView: View {
                 .accessibilityIdentifier("host-settings-enable-switch")
                 .disabled(togglingPluginID == entry.pluginID)
                 .help(entry.isEnabledIntent ? "停用此插件" : "启用此插件")
-                if let openID = entry.openCommandID {
+                if let openID = entry.openCommandID, entry.showsHeaderOpenAction {
                     Button(entry.openCommandTitle ?? "打开") {
                         openSettingsCommand(entry: entry, commandID: openID)
                     }
@@ -683,14 +687,20 @@ private struct HostSettingsFormSection: View {
     var body: some View {
         Group {
             if let form {
-                DeclarativeSettingsFormView(form: form, embedded: true)
+                DeclarativeSettingsFormView(
+                    form: form, embedded: true, sectionTitle: contribution.title
+                )
             } else if loadFailed {
-                Label("设置表单不可用", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.secondary)
+                SettingsDesignSectionCard(title: contribution.title) {
+                    Label("设置表单不可用", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(.secondary)
+                }
             } else {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("正在加载设置…").foregroundStyle(.secondary)
+                SettingsDesignSectionCard(title: contribution.title) {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在加载设置…").foregroundStyle(.secondary)
+                    }
                 }
             }
         }

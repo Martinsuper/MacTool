@@ -234,7 +234,7 @@ rsync -a --exclude 'node_modules/' --exclude '.DS_Store' ./ /tmp/my-stage/
 | 字段 | 说明 |
 | --- | --- |
 | `effect` | 副作用类别，仅允许 `pure` / `localMutation` / `remoteMutation`；声明后不得单方面提升为可重试 |
-| `timeoutMs` | 默认期限（毫秒）整数，如 MarkReview 的 `review` 命令声明 `1800000` 以挂起等待用户裁决 |
+| `timeoutMs` | 默认期限（毫秒）整数，如需挂起等待人工裁决的命令可声明长值（如 `1800000`） |
 | `maxConcurrency` | 该命令最大并发数（整数） |
 | `mode` | 呈现模式，`CommandDisplayMode`：`noView`（无视图，如纯查询/MCP 工具命令）\| `view`（在 Command Palette 打开交互视图或托管窗口）\| `menuBar`（菜单栏入口） |
 | `subtitle` | 命令副标题，非空，最长 128 码点 |
@@ -606,14 +606,14 @@ Claude Desktop（`claude_desktop_config.json`）与 Cursor（`mcp.json`）通用
 | 脚本 | 用途 | 关键参数/环境 |
 | --- | --- | --- |
 | [build-ts-plugins.sh](../Scripts/build-ts-plugins.sh) | 统一构建并打包全部 TS 插件：构建 SDK → 每插件 `typecheck` + `build` → `validate` → 暂存副本排除 `node_modules` → `package --arch noarch` → `verify` → zip 到 `dist/ts-plugins/<插件名>.mactool-plugin.zip` | `[<插件名> …]` 只构建指定插件；`--examples` 同时构建 `Examples/TSPlugins/*` 标杆插件；`--install-dev` 打包后 `install --dev` 覆盖安装；`--data-dir <目录>`（缺省 `~/Library/Application Support/MacTool-Data`）；`--output <目录>`（缺省仓库 `dist/ts-plugins`）；环境变量 `MACTOOL_PLUGIN_TOOL` / `MACTOOL_DERIVED_DATA` |
-| [verify-ts-plugin-platform.sh](../Scripts/verify-ts-plugin-platform.sh) | 平台全链路端到端验证（6 步）：① SDK 与 Extension Host 构建测试 ② 两标杆插件构建 ③ 工具 `validate → package → verify`（`noarch`）④ 真实 Extension Host JSON-RPC 闭环 ⑤ Unix Socket + `MacToolPluginTool mcp` 代理往返 ⑥ `TSPlugins/markreview` & `TSPlugins/passvault` 构建测试 + `build-ts-plugins.sh --examples` 产出 4 份 ZIP | 环境变量 `MACTOOL_DERIVED_DATA`（缺省 `./DerivedData`） |
+| [verify-ts-plugin-platform.sh](../Scripts/verify-ts-plugin-platform.sh) | 平台全链路端到端验证（6 步）：① SDK 与 Extension Host 构建测试 ② 两标杆插件构建 ③ 工具 `validate → package → verify`（`noarch`）④ 真实 Extension Host JSON-RPC 闭环 ⑤ Unix Socket + `MacToolPluginTool mcp` 代理往返 ⑥ `TSPlugins/passvault` 构建测试 + `build-ts-plugins.sh --examples` 产出 3 份 ZIP | 环境变量 `MACTOOL_DERIVED_DATA`（缺省 `./DerivedData`） |
 | [bundle-node-runtime.sh](../Scripts/bundle-node-runtime.sh) | 将 Node 二进制内置进 `MacTool.app` 的 `Contents/Resources/runtime/node`（可选，发行版） | `<MacTool.app 路径>` 必传；`--node <路径>`、`--dry-run`、`--codesign [--identity <身份>]`；环境变量 `MACTOOL_NODE_BIN` / `CODESIGN_IDENTITY` |
 
 常用入口：
 
 ```sh
 ./Scripts/build-ts-plugins.sh                    # 构建 TSPlugins/* 全部插件并打包
-./Scripts/build-ts-plugins.sh markreview         # 只构建指定插件
+./Scripts/build-ts-plugins.sh passvault         # 只构建指定插件
 ./Scripts/build-ts-plugins.sh --examples --install-dev   # 含标杆插件并覆盖安装到本机数据目录
 ./Scripts/verify-ts-plugin-platform.sh           # 全链路验证（6 步）
 ```
@@ -646,16 +646,11 @@ Claude Desktop（`claude_desktop_config.json`）与 Cursor（`mcp.json`）通用
 
 判据链：先问「能力是否在 28 项目录内」→ 再问「是否需要实时原生回调」→ 再问「内核是否已在可复用的守护进程中」。前两者均否且内核可复用，走中间路线；全否则全量 TS；任一为是（含实时原生框架），保留原生。
 
-### 8.2 案例一：MarkReview —— 纯 TS + 双页托管 WebView（全量迁移）
+### 8.2 案例一：MarkReview —— 已拆回独立项目（2026-12-15）
 
-[TSPlugins/markreview](../TSPlugins/markreview/README.md)（`com.mactool.ts.markreview`）是存量 Swift 插件 `Plugins/MarkReview` 的 100% TypeScript 等价实现，不改动存量插件任何文件：
+MarkReview 曾在 MacTool 内同时存在 Swift 原生（`Plugins/MarkReview`）与纯 TS（`TSPlugins/markreview`，双页托管 WebView + 统一 MCP 网关、无独立守护进程）两份实现。2026-12-15 两份均已拆回独立项目 `~/claude-workspace/mark-review`（Tauri 版为现行实现，MacTool 仓库不再收录其源码、构建脚本与发布产物；移植期间的修复——Muya i18n 回退、HTTP 桥加固、flock 单实例选主、MCP 校验前置/在途保护——已合回原项目）。本机 MCP 配置改走 `/Applications/mark-review.app/Contents/MacOS/mark-review --mcp`。
 
-- 清单：`extensionHost`，`entry: dist/index.mjs`、`webviewRoot: dist/web`；15 条命令（`open`/`review`/`inbox` 三条 `view`，`review` 声明 `timeoutMs: 1800000` 挂起等裁决，其余 `noView` 桥接命令含 `get-document`、`submit-review`、`open-file`、`save-file`、钉位系列）；热键 `Option+Command+M` → `open`。
-- 视图：双页托管 WebView——`review`（`index.html`，`floatingPanel` 1040×760，可钉位）与 `inbox`（`inbox.html`，520×640，可钉位）。
-- MCP：`review_markdown` → `review`、`open_markdown_file` → `open`，经宿主统一网关，**无独立守护进程**。
-- 实现特征：本地 Markdown 文件以 UTF-8 在 Extension Host 内读写（`src/index.ts` 以 `node:fs/promises` 的 `readFile`/`writeFile` 完成），「确认通过」且存在原文件时写回，写失败不阻断裁决回传；8 槽位钉位状态、挂起 Promise 的超时/取消清理均在 TS 侧状态表内完成。清单仅声明实际使用的 8 项能力（`ui.webview.*` 三项、`ui.dialog.*` 两项、`ui.hud`、`storage.kv.get/set`）。
-
-启示：凡逻辑可由标准能力 + Node 运行时表达、无原生框架强依赖的插件，优先全量 TS，获得 `noarch`、热重载与统一网关的全部收益。
+启示：凡逻辑可由标准能力 + Node 运行时表达、无原生框架强依赖的插件，优先全量 TS，获得 `noarch`、热重载与统一网关的全部收益；但当插件已有成熟的独立应用形态且需跨宿主复用时，独立项目发行优先于纳入宿主双轨维护。
 
 ### 8.3 案例二：PassVault —— 薄 TS 外壳 + 复用 `pwbd.sock` Rust 守护进程
 
@@ -699,6 +694,6 @@ Claude Desktop（`claude_desktop_config.json`）与 Cursor（`mcp.json`）通用
 | 工具子命令与模板生成 | [PackageToolCore.swift](../MacToolPluginTool/PackageToolCore.swift)、[PackageToolTemplates.swift](../MacToolPluginTool/PackageToolTemplates.swift)、[PackageToolTypes.swift](../MacToolPluginTool/PackageToolTypes.swift)、[TSPluginCLI.swift](../MacToolPluginTool/TSPluginCLI.swift)、[MCPProxyCLI.swift](../MacToolPluginTool/MCPProxyCLI.swift) |
 | 官方模板骨架 | [templates/ts](../SDK/TypeScript/templates/ts/src/index.ts)、[templates/ts-webview](../SDK/TypeScript/templates/ts-webview/src/index.ts)、[ts-webview 前端](../SDK/TypeScript/templates/ts-webview/web/main.ts) |
 | 标杆插件 | [json-toolbox](../Examples/TSPlugins/json-toolbox/src/index.ts)、[mini-review](../Examples/TSPlugins/mini-review/src/index.ts) |
-| 落地插件案例 | [MarkReview README](../TSPlugins/markreview/README.md)、[PassVault README](../TSPlugins/passvault/README.md) |
+| 落地插件案例 | [PassVault README](../TSPlugins/passvault/README.md) |
 | 构建/验证/运行时脚本 | [build-ts-plugins.sh](../Scripts/build-ts-plugins.sh)、[verify-ts-plugin-platform.sh](../Scripts/verify-ts-plugin-platform.sh)、[bundle-node-runtime.sh](../Scripts/bundle-node-runtime.sh)、[generate-plugin-signing-key.swift](../Scripts/generate-plugin-signing-key.swift) |
-| Extension Host 与清单示例 | [Runtime/ExtensionHost](../Runtime/ExtensionHost/src/main.ts)；[markreview manifest](../TSPlugins/markreview/manifest.json)、[passvault manifest](../TSPlugins/passvault/manifest.json) |
+| Extension Host 与清单示例 | [Runtime/ExtensionHost](../Runtime/ExtensionHost/src/main.ts)；[passvault manifest](../TSPlugins/passvault/manifest.json) |

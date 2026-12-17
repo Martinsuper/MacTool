@@ -480,7 +480,13 @@ struct FinderUploadPanel: View {
         VStack(alignment: .leading) {
             if ScreenshotUpload.ready.isEmpty {
                 Text("请先在截图设置中配置上传服务。")
-                Button("打开截图设置…") { UnifiedSettings.shared.showPane(.screenshotGeneral) }
+                Button("打开截图设置…") {
+                    if HostSettingsBridge.isTestHarness {
+                        UnifiedSettings.shared.showPane(.screenshotGeneral)
+                    } else {
+                        HostSettingsBridge.openPluginSettings(pluginID: "com.mactool.feature.screenshot")
+                    }
+                }
             } else {
                 Picker("上传服务", selection: $provider) {
                     ForEach(ScreenshotUpload.ready) { Text($0.label).tag(Optional($0)) }

@@ -18,6 +18,7 @@ env:
 
 permissions:
   contents: write
+  actions: read # 发布门禁查询同一 commit 的 Check 运行状态
 
 jobs:
   dist:
@@ -51,30 +52,59 @@ jobs:
           done
           exit "$missing"
 
-      - name: Build universal release
+      # 发布门禁：不再在发布 job 内重复跑一遍 Debug 测试（第二份冷构建，
+      # 此前约占整步 1/4），改为等同一 commit 的 Check 成功——Check 已含
+      # 核心测试/平台测试/边界/双架构编译，门禁不放松。刚合并就打 tag 时
+      # Check 可能还在跑，故轮询等待（最长 20 分钟，覆盖 Check 正常时长），
+      # Check 失败则立即拒绝发布。在此之前先做快速失败的 tag/证书校验。
+      - name: Wait for successful Check run on this commit
         env:
-          # 可选发布者签名密钥对（未配置时插件未签名、宿主开发模式，向后兼容）：
-          # 私钥种子在打包时经工具环境变量注入签名闭包；公钥在构建宿主时
-          # 写入 Info.plist 使宿主强制 release 验签。生成：Scripts/generate-plugin-signing-key.swift
-          MACTOOL_PLUGIN_SIGNING_KEY_HEX: ${{ secrets.MACTOOL_PLUGIN_SIGNING_KEY_HEX }}
-          MACTOOL_PLUGIN_PUBLIC_KEY_HEX: ${{ secrets.MACTOOL_PLUGIN_PUBLIC_KEY_HEX }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          deadline=$((SECONDS + 1200))
+          while :; do
+            runs="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${GITHUB_SHA}&per_page=30" \
+              --jq '.workflow_runs[] | select(.name == "Check") | "\(.status):\(.conclusion // "")"' || true)"
+            echo "Check runs for ${GITHUB_SHA}: ${runs:-<none yet>}"
+            if grep -qx 'completed:success' <<< "$runs"; then
+              echo "Check passed for this commit; proceeding with release build."
+              exit 0
+            fi
+            if grep -qx 'completed:failure' <<< "$runs"; then
+              echo "::error::Check failed for this commit; refusing to release."
+              exit 1
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::Timed out waiting for a Check run on this commit (20m). Push the commit to main and wait for Check, then re-run this workflow."
+              exit 1
+            fi
+            sleep 30
+          done
+
+      - name: Install XcodeGen and generate project
         run: |
           set -euo pipefail
           xcodebuild -version
           brew install xcodegen
           xcodegen generate --spec project.yml
+
+      # 可选发布者签名密钥对（未配置时插件未签名、宿主开发模式，向后兼容）：
+      # 私钥种子在打包时经工具环境变量注入签名闭包；公钥在构建宿主时
+      # 写入 Info.plist 使宿主强制 release 验签。生成：Scripts/generate-plugin-signing-key.swift
+      - name: Build native plugins (Release, universal)
+        env:
+          MACTOOL_PLUGIN_SIGNING_KEY_HEX: ${{ secrets.MACTOOL_PLUGIN_SIGNING_KEY_HEX }}
+          MACTOOL_PLUGIN_PUBLIC_KEY_HEX: ${{ secrets.MACTOOL_PLUGIN_PUBLIC_KEY_HEX }}
+        run: |
+          set -euo pipefail
           MACTOOL_PLUGIN_DERIVED_DATA="$RUNNER_TEMP/MacToolNativePlugins" Scripts/build-native-plugins.sh --release || { echo "--- dist/native-plugins/build.log (tail) ---"; tail -120 dist/native-plugins/build.log; exit 1; }
-          # MarkReview 为独立 Swift 进程插件：前端 vite 产物 + 宿主同款签名密钥。
-          MACTOOL_MARKREVIEW_DERIVED_DATA="$RUNNER_TEMP/MarkReviewPlugin" \
-            Scripts/build-markreview-plugin.sh --release || { echo "--- dist/markreview-plugin/build.log (tail) ---"; tail -120 dist/markreview-plugin/build.log; exit 1; }
-          (cd dist/markreview-plugin && shasum -a 256 markreview.mactool-plugin.zip > MarkReview-plugin-SHA256SUMS.txt)
-          TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PRODUCTS="$RUNNER_TEMP/MacToolNativePlugins/Build/Products/Release" \
-          TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PACKAGES="$GITHUB_WORKSPACE/dist/native-plugins" \
-          xcodebuild -project MacTool.xcodeproj -scheme MacTool \
-            -destination 'platform=macOS' -derivedDataPath ./DerivedData \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" \
-            "MACTOOL_PLUGIN_PUBLIC_KEY_HEX=${MACTOOL_PLUGIN_PUBLIC_KEY_HEX}" \
-            -parallel-testing-enabled NO -only-testing:MacToolCoreTests -only-testing:NativeFeatureRuntimeTests test
+
+      - name: Build universal host (Release)
+        env:
+          MACTOOL_PLUGIN_PUBLIC_KEY_HEX: ${{ secrets.MACTOOL_PLUGIN_PUBLIC_KEY_HEX }}
+        run: |
+          set -euo pipefail
           xcodebuild -project MacTool.xcodeproj -scheme MacTool -configuration Release \
             -destination 'platform=macOS' -derivedDataPath ./DerivedDataRelease \
             ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO CODE_SIGN_STYLE=Manual \
@@ -82,9 +112,10 @@ jobs:
             CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES build
           app=DerivedDataRelease/Build/Products/Release/MacTool.app
           Scripts/check-clean-host.sh "$app"
+          # shellcheck disable=SC2035 # 文件名固定无 dash 前缀，且校验和文件须为裸文件名
           (cd dist/native-plugins && shasum -a 256 *.mactool-plugin.zip > MacTool-native-plugins-SHA256SUMS.txt)
           version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
-          if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+          if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$' <<< "$version"; then
             echo "Bundle version $version is not semver (expected 1.1.0 or 1.1.0-beta.1)" >&2
             exit 1
           fi
@@ -134,8 +165,6 @@ jobs:
             MacTool-*-SHA256SUMS.txt
             dist/native-plugins/*.mactool-plugin.zip
             dist/native-plugins/MacTool-native-plugins-SHA256SUMS.txt
-            dist/markreview-plugin/*.mactool-plugin.zip
-            dist/markreview-plugin/MarkReview-plugin-SHA256SUMS.txt
 
       - name: Create draft for installation and upgrade verification
         env:
@@ -153,5 +182,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" "${options[@]}" \
             MacTool-*.dmg MacTool-*.zip MacTool-*-SHA256SUMS.txt \
             dist/native-plugins/*.mactool-plugin.zip dist/native-plugins/MacTool-native-plugins-SHA256SUMS.txt \
-            dist/markreview-plugin/markreview.mactool-plugin.zip dist/markreview-plugin/MarkReview-plugin-SHA256SUMS.txt \
             docs/INSTALL.txt docs/INSTALL-AD-HOC.txt docs/native-feature-plugins.md

@@ -10,7 +10,8 @@
 //   描述通用渲染，不内置任何插件业务知识；
 // - 非 describe 操作返回刷新后的完整描述；业务失败返回
 //   {"ok": false, "message": "..."}，不抛结构化错误，便于宿主呈现原文。
-// 凭据类数据不走本协议：服务商凭据、密码条目等仍由插件进程窗口处理。
+// 凭据值可经本协议在宿主表单与插件之间传递：宿主只暂存于内存、不写入设置存储，
+// 已存凭据由插件描述为空串占位（留空表示保持），落盘仍只在插件自己的钥匙串。
 //
 
 import CoreTypes
@@ -423,12 +424,18 @@ public struct PluginManagementField: Sendable, Equatable, Identifiable {
     public let enumTitles: [String: String]
     /// 显隐条件（nil 表示恒可见；见 PluginManagementVisibleWhen）。
     public let visibleWhen: PluginManagementVisibleWhen?
+    /// 秘密字段：宿主以安全输入呈现；描述中的值恒为空串，
+    /// upsert 时留空表示保持已存秘密不变。
+    public let isSecret: Bool
+    /// 输入占位提示（可选）。
+    public let placeholder: String?
 
     public init(
         key: String, title: String, kind: PluginManagementFieldKind,
         required: Bool = false, readonly: Bool = false,
         enumValues: [JSONValue] = [], enumTitles: [String: String] = [:],
-        visibleWhen: PluginManagementVisibleWhen? = nil
+        visibleWhen: PluginManagementVisibleWhen? = nil,
+        isSecret: Bool = false, placeholder: String? = nil
     ) {
         self.key = key
         self.title = title
@@ -438,6 +445,8 @@ public struct PluginManagementField: Sendable, Equatable, Identifiable {
         self.enumValues = enumValues
         self.enumTitles = enumTitles
         self.visibleWhen = visibleWhen
+        self.isSecret = isSecret
+        self.placeholder = placeholder
     }
 
     public init?(json: JSONValue) {
@@ -456,7 +465,9 @@ public struct PluginManagementField: Sendable, Equatable, Identifiable {
             required: json["required"]?.managementBool ?? false,
             readonly: json["readonly"]?.managementBool ?? false,
             enumValues: values, enumTitles: titles,
-            visibleWhen: json["visibleWhen"].flatMap(PluginManagementVisibleWhen.init(json:))
+            visibleWhen: json["visibleWhen"].flatMap(PluginManagementVisibleWhen.init(json:)),
+            isSecret: json["secret"]?.managementBool ?? false,
+            placeholder: json["placeholder"]?.managementString
         )
     }
 
@@ -470,6 +481,8 @@ public struct PluginManagementField: Sendable, Equatable, Identifiable {
             object["enumTitles"] = .object(enumTitles.mapValues { .string($0) })
         }
         if let visibleWhen { object["visibleWhen"] = visibleWhen.jsonValue }
+        if isSecret { object["secret"] = .bool(true) }
+        if let placeholder { object["placeholder"] = .string(placeholder) }
         return .object(object)
     }
 }
@@ -517,6 +530,8 @@ public struct PluginManagementList: Sendable, Equatable, Identifiable {
     public let emptyText: String
     /// 链接字段键（nil 表示无）：该字段为字符串值时宿主行尾提供一键复制按钮。
     public let urlKey: String?
+    /// 保存前确认文案（nil 表示不确认）：外发数据等服务在写入前由宿主提示。
+    public let confirmMessage: String?
 
     public init(
         key: String, title: String,
@@ -525,7 +540,7 @@ public struct PluginManagementList: Sendable, Equatable, Identifiable {
         canDelete: Bool = false, canMove: Bool = false,
         deleteTitle: String = "删除", createTitle: String = "添加",
         summaryKeys: [String] = [], emptyText: String = "暂无条目",
-        urlKey: String? = nil
+        urlKey: String? = nil, confirmMessage: String? = nil
     ) {
         self.key = key
         self.title = title
@@ -540,6 +555,7 @@ public struct PluginManagementList: Sendable, Equatable, Identifiable {
         self.summaryKeys = summaryKeys
         self.emptyText = emptyText
         self.urlKey = urlKey
+        self.confirmMessage = confirmMessage
     }
 
     public init?(json: JSONValue) {
@@ -568,7 +584,8 @@ public struct PluginManagementList: Sendable, Equatable, Identifiable {
             createTitle: json["createTitle"]?.managementString ?? "添加",
             summaryKeys: summary,
             emptyText: json["emptyText"]?.managementString ?? "暂无条目",
-            urlKey: json["urlKey"]?.managementString
+            urlKey: json["urlKey"]?.managementString,
+            confirmMessage: json["confirmMessage"]?.managementString
         )
     }
 
@@ -584,6 +601,7 @@ public struct PluginManagementList: Sendable, Equatable, Identifiable {
             "emptyText": .string(emptyText)
         ]
         if let urlKey { object["urlKey"] = .string(urlKey) }
+        if let confirmMessage { object["confirmMessage"] = .string(confirmMessage) }
         return .object(object)
     }
 }

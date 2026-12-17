@@ -2,9 +2,11 @@ import AppKit
 import PluginSDK
 
 @MainActor
-final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
+final class MacToolAppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
   static private(set) var shared: MacToolAppDelegate?
   private var statusItem: NSStatusItem?
+  /// 常驻挂载的状态菜单：系统负责弹出与 tracking，内容在 menuNeedsUpdate 时重建。
+  private let statusMenu = NSMenu(title: "MacTool")
   private var platform: ProductionPluginPlatform?
   private var menuBuilder: PluginMenuBuilder?
   private var activationObserver: NSObjectProtocol?
@@ -39,8 +41,12 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
     statusItem?.autosaveName = "MacToolStatusItem"
     statusItem?.button?.image = makeDefaultStatusImage()
     statusItem?.button?.toolTip = "MacTool 插件宿主"
-    statusItem?.button?.target = self
-    statusItem?.button?.action = #selector(showMenu)
+    // 菜单常驻挂载、由系统弹出：内容在 menuNeedsUpdate 里每次打开前重建。
+    // 不可用按钮 action 里临时挂菜单 + performClick 打开——macOS 27 上
+    // MenuBarAgent 以合成 mouseUp 触发 action，真实 mouseUp 随后落入
+    // performClick 的 tracking 并取消刚打开的菜单（闪退的老 bug）。
+    statusMenu.delegate = self
+    statusItem?.menu = statusMenu
     statusItem?.button?.setAccessibilityIdentifier("mactool-status-button")
     let showsStatusItem = StatusMenuCustomizationStore().load().showsStatusItem
     statusItem?.isVisible = showsStatusItem
@@ -94,15 +100,19 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
       // Notification 非 Sendable：先在回调内提取 Sendable 字符串，再进 MainActor 区域。
       let action = notification.userInfo?["mactoolHostAction"] as? String
       let rawPluginID = notification.userInfo?["mactoolHostPluginID"] as? String
+      let rawPage = notification.userInfo?["mactoolHostPage"] as? String
       MainActor.assumeIsolated {
         guard let self, let platform = self.platform else { return }
         // 二次启动可携带页面意图：--show-settings 开设置页，其余开插件管理页。
         if action == "settings" {
-            // 插件进程可附带 mactoolHostPluginID 请求直达其设置 tab（启动器“管理
-            // 应用…”在用）；ID 无效或插件不在目录中时回落默认设置页。
-            if let rawPluginID,
+            // 宿主固定页直达（如截图缺屏幕录制权限时请求「权限与系统」）。
+            if rawPage == "permissions" {
+                HostSettingsPageWindow.present(platform: platform, selection: .permissions)
+            } else if let rawPluginID,
                let pluginID = try? PluginID(rawPluginID),
                platform.catalog.manifest(for: pluginID) != nil {
+                // 插件进程可附带 mactoolHostPluginID 请求直达其设置 tab（启动器“管理
+                // 应用…”/截图“打开截图设置”在用）；ID 无效或插件不在目录中时回落默认设置页。
                 HostSettingsPageWindow.present(platform: platform, selectedPluginID: pluginID)
             } else {
                 self.openSettings()
@@ -126,15 +136,21 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
   }
 
   func buildMenu() -> NSMenu {
-    let menu = NSMenu()
-    for item in menuBuilder?.makeItems() ?? [] { menu.addItem(item) }
-    if !menu.items.isEmpty { menu.addItem(.separator()) }
+    let menu = NSMenu(title: "MacTool")
+    for item in makeMenuItems() { menu.addItem(item) }
+    return menu
+  }
+
+  /// 状态菜单条目（每次打开前经 menuNeedsUpdate 重建，保证插件增减即时反映）。
+  private func makeMenuItems() -> [NSMenuItem] {
+    var items = menuBuilder?.makeItems() ?? []
+    if !items.isEmpty { items.append(.separator()) }
     // 「命令面板…」打开统一命令面板（⌥Space；平台未装配时禁用）。
     let paletteItem = NSMenuItem(title: "命令面板…", action: #selector(showCommandPalette), keyEquivalent: " ")
     paletteItem.keyEquivalentModifierMask = [.option]
     paletteItem.isEnabled = platform != nil
     paletteItem.target = self
-    menu.addItem(paletteItem)
+    items.append(paletteItem)
     // 「设置…」打开宿主统一设置页（聚合各插件设置贡献与设置命令入口，
     // 插件管理为其中一个 tab，不再单列菜单项）。
     for (title, action) in [("设置…", #selector(openSettings)), ("退出 MacTool", #selector(quit))] {
@@ -145,15 +161,15 @@ final class MacToolAppDelegate: NSObject, NSApplicationDelegate {
         item.isEnabled = platform != nil
       }
       item.target = self
-      menu.addItem(item)
+      items.append(item)
     }
-    return menu
+    return items
   }
 
-  @objc private func showMenu() {
-    statusItem?.menu = buildMenu()
-    statusItem?.button?.performClick(nil)
-    statusItem?.menu = nil
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    guard menu === statusMenu else { return }
+    menu.removeAllItems()
+    for item in makeMenuItems() { menu.addItem(item) }
   }
 
   // MARK: - 状态栏标题槽

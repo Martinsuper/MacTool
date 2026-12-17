@@ -52,7 +52,7 @@ final class LauncherController: NSObject, Feature {
 
     func boot() {
         if AppRuntime.shouldRunAppStartupSideEffects {
-            preferences.register(defaults: ["EnableShortcut": true, "DelayInterval": 1.0])
+            preferences.register(defaults: ["DelayInterval": 1.0])
             if FileManager.default.fileExists(atPath: file.path) {
                 do {
                     let decoded = try JSONDecoder().decode([LaunchTarget].self, from: Data(contentsOf: file))
@@ -65,7 +65,7 @@ final class LauncherController: NSObject, Feature {
 
         } else {
             // Tests use the settings UI with an empty launcher list.
-            preferences.register(defaults: ["EnableShortcut": true, "DelayInterval": 1.0])
+            preferences.register(defaults: ["DelayInterval": 1.0])
         }
     }
 
@@ -84,7 +84,6 @@ final class LauncherController: NSObject, Feature {
             access: access,
             routeRaw: NativeFeatureCatalog.launcherSettingsRouteRaw,
             fields: [
-                SettingsMirrorSync.defaultsField(shortKey: "enableShortcut", defaultsKey: "EnableShortcut", kind: .bool, defaults: preferences),
                 SettingsMirrorSync.defaultsField(shortKey: "enableDeactivateKey", defaultsKey: "EnableDeactivateKey", kind: .bool, defaults: preferences),
                 SettingsMirrorSync.defaultsField(shortKey: "deactivateKey", defaultsKey: "DeactivateKey", kind: .integer, defaults: preferences),
                 SettingsMirrorSync.defaultsField(shortKey: "delayInterval", defaultsKey: "DelayInterval", kind: .number, defaults: preferences)
@@ -112,7 +111,6 @@ final class LauncherController: NSObject, Feature {
 
     func updateDeactivateMonitor() {
         let shouldMonitor = active &&
-            preferences.bool(forKey: "EnableShortcut") &&
             preferences.bool(forKey: "EnableDeactivateKey")
         if shouldMonitor {
             guard globalMonitor == nil && localMonitor == nil else { return }
@@ -217,7 +215,7 @@ final class LauncherController: NSObject, Feature {
                     self.open(entry.location)
                 }
             }
-            if active && resumeTask == nil && preferences.bool(forKey: "EnableShortcut") {
+            if active && resumeTask == nil {
                 GlobalHotkeys.shared.enable(entry.hotkey)
             } else {
                 GlobalHotkeys.shared.disable(entry.hotkey)

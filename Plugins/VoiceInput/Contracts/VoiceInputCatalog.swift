@@ -15,8 +15,9 @@ enum VoiceInputCatalog {
     /// AppConfig 属性的映射在运行时 AppState.declarativeSettingValue/setDeclarativeSetting。
     static let settingsRouteRaw = "com.folo.voiceinput.general"
 
-    /// 声明式设置贡献：仅外观/输入来源/链接通知三项标量进宿主统一页；
-    /// 默认/应用快捷键经 manage 进宿主；密码填充、配额监控、声卡与凭据仍只在插件窗口。
+    /// 声明式设置贡献：仅外观/输入来源两项高频标量进宿主统一页；
+    /// 默认/应用快捷键经 manage 进宿主；链接通知沿用缺省，
+    /// 密码填充、配额监控、声卡与凭据仍只在插件窗口。
     static func settingsContribution() -> JSONValue {
         .object([
             "route": .string(settingsRouteRaw),
@@ -24,7 +25,7 @@ enum VoiceInputCatalog {
             "schema": .object([
                 "type": .string("object"),
                 "additionalProperties": .bool(false),
-                "x-fieldOrder": .array(["appearance", "inputSource", "notifyLinkChanges"].map { .string($0) }),
+                "x-fieldOrder": .array(["appearance", "inputSource"].map { .string($0) }),
                 "properties": .object([
                     "appearance": .object([
                         "type": .string("string"),
@@ -48,12 +49,6 @@ enum VoiceInputCatalog {
                         ]),
                         "x-widget": .string("segmented"),
                         "default": .string("software")
-                    ]),
-                    "notifyLinkChanges": .object([
-                        "type": .string("boolean"),
-                        "title": .string("链接变化通知"),
-                        "description": .string("蓝牙连接状态变化时显示通知。"),
-                        "default": .bool(true)
                     ])
                 ])
             ])

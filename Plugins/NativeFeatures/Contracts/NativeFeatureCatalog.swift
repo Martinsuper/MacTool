@@ -30,13 +30,9 @@ public enum NativeFeatureKind: String, CaseIterable, Sendable {
                        ("pick-color", "屏幕取色…"), ("pin-images", "钉住 Finder 所选图片…"),
                        ("upload-files", "上传 Finder 所选文件…"), ("upload-history", "上传历史…")]
         }
-        // 启动器/剪贴板/输入增强设置已全量进宿主统一页（标量走声明式贡献，
-        // 列表/动作走 manage），不再声明 .settings 命令：宿主统一页因此不再渲染
-        // “打开插件设置页面”，插件内亦无独立设置页入口。截图仍有服务商选择与
-        // 凭据只在插件窗口，保留。
-        if ![.launcher, .clipboard, .scroll].contains(self) {
-            result.append(("settings", title + "设置…"))
-        }
+        // 全部原生功能设置已进宿主统一页（标量走声明式贡献，列表/动作/服务配置
+        // 走 manage），不再声明 .settings 命令：宿主统一页因此不再渲染
+        // “打开插件设置页面”，插件内亦无独立设置页入口。
         return result
     }
 
@@ -66,91 +62,17 @@ public enum NativeFeatureCatalog {
     /// 输入增强（滚动）标量设置路由（按键绑定规则经 manage 进宿主）。
     public static let scrollSettingsRouteRaw = "com.mactool.feature.scroll.general"
 
-    /// 剪贴板声明式设置贡献：仅标量字段（开关/数值/枚举）进宿主统一页；
-    /// 快捷键录制、规则、固定、短语、导入导出、清空等操作经 manage 进宿主（导入导出窗口仍由插件进程呈现）。
-    /// 各字段 default 与插件 boot 注册缺省一致（checkInterval 取运行期
-    /// 注册缺省 0.15 而非设置页 @AppStorage 展示缺省 0.5）。
-    private static func clipboardSettingsContribution() throws -> JSONValue {
-        func prop(
-            _ type: String, title: String, _ defaultValue: JSONValue,
-            description: String? = nil, minimum: JSONValue? = nil, maximum: JSONValue? = nil,
-            group: String? = nil, widget: String? = nil, visibleWhenField: String? = nil
-        ) -> JSONValue {
-            var object: [String: JSONValue] = [
-                "type": .string(type), "default": defaultValue, "title": .string(title)
-            ]
-            if let description { object["description"] = .string(description) }
-            if let minimum { object["minimum"] = minimum }
-            if let maximum { object["maximum"] = maximum }
-            if let group { object["x-group"] = .string(group) }
-            if let widget { object["x-widget"] = .string(widget) }
-            if let visibleWhenField {
-                object["x-visibleWhen"] = .object(["field": .string(visibleWhenField), "equals": .bool(true)])
-            }
-            return .object(object)
-        }
-        let properties: [String: JSONValue] = [
-            "pauseRecording": prop("boolean", title: "暂停记录剪贴板", .bool(false),
-                description: "开启后不再记录新的剪贴板内容。", group: "记录"),
-            "pasteByDefault": prop("boolean", title: "选择后自动粘贴", .bool(false),
-                description: "选择记录后粘贴到前一个应用。", group: "记录"),
-            "pasteSequenceInterval": prop("number", title: "依次粘贴间隔（秒）", .number(try JSONNumber(0.6)),
-                minimum: .number(try JSONNumber(0.1)), maximum: .number(try JSONNumber(5.0)),
-                group: "记录", widget: "slider", visibleWhenField: "pasteByDefault"),
-            "checkInterval": prop("number", title: "空闲检查间隔（秒）", .number(try JSONNumber(0.15)),
-                description: "复制后会自动短时加速检查，长时间空闲则回到该间隔。",
-                minimum: .number(try JSONNumber(0.1)), maximum: .number(try JSONNumber(10.0)),
-                group: "记录", widget: "slider"),
-            "onlyRecordListedApps": prop("boolean", title: "仅记录白名单中的应用", .bool(false),
-                description: "开启后只记录下方排除规则所列应用；关闭时同一列表作排除名单。", group: "记录"),
-            "historySize": prop("integer", title: "最近记录上限（条）", .number(.int(200)),
-                minimum: .number(.int(1)), maximum: .number(.int(5000)), group: "保留"),
-            "retentionDays": prop("integer", title: "保留天数", .number(.int(30)),
-                description: "0 表示按容量保留，不按天数清理。",
-                minimum: .number(.int(0)), maximum: .number(.int(365)), group: "保留"),
-            "clearOnQuit": prop("boolean", title: "退出时清理未固定历史", .bool(false), group: "保留"),
-            "clearSystemClipboard": prop("boolean", title: "清理时清空系统剪贴板", .bool(false), group: "保留"),
-            "popupPosition": .object([
-                "type": .string("string"),
-                "title": .string("唤出位置"),
-                "enum": .array([.string("cursor"), .string("center")]),
-                "x-enumTitles": .object([
-                    "cursor": .string("指针附近"),
-                    "center": .string("屏幕中央")
-                ]),
-                "x-group": .string("外观"),
-                "x-widget": .string("segmented"),
-                "default": .string("cursor")
-            ]),
-            "compactCount": prop("integer", title: "紧凑面板显示条数", .number(.int(25)),
-                minimum: .number(.int(5)), maximum: .number(.int(80)), group: "外观", widget: "slider")
-        ]
-        return .object([
-            "route": .string(clipboardSettingsRouteRaw),
-            "title": .string("通用设置"),
-            "schema": .object([
-                "type": .string("object"),
-                "additionalProperties": .bool(false),
-                "x-fieldOrder": .array([
-                    "pauseRecording", "pasteByDefault", "pasteSequenceInterval", "checkInterval",
-                    "onlyRecordListedApps", "historySize", "retentionDays", "clearOnQuit",
-                    "clearSystemClipboard", "popupPosition", "compactCount"
-                ].map { .string($0) }),
-                "properties": .object(properties)
-            ])
-        ])
-    }
-
     /// 按功能分发的声明式设置贡献：仅标量字段进宿主统一页，复杂/敏感项
     /// （服务商凭据保留插件窗口；快捷键录制、规则编辑、列表管理经 manage 进宿主）。
+    /// 剪贴板与启动器已去掉无必要的标量开关（暂停记录 / 启用启动快捷键），
+    /// 不再声明通用设置贡献；自动粘贴、唤出位置、检查间隔、保留策略、清理、
+    /// 白名单与紧凑条数等低频项按默认值运行。
     private static func settingsContribution(for kind: NativeFeatureKind) throws -> JSONValue? {
         switch kind {
-        case .clipboard:
-            return try clipboardSettingsContribution()
+        case .clipboard, .launcher:
+            return nil
         case .screenshot:
             return try screenshotSettingsContribution()
-        case .launcher:
-            return try launcherSettingsContribution()
         case .scroll:
             return try scrollSettingsContribution()
         }
@@ -193,50 +115,6 @@ public enum NativeFeatureCatalog {
         ])
     }
 
-    private static func launcherSettingsContribution() throws -> JSONValue {
-        func prop(_ type: String, title: String, _ defaultValue: JSONValue, description: String? = nil, minimum: JSONValue? = nil, maximum: JSONValue? = nil, widget: String? = nil, visibleWhenField: String? = nil) -> JSONValue {
-            var object: [String: JSONValue] = ["type": .string(type), "default": defaultValue, "title": .string(title)]
-            if let description { object["description"] = .string(description) }
-            if let minimum { object["minimum"] = minimum }
-            if let maximum { object["maximum"] = maximum }
-            if let widget { object["x-widget"] = .string(widget) }
-            if let visibleWhenField {
-                object["x-visibleWhen"] = .object(["field": .string(visibleWhenField), "equals": .bool(true)])
-            }
-            return .object(object)
-        }
-        let properties: [String: JSONValue] = [
-            "enableShortcut": prop("boolean", title: "启用应用启动快捷键", .bool(true)),
-            "enableDeactivateKey": prop("boolean", title: "双击修饰键时暂停快捷键", .bool(false),
-                description: "短时间内连续按两次所选修饰键，快捷键会在设定的延时后恢复。"),
-            "deactivateKey": .object([
-                "type": .string("integer"),
-                "title": .string("暂停修饰键"),
-                "enum": .array([.number(.int(0)), .number(.int(1)), .number(.int(2)), .number(.int(3))]),
-                "x-enumTitles": .object([
-                    "0": .string("Control"), "1": .string("Option"),
-                    "2": .string("Command"), "3": .string("Shift")
-                ]),
-                "x-widget": .string("segmented"),
-                "x-visibleWhen": .object(["field": .string("enableDeactivateKey"), "equals": .bool(true)]),
-                "default": .number(.int(0))
-            ]),
-            "delayInterval": prop("number", title: "恢复延时（秒）", .number(try JSONNumber(1.0)),
-                minimum: .number(try JSONNumber(0.1)), maximum: .number(try JSONNumber(2.0)),
-                widget: "slider", visibleWhenField: "enableDeactivateKey")
-        ]
-        return .object([
-            "route": .string(launcherSettingsRouteRaw),
-            "title": .string("通用设置"),
-            "schema": .object([
-                "type": .string("object"),
-                "additionalProperties": .bool(false),
-                "x-fieldOrder": .array(["enableShortcut", "enableDeactivateKey", "deactivateKey", "delayInterval"].map { .string($0) }),
-                "properties": .object(properties)
-            ])
-        ])
-    }
-
     private static func scrollSettingsContribution() throws -> JSONValue {
         func prop(_ type: String, title: String, _ defaultValue: JSONValue, description: String? = nil, minimum: JSONValue? = nil, maximum: JSONValue? = nil, widget: String? = nil, visibleWhenField: String? = nil) -> JSONValue {
             var object: [String: JSONValue] = ["type": .string(type), "default": defaultValue, "title": .string(title)]
@@ -256,7 +134,7 @@ public enum NativeFeatureCatalog {
             "scrollSpeed": prop("number", title: "滚动速度", .number(try JSONNumber(2.7)),
                 minimum: .number(try JSONNumber(1.0)), maximum: .number(try JSONNumber(10.0)),
                 widget: "slider", visibleWhenField: "smoothScrolling"),
-            "reverseScrolling": prop("boolean", title: "反转滚轮方向", .bool(false),
+            "reverseScrolling": prop("boolean", title: "反转滚轮方向", .bool(true),
                 description: "仅影响鼠标的上下滚动。")
         ]
         return .object([

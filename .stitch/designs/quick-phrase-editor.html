@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+
+<html lang="zh-CN"><head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>添加快捷短语 — macOS Sheet Modal States</title>
+<link href="https://fonts.googleapis.com" rel="preconnect"/>
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet"/>
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+    tailwind.config = {
+      darkMode: "class",
+      theme: {
+        extend: {
+          "colors": {
+            "on-secondary": "#ffffff",
+            "on-secondary-container": "#626267",
+            "surface-sunken": "#F5F5F7",
+            "on-tertiary-container": "#fffaf9",
+            "on-tertiary-fixed-variant": "#7a3000",
+            "surface-bright": "#f9f9ff",
+            "secondary-fixed": "#e3e2e7",
+            "surface": "#FFFFFF",
+            "on-primary-container": "#fcfbff",
+            "on-primary": "#ffffff",
+            "secondary-container": "#e0dfe4",
+            "error-container": "#ffdad6",
+            "tertiary": "#9b3f00",
+            "border": "#E3E3E8",
+            "surface-container": "#ecedf7",
+            "on-error-container": "#93000a",
+            "outline-variant": "#c1c6d6",
+            "on-background": "#181c23",
+            "on-tertiary-fixed": "#341000",
+            "surface-container-high": "#e6e8f2",
+            "on-primary-fixed-variant": "#00458f",
+            "secondary": "#5e5e63",
+            "on-error": "#ffffff",
+            "info-bg": "#EEF2FF",
+            "on-tertiary": "#ffffff",
+            "border-strong": "#D2D2D7",
+            "tertiary-container": "#c25100",
+            "inverse-on-surface": "#eff0fa",
+            "surface-container-low": "#f2f3fd",
+            "error": "#ba1a1a",
+            "on-surface": "#181c23",
+            "inverse-primary": "#abc7ff",
+            "on-primary-fixed": "#001b3f",
+            "on-secondary-fixed": "#1a1b1f",
+            "outline": "#717785",
+            "surface-container-highest": "#e0e2ec",
+            "danger": "#D92D20",
+            "surface-variant": "#e0e2ec",
+            "background": "#f9f9ff",
+            "on-secondary-fixed-variant": "#46464b",
+            "warning": "#B25E00",
+            "secondary-fixed-dim": "#c7c6cb",
+            "warning-bg": "#FFF4D6",
+            "surface-dim": "#d8d9e3",
+            "surface-tint": "#005cbb",
+            "inverse-surface": "#2d3038",
+            "primary": "#0059b5",
+            "success-bg": "#D6F2DD",
+            "tertiary-fixed-dim": "#ffb693",
+            "primary-container": "#0071e3",
+            "danger-bg": "#FDECEC",
+            "success": "#248A3D",
+            "primary-fixed": "#d7e2ff",
+            "on-surface-variant": "#414753",
+            "surface-container-lowest": "#ffffff",
+            "tertiary-fixed": "#ffdbcb",
+            "primary-fixed-dim": "#abc7ff"
+          },
+          "borderRadius": {
+            "DEFAULT": "0.125rem",
+            "lg": "0.25rem",
+            "xl": "0.5rem",
+            "full": "0.75rem"
+          },
+          "spacing": {
+            "space-lg": "16px",
+            "margin": "16px",
+            "space-xl": "24px",
+            "space-xs": "4px",
+            "space-md": "12px",
+            "space-sm": "8px",
+            "gutter": "16px"
+          },
+          "fontFamily": {
+            "caption": ["Inter", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
+            "display": ["Inter", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
+            "mono": ["JetBrains Mono", "ui-monospace", "SFMono-Regular", "monospace"],
+            "title": ["Inter", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
+            "body": ["Inter", "-apple-system", "BlinkMacSystemFont", "sans-serif"]
+          },
+          "fontSize": {
+            "caption": ["12px", { "lineHeight": "16px", "fontWeight": "400" }],
+            "display": ["20px", { "lineHeight": "24px", "fontWeight": "600" }],
+            "mono": ["12px", { "lineHeight": "16px", "fontWeight": "400" }],
+            "title": ["15px", { "lineHeight": "20px", "fontWeight": "600" }],
+            "body": ["13px", { "lineHeight": "18px", "fontWeight": "400" }]
+          }
+        }
+      }
+    }
+  </script>
+<style>
+    .material-symbols-outlined {
+      font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 20;
+      user-select: none;
+    }
+    .macos-sheet-shadow {
+      box-shadow: 0 22px 54px -12px rgba(24, 28, 35, 0.11), 0 4px 16px -4px rgba(24, 28, 35, 0.05);
+    }
+  </style>
+</head>
+<body class="bg-surface-sunken text-on-surface font-body antialiased min-h-screen flex items-center justify-center p-12">
+<main class="flex flex-col xl:flex-row items-start justify-center gap-12 xl:gap-14 max-w-[1160px] w-full mx-auto">
+<!-- Left Column: New Entry (Empty State) -->
+<section class="flex flex-col items-start gap-3 w-full max-w-[520px]">
+<div class="px-1">
+<span class="font-caption text-caption text-on-surface-variant tracking-tight">新建 · 必填未齐全</span>
+</div>
+<div class="w-full bg-surface border border-border macos-sheet-shadow overflow-hidden" style="border-radius: 14px;">
+<!-- Header -->
+<header class="flex items-start justify-between gap-3 px-5 pt-5 pb-4">
+<div class="flex items-start gap-3">
+<div class="w-9 h-9 rounded-xl bg-surface-sunken border border-border flex items-center justify-center shrink-0 text-primary">
+<span class="material-symbols-outlined text-[19px]">bolt</span>
+</div>
+<div class="flex flex-col gap-0.5 pt-0.5">
+<h2 class="font-title text-title text-on-surface tracking-tight">添加快捷短语</h2>
+<p class="font-caption text-caption text-on-surface-variant">触发词触发后，从候选内容里选择要粘贴的文本</p>
+</div>
+</div>
+<button aria-label="关闭" class="w-7 h-7 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-sunken hover:text-on-surface transition-colors duration-150 shrink-0" type="button">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</header>
+<!-- Body -->
+<div class="px-5 pb-5 space-y-5">
+<!-- Field 1: Trigger Word -->
+<div class="space-y-1.5">
+<div class="flex items-baseline justify-between gap-2">
+<label class="font-body text-body font-medium text-on-surface flex items-center gap-1">
+<span>触发词</span>
+<span class="text-danger text-[12px] leading-none">*</span>
+</label>
+<span class="font-caption text-caption text-on-surface-variant">输入后配合快捷短语唤起</span>
+</div>
+<div class="p-1 bg-surface-sunken rounded-xl border border-border/60">
+<input class="w-full h-9 px-3 bg-surface rounded-lg border border-primary-container ring-2 ring-primary-container/20 font-body text-body text-on-surface placeholder:text-outline/70 focus:outline-none" placeholder="例如 /sig" readonly="" type="text" value=""/>
+</div>
+</div>
+<!-- Field 2: Candidate Content -->
+<div class="space-y-1.5">
+<div class="flex items-baseline justify-between gap-2">
+<label class="font-body text-body font-medium text-on-surface flex items-center gap-1">
+<span>候选内容</span>
+<span class="text-danger text-[12px] leading-none">*</span>
+</label>
+<span class="font-caption text-caption text-on-surface-variant">每行一项，按 ↑ ↓ 在候选间切换</span>
+</div>
+<div class="p-1 bg-surface-sunken rounded-xl border border-border/60">
+<textarea class="w-full min-h-[126px] px-3 py-2.5 bg-surface rounded-lg border border-border font-body text-body text-on-surface placeholder:text-outline/70 resize-none focus:outline-none" placeholder="每行一项" readonly="" rows="5"></textarea>
+</div>
+</div>
+</div>
+<!-- Footer -->
+<footer class="flex items-center justify-between px-5 py-3.5 border-t border-border bg-surface">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-outline-variant shrink-0"></span>
+<span class="font-caption text-caption text-on-surface-variant">必填项未齐全</span>
+<span class="font-caption text-caption text-outline">· 0 / 2 已填写</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="h-8 px-3.5 rounded-lg bg-surface border border-border font-body text-body font-medium text-on-surface hover:bg-surface-sunken transition-colors duration-150" type="button">
+              取消
+            </button>
+<button class="h-8 px-4 rounded-lg bg-surface-container-highest font-body text-body font-medium text-on-surface-variant/50 cursor-not-allowed" disabled="" type="button">
+              保存
+            </button>
+</div>
+</footer>
+</div>
+</section>
+<!-- Right Column: Edit Entry (Filled State) -->
+<section class="flex flex-col items-start gap-3 w-full max-w-[520px]">
+<div class="px-1">
+<span class="font-caption text-caption text-on-surface-variant tracking-tight">编辑 · 已填写</span>
+</div>
+<div class="w-full bg-surface border border-border macos-sheet-shadow overflow-hidden" style="border-radius: 14px;">
+<!-- Header -->
+<header class="flex items-start justify-between gap-3 px-5 pt-5 pb-4">
+<div class="flex items-start gap-3">
+<div class="w-9 h-9 rounded-xl bg-surface-sunken border border-border flex items-center justify-center shrink-0 text-primary">
+<span class="material-symbols-outlined text-[19px]">bolt</span>
+</div>
+<div class="flex flex-col gap-0.5 pt-0.5">
+<h2 class="font-title text-title text-on-surface tracking-tight">添加快捷短语</h2>
+<p class="font-caption text-caption text-on-surface-variant">触发词触发后，从候选内容里选择要粘贴的文本</p>
+</div>
+</div>
+<button aria-label="关闭" class="w-7 h-7 rounded-full flex items-center justify-center text-on-surface-variant hover:bg-surface-sunken hover:text-on-surface transition-colors duration-150 shrink-0" type="button">
+<span class="material-symbols-outlined text-[18px]">close</span>
+</button>
+</header>
+<!-- Body -->
+<div class="px-5 pb-5 space-y-5">
+<!-- Field 1: Trigger Word -->
+<div class="space-y-1.5">
+<div class="flex items-baseline justify-between gap-2">
+<label class="font-body text-body font-medium text-on-surface flex items-center gap-1">
+<span>触发词</span>
+<span class="text-danger text-[12px] leading-none">*</span>
+</label>
+<span class="font-caption text-caption text-on-surface-variant">输入后配合快捷短语唤起</span>
+</div>
+<div class="p-1 bg-surface-sunken rounded-xl border border-border/60">
+<input class="w-full h-9 px-3 bg-surface rounded-lg border border-border font-mono text-body text-on-surface focus:outline-none" readonly="" type="text" value="/sig"/>
+</div>
+</div>
+<!-- Field 2: Candidate Content -->
+<div class="space-y-1.5">
+<div class="flex items-baseline justify-between gap-2">
+<label class="font-body text-body font-medium text-on-surface flex items-center gap-1">
+<span>候选内容</span>
+<span class="text-danger text-[12px] leading-none">*</span>
+</label>
+<span class="font-caption text-caption text-on-surface-variant">每行一项，按 ↑ ↓ 在候选间切换</span>
+</div>
+<div class="p-1 bg-surface-sunken rounded-xl border border-border/60">
+<div class="relative w-full min-h-[126px] px-3 py-2.5 bg-surface rounded-lg border border-border flex flex-col justify-between">
+<div class="space-y-1.5">
+<div class="flex items-center gap-2.5">
+<span class="font-mono text-caption text-outline w-3 text-right select-none">1</span>
+<span class="font-body text-body text-on-surface">duanluyao1</span>
+</div>
+<div class="flex items-center gap-2.5">
+<span class="font-mono text-caption text-outline w-3 text-right select-none">2</span>
+<span class="font-body text-body text-on-surface">段路瑶</span>
+</div>
+</div>
+<div class="flex justify-end pt-2">
+<span class="font-caption text-caption text-on-surface-variant">2 项 · 18 字</span>
+</div>
+</div>
+</div>
+</div>
+</div>
+<!-- Footer -->
+<footer class="flex items-center justify-between px-5 py-3.5 border-t border-border bg-surface">
+<div class="flex items-center gap-2">
+<span class="w-2 h-2 rounded-full bg-success shrink-0"></span>
+<span class="font-caption text-caption text-on-surface-variant">各项已就绪</span>
+</div>
+<div class="flex items-center gap-2">
+<button class="h-8 px-3.5 rounded-lg bg-surface border border-border font-body text-body font-medium text-on-surface hover:bg-surface-sunken transition-colors duration-150" type="button">
+              取消
+            </button>
+<button class="h-8 px-4 rounded-lg bg-primary-container font-body text-body font-medium text-on-primary hover:bg-primary transition-colors duration-150 active:scale-[0.98]" type="button">
+              保存
+            </button>
+</div>
+</footer>
+</div>
+</section>
+</main>
+</body></html>

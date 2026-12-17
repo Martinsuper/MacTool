@@ -23,6 +23,15 @@ enum QuotaProvider: String, Codable, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// 菜单栏等窄处用的短名（OpenCode Go 略去 Go，避免拉宽菜单栏）。
+    var shortName: String {
+        switch self {
+        case .gpt: return "GPT"
+        case .antigravity: return "Gemini"
+        case .opencodeGo: return "OpenCode"
+        }
+    }
+
     var unavailableShortLabel: String {
         switch self {
         case .gpt: return "未登录"
@@ -194,6 +203,30 @@ struct ProviderQuotaSnapshot: Codable, Equatable, Sendable {
         case "cache": return "上次缓存"
         default: return "未连接"
         }
+    }
+}
+
+extension ProviderQuotaSnapshot {
+    /// 菜单栏展示的额度窗口：默认取最短窗口（5 小时）；更长窗口一旦耗尽
+    /// （剩余 0）就升级展示它，因为那才是真正卡住使用的瓶颈：7 天用完展示
+    /// 7 天，30 天用完展示 30 天（以此类推）。同一窗口跨池取剩余最低，
+    /// 平局取最早重置；短窗口缺失时向更长窗口回退。
+    var displayQuotaWindow: QuotaWindow? {
+        guard status.isUsable, !pools.isEmpty else { return nil }
+        func tightest(_ windows: [QuotaWindow]) -> QuotaWindow? {
+            windows.min { a, b in
+                if a.remainingPercent != b.remainingPercent {
+                    return a.remainingPercent < b.remainingPercent
+                }
+                return (a.resetAt ?? .distantFuture) < (b.resetAt ?? .distantFuture)
+            }
+        }
+        let fiveHour = tightest(pools.compactMap(\.fiveHour))
+        let sevenDay = tightest(pools.compactMap(\.sevenDay))
+        let thirtyDay = tightest(pools.compactMap(\.thirtyDay))
+        if let thirtyDay, thirtyDay.remainingPercent == 0 { return thirtyDay }
+        if let sevenDay, sevenDay.remainingPercent == 0 { return sevenDay }
+        return fiveHour ?? sevenDay ?? thirtyDay
     }
 }
 

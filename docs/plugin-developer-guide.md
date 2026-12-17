@@ -78,20 +78,20 @@ mactool-plugin new ./my-declarative-plugin --template declarative
 
 ### 3.4 MCP 模式接入
 
-生成模板只是入口桩，不含下述 MCP 分支。若 Swift 进程插件还要以标准 MCP stdio 对外暴露工具，在自己的 `main` 里按启动参数分流即可；模式参数名由插件入口自行约定，下例沿用 Mark Review 的 `--mcp`。SDK 提供的入口与线缆语义见 [插件 SDK 接口与通信协议](plugin-sdk-protocol.md) 第 15 节，本节只讲接入顺序与代码骨架。MCP 模式与宿主的 `Content-Length` 帧协议是两条独立通道，同一进程同一时刻只走其中一种。
+生成模板只是入口桩，不含下述 MCP 分支。若 Swift 进程插件还要以标准 MCP stdio 对外暴露工具，在自己的 `main` 里按启动参数分流即可；模式参数名由插件入口自行约定，下例沿用 `--mcp`。SDK 提供的入口与线缆语义见 [插件 SDK 接口与通信协议](plugin-sdk-protocol.md) 第 15 节，本节只讲接入顺序与代码骨架。MCP 模式与宿主的 `Content-Length` 帧协议是两条独立通道，同一进程同一时刻只走其中一种。
 
-分流顺序（以 `Plugins/MarkReview/Runner/MarkReviewMain.swift` 现行实现为准，两条捷径都在任何 AppKit 初始化之前）：
+分流顺序（以 `MacToolPluginTool/PackageToolTemplates.swift` 的 swift-process 模板骨架为准，两条捷径都在任何 AppKit 初始化之前；存量进程插件 `Plugins/VoiceInput/Runner/` 同序）：
 
 1. 先判 `--mcp`：进入 MCP 转发器并阻塞到 stdin EOF，不得先初始化 AppKit，也不得向 stdout 写任何杂讯；
 2. 其次判 `--print-manifest`：经 `ExternalPluginMainModes.printManifestIfRequested` 短路，`.printed` 直接返回、`.failed` 以退出码 `2` 结束、`.notRequested` 继续正常启动；
 3. 其余才走 GUI / 宿主协议模式：先 `ignoreSIGPIPE()`，再做 `NSApplication.shared` 等 AppKit 初始化。
 
 ```swift
-// main 分流节选（Plugins/MarkReview/Runner/MarkReviewMain.swift）
+// main 分流节选（swift-process 模板骨架）
 if arguments.contains("--mcp") {
     let done = DispatchSemaphore(value: 0)
     Task.detached {
-        await MarkReviewMCP.run()
+        await ExampleMCP.run()
         done.signal()
     }
     done.wait()
@@ -99,7 +99,7 @@ if arguments.contains("--mcp") {
 }
 switch ExternalPluginMainModes.printManifestIfRequested(
     arguments: arguments,
-    makeManifest: { try MarkReviewCatalog.manifest }
+    makeManifest: { try ExampleCatalog.manifest }
 ) {
 case .printed:
     return
@@ -112,7 +112,7 @@ ExternalPluginMainModes.ignoreSIGPIPE()
 // 其后才是 NSApplication.shared 等 AppKit 初始化与宿主协议模式
 ```
 
-MCP 一侧只需声明工具表、构造分发器并跑主循环（骨架源自 `Plugins/MarkReview/Runtime/MarkReviewMCP.swift`，工具表仅示一项、schema 仅示两项属性）：
+MCP 一侧只需声明工具表、构造分发器并跑主循环（工具表仅示一项、schema 仅示两项属性）：
 
 ```swift
 static let tools: [ExternalMCPTool] = [
@@ -136,11 +136,11 @@ static func run() async {
     }
     let dispatcher = ExternalMCPDispatcher(
         serverName: "mark-review",
-        serverVersion: MarkReviewCatalog.version,
+        serverVersion: ExampleCatalog.version,
         tools: tools
     ) { name, _ in
         // 骨架示意：正式接入应在此按 name 分发到真实业务并返回文本结果；
-        // Mark Review 的现行实现即完整的「先校验、确保 GUI 在线、HTTP 转发」逻辑，
+        // 正式实现应包含完整的「先校验、确保 GUI 在线、HTTP 转发」逻辑，
         // 抛 ExternalMCPToolError 会被映射为 isError 文本结果。
         throw ExternalMCPToolError("业务尚未实现：\(name)")
     }

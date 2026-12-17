@@ -3,6 +3,7 @@ import Darwin
 import ExtensionTransport
 import NativeFeatureContracts
 import PluginSDK
+import PluginUI
 
 /// Official native features own their windows/listeners in their own app process.
 /// The empty host only sees the published command/lifecycle protocol.
@@ -12,6 +13,7 @@ public enum NativeFeatureProcess {
         if raw == "test-harness" {
             let app = NSApplication.shared
             app.setActivationPolicy(.accessory)
+            StandardEditMenu.install()
             let controller = FeatureRuntimeController()
             app.delegate = controller
             app.run()
@@ -30,6 +32,7 @@ public enum NativeFeatureProcess {
         }
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        StandardEditMenu.install()
         let controller = FeatureRuntimeController()
         app.delegate = controller
         let descriptor = ExternalPluginDescriptor(

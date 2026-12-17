@@ -271,7 +271,7 @@ extension PackageTool {
         import PluginSDK
 
         /// 示例进程插件清单：独立进程原生插件骨架，由 swift-process 模板生成，
-        /// 与 MarkReview 的清单构造同构。改名时只改本文件常量，再重新构建
+        /// 清单构造形态与各进程插件一致。改名时只改本文件常量，再重新构建
         /// 并以 --print-manifest 覆盖生成的 manifest.json。
         public enum ExampleCatalog {
             public static let pluginID = "\(swiftProcessTemplateID)"
@@ -350,7 +350,7 @@ extension PackageTool {
         import Foundation
         import PluginSDK
 
-        /// 示例进程插件独立进程入口。模式分流（与 MarkReviewMain 同构）：
+        /// 示例进程插件独立进程入口。模式分流：
         /// 1. `--mcp`：MCP 转发器模式，必须在任何 AppKit 初始化之前分流，
         ///    且不得向 stdout 写杂讯（MCP stdio 通道）；
         /// 2. `--print-manifest`：最先短路，输出清单后退出；
@@ -535,7 +535,7 @@ extension PackageTool {
             }
         }
 
-        /// 类型擦除命令处理器（与 MarkReviewInstance 同构）：执行前先查取消。
+        /// 类型擦除命令处理器：执行前先查取消。
         private struct ExampleCommand: CommandHandler {
             let action: @MainActor @Sendable (JSONValue) async throws -> JSONValue
 
@@ -573,14 +573,14 @@ extension PackageTool {
            PRODUCT_BUNDLE_IDENTIFIER 与之保持一致；version、executable
            按需修改（executable 须等于“产品名.app/Contents/MacOS/产品名”）。
         3. Info.plist 设置 LSUIElement=true（accessory 后台进程）与
-           NSPrincipalClass=NSApplication，与 MarkReview 等进程插件一致。
+           NSPrincipalClass=NSApplication，与各进程插件一致。
 
         注意：模板目录此时只有源码、没有构建产物，validate 会报告执行入口
         缺失（missingEntrypoint）；将构建出的 .app 放入 staging 目录后即通过。
 
         ## 构建与打包
 
-        参照 Scripts/build-markreview-plugin.sh 的模式：构建插件 App 与
+        参照 Scripts/build-voiceinput-plugin.sh 的模式：构建插件 App 与
         MacToolPluginTool，用 --print-manifest 取清单，validate 后 package：
 
             xcodebuild -scheme ExampleProcessPlugin -configuration Debug -destination 'generic/platform=macOS' build

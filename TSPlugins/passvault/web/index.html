@@ -7,22 +7,50 @@
   </head>
   <body>
     <div id="app" data-host-status="unknown">
+      <!-- 顶部标签栏与旧版原生 headerBar 同构：胶囊页签 + 同步状态 + 刷新/新增/锁定；页面标题仅供读屏 -->
       <header class="topbar">
-        <h1>密码库</h1>
-        <span id="vault-state" class="state-badge">状态未知</span>
+        <h1 class="sr-only">密码库</h1>
+        <nav id="tabs-nav" class="tabs" role="tablist" aria-label="密码库页签" hidden>
+          <button type="button" id="tabbtn-vault" role="tab" aria-controls="tab-vault" aria-selected="true" data-tab="vault" class="tab active">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>保险库
+          </button>
+          <button type="button" id="tabbtn-audit" role="tab" aria-controls="tab-audit" aria-selected="false" tabindex="-1" data-tab="audit" class="tab">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M9 12h6M9 16h6"/></svg>审计
+          </button>
+          <button type="button" id="tabbtn-sync" role="tab" aria-controls="tab-sync" aria-selected="false" tabindex="-1" data-tab="sync" class="tab">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>同步
+          </button>
+          <button type="button" id="tabbtn-settings" role="tab" aria-controls="tab-settings" aria-selected="false" tabindex="-1" data-tab="settings" class="tab">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>设置
+          </button>
+        </nav>
         <div class="topbar-actions">
-          <button id="btn-refresh" type="button">刷新</button>
-          <button id="btn-lock" type="button" hidden>锁定</button>
-          <button id="btn-unlock" type="button" hidden>解锁</button>
-          <button id="btn-close" type="button">关闭窗口</button>
+          <span id="sync-state" class="sync-state" hidden></span>
+          <span id="vault-state" class="state-badge">状态未知</span>
+          <button id="btn-refresh" type="button" class="icon-btn" aria-label="刷新" title="刷新">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          </button>
+          <button id="btn-add-toggle" type="button" class="primary small" disabled>
+            <svg viewBox="0 0 24 24" aria-hidden="true" style="width:11px;height:11px"><path d="M12 5v14M5 12h14"/></svg>新增条目
+          </button>
+          <button id="btn-lock" type="button" class="lock-pill" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></svg>已解锁 · 锁定
+          </button>
+          <button id="btn-unlock" type="button" class="lock-pill" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>已锁定 · 解锁
+          </button>
+          <button id="btn-close" type="button" class="ghost small">关闭窗口</button>
         </div>
       </header>
 
-      <p id="status" role="status">正在检测宿主桥接…</p>
+      <p id="status" role="status" title="点击关闭">正在检测宿主桥接…</p>
 
       <!-- 首次引导（needsSetup）：隐藏搜索/列表/详情工作区 -->
       <section id="setup-view" hidden>
         <div class="setup-intro">
+          <div class="setup-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M11 12 21 2"/><path d="M16 7l3 3"/></svg>
+          </div>
           <h2>欢迎使用纯 TypeScript 独立密码库</h2>
           <p>请选择一种方式开始：从旧版密码库一键迁移、创建全新加密库，或使用配对码加入已有同步网格。</p>
         </div>
@@ -59,6 +87,8 @@
           </div>
         </div>
 
+        <div class="setup-divider" aria-hidden="true"><hr /><span>或</span><hr /></div>
+
         <div class="card">
           <h3>使用配对码加入已有同步网格</h3>
           <p class="card-hint">在已有设备上生成配对码后粘贴到下方。配对码等同密码，请仅通过安全渠道传递；提交后输入框会立即清空。</p>
@@ -80,8 +110,10 @@
 
       <!-- 锁定态：清空 DOM 中的列表/详情缓存，只留解锁入口 -->
       <section id="locked-view" hidden>
-        <div class="card locked-card">
-          <div class="locked-icon" aria-hidden="true">🔒</div>
+        <div class="locked-card">
+          <div class="locked-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          </div>
           <h2>密码库已锁定</h2>
           <p>条目数据已从页面中清除。通过 Touch ID 验证后即可继续使用。</p>
           <button id="btn-locked-unlock" type="button" class="primary big">Touch ID 解锁</button>
@@ -95,63 +127,95 @@
           <ul id="pending-list"></ul>
         </div>
 
-        <nav class="tabs" role="tablist" aria-label="密码库页签">
-          <button type="button" id="tabbtn-vault" role="tab" aria-controls="tab-vault" aria-selected="true" data-tab="vault" class="tab active">保险库</button>
-          <button type="button" id="tabbtn-audit" role="tab" aria-controls="tab-audit" aria-selected="false" tabindex="-1" data-tab="audit" class="tab">审计</button>
-          <button type="button" id="tabbtn-sync" role="tab" aria-controls="tab-sync" aria-selected="false" tabindex="-1" data-tab="sync" class="tab">同步</button>
-          <button type="button" id="tabbtn-settings" role="tab" aria-controls="tab-settings" aria-selected="false" tabindex="-1" data-tab="settings" class="tab">设置</button>
-        </nav>
-
         <section id="tab-vault" class="tab-panel" role="tabpanel" aria-labelledby="tabbtn-vault" tabindex="0">
           <div class="vault-layout">
             <div class="vault-list-pane">
               <form id="search-form" class="search-form">
+                <span class="search-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+                </span>
                 <input
                   id="search-input"
                   type="search"
                   aria-label="搜索条目"
-                  placeholder="搜索标题、用户名、URL 或标签（留空列出全部）"
+                  placeholder="搜索标题、用户名或标签"
                   autocomplete="off"
                 />
-                <button id="btn-search" type="submit">搜索</button>
-                <button id="btn-add-toggle" type="button">新增条目</button>
+                <button id="btn-search" type="submit" class="ghost small">搜索</button>
               </form>
               <ul id="items" class="items"></ul>
+              <p id="items-count" class="items-count"></p>
             </div>
 
             <aside class="vault-detail-pane">
-              <div id="detail-empty" class="empty-hint">选择左侧条目查看元数据详情。</div>
+              <div id="detail-empty">
+                <span class="empty-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+                </span>
+                <span>请选择条目</span>
+                <button id="btn-empty-add" type="button" class="primary small">新增条目</button>
+              </div>
 
               <article id="detail-view" hidden>
-                <h2 id="detail-title"></h2>
-                <dl id="detail-meta" class="detail-meta"></dl>
-                <div id="detail-notes" class="detail-notes"></div>
-                <h3>字段</h3>
-                <ul id="detail-fields" class="fields"></ul>
-
-                <div class="detail-actions">
-                  <button id="btn-edit-toggle" type="button">编辑元数据</button>
-                  <button id="btn-remove-item" type="button" class="danger">删除条目</button>
+                <div class="detail-head">
+                  <span id="detail-avatar" class="detail-avatar" aria-hidden="true"></span>
+                  <div class="detail-head-text">
+                    <h2 id="detail-title"></h2>
+                    <div id="detail-subtitle" class="detail-subtitle"></div>
+                    <div id="detail-tags" class="detail-tags"></div>
+                    <dl id="detail-meta" class="detail-meta"></dl>
+                  </div>
+                  <button id="btn-edit-toggle" type="button" class="small">编辑元数据</button>
                 </div>
 
-                <form id="edit-form" hidden>
+                <div class="detail-tabs" role="tablist" aria-label="条目详情">
+                  <button type="button" id="detail-tab-notes" class="detail-tab active" role="tab" aria-selected="true">备注</button>
+                  <button type="button" id="detail-tab-fields" class="detail-tab" role="tab" aria-selected="false">字段<span id="detail-fields-count" class="count-badge" hidden></span></button>
+                  <span class="spacer"></span>
+                  <button type="button" id="btn-edit-notes" class="small detail-tab-action">编辑备注</button>
+                  <button type="button" id="btn-add-field" class="small detail-tab-action" hidden>+ 新增字段</button>
+                </div>
+
+                <section id="detail-notes-section" class="detail-section">
+                  <div id="detail-notes" class="detail-notes"></div>
+                  <p id="detail-notes-empty" class="empty-notes" hidden>
+                    <span>暂无备注</span>
+                    <button type="button" id="btn-add-notes" class="small">添加备注</button>
+                  </p>
+                </section>
+
+                <section id="detail-fields-section" class="detail-section" hidden>
+                  <p class="fields-hint">明文不显示，点复制经守护进程写入剪贴板</p>
+                  <ul id="detail-fields" class="fields"></ul>
+                  <form id="set-field-form" class="sheet-form nested">
+                    <label>字段名 <input id="set-field-name" type="text" placeholder="password" /></label>
+                    <label>字段值 <input id="set-field-value" type="password" autocomplete="new-password" /></label>
+                    <label class="inline-check"><input id="set-field-sensitive" type="checkbox" checked /> 敏感字段</label>
+                    <div class="form-footer">
+                      <button type="submit" class="primary small">设置字段</button>
+                    </div>
+                  </form>
+                </section>
+
+                <form id="edit-form" class="sheet-form" hidden>
+                  <h3>编辑元数据</h3>
                   <label>标题 <input id="edit-title" type="text" required /></label>
                   <label>用户名 <input id="edit-username" type="text" /></label>
                   <label>URL <input id="edit-url" type="url" placeholder="https://…" /></label>
                   <label>标签（逗号分隔） <input id="edit-tags" type="text" /></label>
                   <label>备注（Markdown） <textarea id="edit-notes" rows="5"></textarea></label>
-                  <button type="submit">保存修改</button>
+                  <div class="form-footer">
+                    <button type="button" class="form-cancel small">取消</button>
+                    <button type="submit" class="primary small">保存修改</button>
+                  </div>
                 </form>
 
-                <form id="set-field-form">
-                  <label>字段名 <input id="set-field-name" type="text" placeholder="password" /></label>
-                  <label>字段值 <input id="set-field-value" type="password" autocomplete="new-password" /></label>
-                  <label class="inline-check"><input id="set-field-sensitive" type="checkbox" checked /> 敏感字段</label>
-                  <button type="submit">设置字段</button>
-                </form>
+                <div class="detail-danger-row">
+                  <button id="btn-remove-item" type="button">删除条目</button>
+                </div>
               </article>
 
-              <form id="add-form" hidden>
+              <form id="add-form" class="sheet-form" hidden>
                 <h3>新增条目</h3>
                 <label>标题 <input id="add-title" type="text" required /></label>
                 <label>用户名 <input id="add-username" type="text" /></label>
@@ -159,7 +223,10 @@
                 <label>标签（逗号分隔） <input id="add-tags" type="text" /></label>
                 <label>口令（留空则不建口令字段） <input id="add-password" type="password" autocomplete="new-password" /></label>
                 <label>备注（Markdown） <textarea id="add-notes" rows="4"></textarea></label>
-                <button type="submit">创建条目</button>
+                <div class="form-footer">
+                  <button type="button" class="form-cancel small">取消</button>
+                  <button type="submit" class="primary small">创建条目</button>
+                </div>
               </form>
             </aside>
           </div>

@@ -12,13 +12,13 @@ final class HostSettingsFlowTests: XCTestCase {
         app.launchArguments = ["--ui-test-mode", "--ui-test-open-host-settings"]
         app.launch()
 
-        // 默认停在「状态栏菜单」页：合成菜单组与实时预览应出现。
+        // 默认停在「状态栏菜单」页：合成菜单组应出现（实时预览面板已移除）。
         XCTAssertTrue(
             element("host-settings-row-com.mactool.uitest.clipboard", in: app).waitForExistence(timeout: 10),
             app.debugDescription
         )
-        XCTAssertTrue(staticText("实时预览", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(staticText("测试剪贴板", in: app).exists)
+        XCTAssertFalse(staticText("实时预览", in: app).exists)
         capture("host-settings-status-menu", app: app)
 
         // 侧栏搜索过滤：仅命中停用插件时，已启用行应消失。
@@ -87,23 +87,22 @@ final class HostSettingsFlowTests: XCTestCase {
         XCTAssertEqual(enabledSwitch.value as? Int, 1, "已启用插件页头开关应为开")
 
         XCTAssertTrue(staticText("暂停记录剪贴板", in: app).waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(element("declarative-form-savebar", in: app).waitForExistence(timeout: 5))
         // 布尔字段的标识符直接落在开关元素上（AX 为 CheckBox）。
         let pauseSwitch = element("declarative-field-pauseRecording", in: app)
         XCTAssertTrue(pauseSwitch.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(pauseSwitch.value as? Int, 0)
         pauseSwitch.click()
 
-        // 自动保存（600ms 去抖）完成后应回到「已保存」态。
-        let saved = staticTextContaining("已保存", in: app)
-        let savedExpectation = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "exists == true"), object: saved
-        )
-        XCTAssertEqual(
-            XCTWaiter.wait(for: [savedExpectation], timeout: 10), .completed,
-            "切换字段后应自动保存并呈现已保存状态"
-        )
+        // 修改即自动保存（600ms 去抖；无还原/保存按钮）：等去抖落盘后切走再切回，
+        // 开关应保持开启态（持久化生效）。
+        Thread.sleep(forTimeInterval: 1.5)
         capture("host-settings-form-saved", app: app)
+        element("host-settings-row-com.mactool.uitest.commandonly", in: app).click()
+        XCTAssertTrue(staticTextContaining("设置在插件自己的窗口中", in: app).waitForExistence(timeout: 5), app.debugDescription)
+        element("host-settings-row-com.mactool.uitest.clipboard", in: app).click()
+        let pauseSwitchAfter = element("declarative-field-pauseRecording", in: app)
+        XCTAssertTrue(pauseSwitchAfter.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(pauseSwitchAfter.value as? Int, 1, "自动保存后开关应保持开启态")
 
         // 仅命令插件：详情为引导卡而非空白。
         element("host-settings-row-com.mactool.uitest.commandonly", in: app).click()

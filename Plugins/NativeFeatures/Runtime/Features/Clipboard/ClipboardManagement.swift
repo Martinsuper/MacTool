@@ -29,21 +29,13 @@ extension ClipboardController {
         let pinned = entries.filter(\.pinned)
         let types = Set(preferences.stringArray(forKey: "mactool.clipboard.types")
             ?? ClipEntry.Kind.allCases.map(\.rawValue))
-        // 状态只留数据库大小：条数类计数与下方列表标题计数重复，
-        // 记录状态由表单「暂停记录」开关直接呈现，不再重复成卡。
+        // 首页只保留高频表单与快捷键，不再渲染状态卡（条数、数据库大小等
+        // 信息与列表标题/管理动作重复，白占首屏空间）。
         return PluginManagementDescriptor(
-            status: [
-                .init(key: "size", label: "数据库大小", value: fileSize)
-            ],
-            actions: [
-                .init(key: "exportHistory", title: "导出历史…"),
-                .init(key: "importHistory", title: "导入历史…"),
-                .init(key: "revealDatabase", title: "打开数据库所在文件夹"),
-                .init(key: "clearUnpinned", title: "清除未固定记录", destructive: true, needsConfirmation: true),
-                .init(key: "clearAll", title: "清除全部记录", destructive: true, needsConfirmation: true)
-            ],
+            status: [],
+            actions: [],
             hotkeys: [popupHotkeyItem()],
-            lists: [pinsList(pinned), collectionsList(), phrasesList(), rulesList(), storageTypesList(types)]
+            lists: [pinsList(pinned), collectionsList(), phrasesList(), storageTypesList(types)]
         )
     }
 
@@ -94,7 +86,10 @@ extension ClipboardController {
             key: "phrases", title: "快捷短语",
             fields: [
                 .init(key: "trigger", title: "触发词", kind: .string, required: true),
-                .init(key: "values", title: "候选内容（每行一项）", kind: .stringArray, required: true)
+                .init(
+                    key: "values", title: "候选内容", kind: .stringArray,
+                    required: true, placeholder: "每行一项"
+                )
             ],
             items: phrases.map { phrase in
                 PluginManagementItem(id: phrase.id, values: [
@@ -104,26 +99,6 @@ extension ClipboardController {
             },
             canCreate: true, canUpdate: true, canDelete: true,
             createTitle: "添加快捷短语…", summaryKeys: ["trigger", "values"], emptyText: "暂无快捷短语"
-        )
-    }
-
-    private func rulesList() -> PluginManagementList {
-        func lines(_ key: String) -> JSONValue {
-            .array((preferences.stringArray(forKey: key) ?? []).map { .string($0) })
-        }
-        return PluginManagementList(
-            key: "rules", title: "排除规则",
-            fields: [
-                .init(key: "ignoredApps", title: "忽略的应用包标识", kind: .stringArray),
-                .init(key: "ignoredPasteboardTypes", title: "忽略的类型标识", kind: .stringArray),
-                .init(key: "ignoreRegexp", title: "排除文本正则", kind: .stringArray)
-            ],
-            items: [PluginManagementItem(id: "rules", values: [
-                "ignoredApps": lines("ignoredApps"),
-                "ignoredPasteboardTypes": lines("ignoredPasteboardTypes"),
-                "ignoreRegexp": lines("ignoreRegexp")
-            ])],
-            canUpdate: true, summaryKeys: ["ignoredApps"]
         )
     }
 
@@ -182,13 +157,6 @@ extension ClipboardController {
             let phrase = ClipPhrase(id: request.itemID ?? UUID().uuidString, trigger: trigger, values: values)
             guard savePhrase(phrase) else {
                 return PluginManagementDescriptor.failure(operationError ?? "快捷短语保存失败")
-            }
-            return descriptor().jsonValue
-        case "rules":
-            for key in ["ignoredApps", "ignoredPasteboardTypes", "ignoreRegexp"] {
-                if let lines = PluginManagementSupport.strings(request.itemValues[key]) {
-                    preferences.set(lines, forKey: key)
-                }
             }
             return descriptor().jsonValue
         case "storageTypes":

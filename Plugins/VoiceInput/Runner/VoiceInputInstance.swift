@@ -88,8 +88,7 @@ final class VoiceInputInstance: PluginModule, NativePlugin {
             routeRaw: VoiceInputCatalog.settingsRouteRaw,
             fields: [
                 field("appearance", .string),
-                field("inputSource", .string),
-                field("notifyLinkChanges", .bool)
+                field("inputSource", .string)
             ],
             pollInterval: 5
         ) else { return }

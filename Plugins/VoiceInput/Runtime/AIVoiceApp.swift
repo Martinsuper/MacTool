@@ -492,18 +492,20 @@ final class AppState: ObservableObject {
         )
     }
 
-    /// 单家额度行值：额度未开启/不可用用短文案；可用时报全部窗口里剩余最低的百分比。
+    /// 单家额度行值：以厂商短名开头（菜单栏标题槽只取此行文本，需一眼看出是哪家）；
+    /// 额度未开启/不可用用短文案；可用时报展示窗口的剩余百分比。
     private func quotaValueText(for snapshot: ProviderQuotaSnapshot) -> String {
-        guard quotaMonitor.config.enabled else { return "未开启" }
-        guard let lowest = lowestRemainingPercent(of: snapshot) else {
-            return snapshot.provider.unavailableShortLabel
+        let name = snapshot.provider.shortName
+        guard quotaMonitor.config.enabled else { return "\(name) 未开启" }
+        guard let window = snapshot.displayQuotaWindow else {
+            return "\(name) \(snapshot.provider.unavailableShortLabel)"
         }
-        return "剩余 \(lowest)%"
+        return "\(name) 剩余 \(window.remainingPercent)%"
     }
 
-    /// 单行 fraction（0...1）：该家全部窗口剩余最低值；不可用/未开启为 nil（宿主回退图标）。
+    /// 单行 fraction（0...1）：展示窗口的剩余比例；不可用/未开启为 nil（宿主回退图标）。
     private func quotaFraction(for snapshot: ProviderQuotaSnapshot) -> Double? {
-        lowestRemainingPercent(of: snapshot).map { Double($0) / 100 }
+        snapshot.displayQuotaWindow.map { Double($0.remainingPercent) / 100 }
     }
 
     /// 多层圆环层值（外→内：5 小时 / 7 天 / 30 天窗口的剩余比例，跨池该窗口取最低；无此窗口 -1）。
@@ -544,14 +546,6 @@ final class AppState: ObservableObject {
             text(for: snapshot.pools.compactMap(\.sevenDay), includeDate: true),
             text(for: snapshot.pools.compactMap(\.thirtyDay), includeDate: true)
         ]
-    }
-
-    private func lowestRemainingPercent(of snapshot: ProviderQuotaSnapshot) -> Int? {
-        guard snapshot.status.isUsable, !snapshot.pools.isEmpty else { return nil }
-        return snapshot.pools
-            .flatMap { [$0.fiveHour, $0.sevenDay, $0.thirtyDay] }
-            .compactMap { $0?.remainingPercent }
-            .min()
     }
 
     private func performManagementAction(_ id: String?) -> JSONValue {

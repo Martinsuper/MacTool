@@ -1,4 +1,5 @@
 import AppKit
+import PluginUI
 
 // 应用入口（经典 AppKit 主循环，不使用 SwiftUI App 场景）：
 // 本应用是菜单栏常驻进程，真实状态栏图标由 MacToolAppDelegate 创建，
@@ -17,6 +18,7 @@ enum MacToolMain {
   static func main() {
     let application = NSApplication.shared
     application.delegate = appDelegate
+    StandardEditMenu.install(appName: "MacTool")
     application.run()
   }
 }

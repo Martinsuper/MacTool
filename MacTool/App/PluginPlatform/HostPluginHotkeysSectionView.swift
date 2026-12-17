@@ -31,7 +31,7 @@ struct HostPluginHotkeysSectionView: View {
             ForEach(Array(hotkeys.enumerated()), id: \.element.command) { index, hotkey in
                 hotkeyRow(hotkey)
                 if index < hotkeys.count - 1 {
-                    Divider().opacity(0.5)
+                    Divider().opacity(0.5).padding(.vertical, 4)
                 }
             }
             if let errorText {
@@ -49,9 +49,9 @@ struct HostPluginHotkeysSectionView: View {
         let state = rowState(for: hotkey)
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 1) {
                     Text(commandTitles[hotkey.command] ?? hotkey.command.rawValue)
-                        .font(.callout)
+                        .font(.system(size: 13, weight: .medium))
                     if let defaultText = defaultDisplayLabel(for: hotkey.defaultShortcut) {
                         Text("默认：\(defaultText)")
                             .font(.caption)

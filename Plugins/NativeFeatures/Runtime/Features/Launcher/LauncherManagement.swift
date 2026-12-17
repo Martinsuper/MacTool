@@ -26,14 +26,8 @@ extension LauncherController {
     }
 
     private func descriptor() -> PluginManagementDescriptor {
-        // 状态只留临时暂停：应用数与列表标题计数重复，快捷开关已启用状态
-        // 由表单「启用应用启动快捷键」开关直接呈现。
-        PluginManagementDescriptor(
-            status: [
-                .init(key: "paused", label: "临时暂停", value: shortcutsPaused ? "暂停中" : "未暂停")
-            ],
-            lists: [appsList()]
-        )
+        // 应用数与启用状态在表单与列表标题中已呈现，不重复成卡。
+        PluginManagementDescriptor(lists: [appsList()])
     }
 
     private func appsList() -> PluginManagementList {

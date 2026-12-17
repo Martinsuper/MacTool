@@ -82,7 +82,25 @@ final class ScreenshotController: NSObject, Feature, NSMenuItemValidation {
 
     func applicationWillTerminate() { stop() }
 
-    func openSettings() { UnifiedSettings.shared.showPane(.screenshotGeneral) }
+    /// 打开设置改指宿主统一页截图 tab（标量走声明式贡献，快捷键/服务配置
+    /// 走 manage，见 NativeFeatureCatalog）：生产进程发宿主激活通知；
+    /// 测试 harness 是单体宿主、无宿主进程，仍用插件内窗口。
+    func openSettings() {
+        if HostSettingsBridge.isTestHarness {
+            UnifiedSettings.shared.showPane(.screenshotGeneral)
+            return
+        }
+        HostSettingsBridge.openPluginSettings(pluginID: "com.mactool.feature.screenshot")
+    }
+
+    /// 缺屏幕录制权限时跳宿主「权限与系统」页（测试 harness 用插件内权限页）。
+    private func showScreenRecordingPermissionGuide() {
+        if HostSettingsBridge.isTestHarness {
+            UnifiedSettings.shared.showPermissions(for: .screenRecording)
+            return
+        }
+        HostSettingsBridge.openPermissions()
+    }
 
     func menuActions() -> [NSMenuItem] {
         let capture = menu("开始截图…", #selector(beginClassicCapture))
@@ -134,7 +152,7 @@ final class ScreenshotController: NSObject, Feature, NSMenuItemValidation {
         guard isEnabled else { return }
         AppPermissions.shared.refresh()
         guard AppPermissions.shared.screenRecording else {
-            UnifiedSettings.shared.showPermissions(for: .screenRecording)
+            showScreenRecordingPermissionGuide()
             return
         }
         overlay?.close()
@@ -159,7 +177,7 @@ final class ScreenshotController: NSObject, Feature, NSMenuItemValidation {
         classicOverlay = nil
         AppPermissions.shared.refresh()
         guard AppPermissions.shared.screenRecording else {
-            UnifiedSettings.shared.showPermissions(for: .screenRecording)
+            showScreenRecordingPermissionGuide()
             return
         }
         if let overlay {

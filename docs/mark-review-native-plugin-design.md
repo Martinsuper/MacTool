@@ -656,3 +656,9 @@ W1 遗留转后续波次：MECH-8（无参预算回退清单 timeoutMs）、MECH
 
 修复后版本升至 1.0.2 重新打包并经 CLI 安装（`current -> 1.0.2`），已安装二进制截图复验绘制正常、
 `opencode mcp list` 全 connected。
+
+## 9. 拆回记录（2026-12-15）
+
+MarkReview 的 Swift 原生插件（`Plugins/MarkReview`）与 TS 插件（`TSPlugins/markreview`）已全套拆回独立项目 `~/claude-workspace/mark-review`（Tauri 版）：MacTool 仓库删除对应源码、Xcode Target/Scheme、构建脚本与 release 工作流步骤，MacTool-Data 中的已安装包目录一并清除；SDK 侧标准件（`ExternalPluginMCP`/`ExternalPluginMainModes`、swift-process 模板）保留供后续进程插件复用。本机 OpenCode/Codex 的 MCP 配置改指 `/Applications/mark-review.app/Contents/MacOS/mark-review --mcp`，`~/.mark-review/` 数据目录两版兼容沿用。
+
+移植期间发现、且已合回原项目的变更：前端 Muya i18n 先以 `en` 构造再 `locale(zh)` 的整窗空白修复与控制台错误回传（`console_error` 命令）；Rust HTTP 桥的 Content-Length 严格解析/64MiB 上限（413）/请求头 64KiB 上限、`server.json` 0600；`server.lock` flock 单实例选主（非主实例退出、退出只删自己的 `server.json`）；MCP 参数校验前置于拉起 GUI、空闲回收的在途保护、stdio 行长上限。Swift 版的 WKWebView 适配层（bridge shim、`base: './'`、自定义 scheme 资源服务）不回迁，Tauri 前端仍走原 Tauri 接口面。端到端测试夹具改由纯 TS PassVault 单插件承担（`TSPluginPlatformEndToEndTests`）。

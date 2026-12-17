@@ -62,9 +62,13 @@ final class FeatureRuntimeController: NSObject, NSApplicationDelegate {
   }
 
   private func showMenu() {
-    statusItem?.menu = buildMenu()
-    statusItem?.button?.performClick(nil)
-    statusItem?.menu = nil
+    // 直接 popUp 而非临时挂 statusItem.menu + performClick：后者在 macOS 27 上
+    // 会被随后到达的真实 mouseUp 在 tracking 中取消（菜单闪退），与宿主同 bug。
+    guard let button = statusItem?.button, let window = button.window else { return }
+    button.highlight(true)
+    // 屏幕坐标：菜单左上角落在状态项左下角。
+    buildMenu().popUp(positioning: nil, at: NSPoint(x: window.frame.minX, y: window.frame.minY), in: nil)
+    button.highlight(false)
   }
 
   @objc private func openSettings() { UnifiedSettings.shared.show() }

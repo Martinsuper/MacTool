@@ -124,7 +124,6 @@ final class ClipboardController: NSObject, Feature, NSWindowDelegate {
     private static func declarativeFields(defaults: UserDefaults) -> [SettingsMirrorSync.Field] {
         typealias Field = SettingsMirrorSync.Field
         return [
-            SettingsMirrorSync.defaultsField(shortKey: "pauseRecording", defaultsKey: "ignoreEvents", kind: .bool, defaults: defaults),
             SettingsMirrorSync.defaultsField(shortKey: "pasteByDefault", defaultsKey: "pasteByDefault", kind: .bool, defaults: defaults),
             SettingsMirrorSync.defaultsField(shortKey: "pasteSequenceInterval", defaultsKey: "mactool.clipboard.pasteSequenceInterval", kind: .number, defaults: defaults),
             SettingsMirrorSync.defaultsField(shortKey: "checkInterval", defaultsKey: "clipboardCheckInterval", kind: .number, defaults: defaults),

@@ -164,37 +164,41 @@ struct DeclarativeSettingsFormView: View {
     @State private var form: DeclarativeSettingsFormModel
     /// 异步完成后强制重读模型状态的刷新标记。
     @State private var refreshTick = 0
+    /// 仅用户编辑字段时递增：驱动去抖自动保存（新编辑取消前一次未发出的提交；
+    /// 保存失败后不自动重试，待下一次编辑再触发）。
+    @State private var editTick = 0
     /// 还原后递增：使各字段编辑器以表单值重建本地状态（编辑器 @State 初值在构造时取）。
     @State private var resetToken = 0
     /// 内嵌模式（宿主统一设置页分区内）：不自带标题/滚动/最小尺寸与容器内边距，
     /// 由外层页面与共享分节卡片承载；独立窗口模式保持既有整窗形态。
     private let embedded: Bool
+    /// 内嵌分节卡标题：非 nil 时表单自行承载分节卡。
+    private let sectionTitle: String?
 
     /// 以注入表单模型构造。
-    init(form: DeclarativeSettingsFormModel, embedded: Bool = false) {
+    init(form: DeclarativeSettingsFormModel, embedded: Bool = false, sectionTitle: String? = nil) {
         _form = State(initialValue: form)
         self.embedded = embedded
+        self.sectionTitle = sectionTitle
     }
 
     var body: some View {
         Group {
             if embedded {
-                // 内嵌形态：行间只留间距不画分隔线；保存状态行常显（已保存/保存中/
-                // 未保存更改/失败四态互斥），避免稳态无反馈、自动保存过程不可见。
-                // 无未保存更改时按钮禁用（失败时草稿仍为脏态，保存即重试）。
-                VStack(alignment: .leading, spacing: 8) {
-                    fieldsContent
-                    HStack(spacing: 8) {
-                        statusText
-                        Spacer()
-                        Button("还原") { restore() }
-                            .controlSize(.small)
-                            .disabled(form.isSubmitting || !form.isDirty)
-                        Button("保存") { submit() }
-                            .controlSize(.small)
-                            .disabled(form.isSubmitting || !form.isDirty)
+                // 内嵌形态：修改即自动保存（600ms 去抖），不再呈现「已保存/还原/保存」；
+                // 仅在保存失败时于卡内给出错误提示。
+                // swiftlint:disable:next redundant_discardable_let
+                let _ = refreshTick
+                if let sectionTitle {
+                    SettingsDesignSectionCard(title: sectionTitle) {
+                        fieldsContent
+                        embeddedSaveFailure
                     }
-                    .accessibilityIdentifier("declarative-form-savebar")
+                } else {
+                    VStack(alignment: .leading, spacing: 6) {
+                        fieldsContent
+                        embeddedSaveFailure
+                    }
                 }
             } else {
                 VStack(alignment: .leading, spacing: 12) {
@@ -221,15 +225,23 @@ struct DeclarativeSettingsFormView: View {
             }
         }
         // 自动保存：编辑去抖 600ms 后提交（校验失败/上次保存失败时不重试，
-        // 待下一次编辑再触发；手动「保存」按钮仍可用）。
-        .task(id: refreshTick) {
-            guard refreshTick > 0, form.isDirty,
-                  form.fieldErrors.isEmpty, form.lastErrorCategory == nil
-            else { return }
+        // 待下一次编辑再触发）。
+        .task(id: editTick) {
+            guard editTick > 0, form.isDirty, form.fieldErrors.isEmpty else { return }
             try? await Task.sleep(nanoseconds: 600_000_000)
-            guard !Task.isCancelled, form.isDirty else { return }
+            guard !Task.isCancelled, form.isDirty, form.fieldErrors.isEmpty else { return }
             _ = await form.submit()
             refreshTick += 1
+        }
+    }
+
+    /// 内嵌形态仅在保存失败时呈现类别化错误（稳态不占任何行）。
+    @ViewBuilder private var embeddedSaveFailure: some View {
+        if let category = form.lastErrorCategory {
+            Label("保存失败（类别 \(category.rawValue)）", systemImage: "exclamationmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -240,33 +252,31 @@ struct DeclarativeSettingsFormView: View {
     private var fieldsContent: some View {
         // swiftlint:disable:next redundant_discardable_let
         let _ = refreshTick
+        let groups = form.visibleGroups()
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(form.visibleGroups().enumerated()), id: \.offset) { groupIndex, group in
+            ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
                 VStack(alignment: .leading, spacing: 0) {
                     if let groupTitle = group.title {
                         SettingsDesignSectionLabel(groupTitle)
-                            .padding(.top, groupIndex == 0 ? 0 : 10)
-                            .padding(.bottom, 4)
+                            .padding(.top, groupIndex == 0 ? 0 : 8)
+                            .padding(.bottom, 2)
                     }
                     ForEach(Array(group.fields.enumerated()), id: \.element.id) { fieldIndex, field in
                         fieldRow(field)
-                            .padding(.bottom, rowBottomPadding(group: group, fieldIndex: fieldIndex, field: field))
+                        if fieldIndex < group.fields.count - 1 {
+                            Divider()
+                                .opacity(0.5)
+                                .padding(.vertical, form.isCompactRow(field) ? 4 : 6)
+                        }
                     }
                 }
                 // 无标题段紧贴前一段时补段外间距（有标题段由段题上边距负责）。
-                .padding(.top, groupIndex == 0 || group.title != nil ? 0 : 8)
+                .padding(.top, groupIndex == 0 || group.title != nil ? 0 : 6)
+                if groupIndex < groups.count - 1 {
+                    Divider().opacity(0.5).padding(.vertical, 8)
+                }
             }
         }
-    }
-
-    /// 行尾间距：段内非末行 8（紧凑 4）；末行 0（外层容器间距负责段外间隔）。
-    private func rowBottomPadding(
-        group: (title: String?, fields: [DeclarativeSettingsField]),
-        fieldIndex: Int,
-        field: DeclarativeSettingsField
-    ) -> CGFloat {
-        guard fieldIndex < group.fields.count - 1 else { return 0 }
-        return form.isCompactRow(field) ? 4 : 8
     }
 
     /// 页脚状态：保存中 / 失败类别（含）。未保存 / 已保存四态互斥呈现。
@@ -287,14 +297,14 @@ struct DeclarativeSettingsFormView: View {
         }
     }
 
-    /// 单字段行：左标题（必填星/说明）+ 右控件（系统设置页式排布）；
+    /// 单字段行：左标题/说明（占满剩余宽度）+ 右对齐控件（系统设置页式排布）；
     /// 逐字段错误贴在控件下方呈现（改对即随错误映射清除），不再挤占标题行。
     @ViewBuilder
     private func fieldRow(_ field: DeclarativeSettingsField) -> some View {
         // 视图构建器需读取状态以订阅刷新（保留显式绑定形态）。
         // swiftlint:disable:next redundant_discardable_let
         let _ = refreshTick
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     if let iconName = field.iconName,
@@ -304,6 +314,7 @@ struct DeclarativeSettingsFormView: View {
                             .foregroundStyle(.secondary)
                     }
                     Text(field.displayTitle)
+                        .font(.system(size: 13, weight: .medium))
                     if field.isRequired {
                         Text("*").foregroundStyle(.red)
                     }
@@ -318,15 +329,16 @@ struct DeclarativeSettingsFormView: View {
                         .help(description)
                 }
             }
-            .frame(width: SettingsDesignMetrics.labelColumnWidth, alignment: .leading)
-            VStack(alignment: .leading, spacing: 3) {
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: 3) {
                 DeclarativeSettingsFieldEditorView(
                     field: field,
                     form: form,
                     initialText: Self.text(for: field, in: form),
                     initialBool: Self.boolValue(for: field, in: form),
                     initialEnum: Self.enumValue(for: field, in: form),
-                    refreshTick: $refreshTick
+                    refreshTick: $refreshTick,
+                    editTick: $editTick
                 )
                 .id("\(field.name)-\(resetToken)")
                 if let token = form.fieldErrors[field.name] {
@@ -432,6 +444,8 @@ private struct DeclarativeSettingsFieldEditorView: View {
     let form: DeclarativeSettingsFormModel
     /// 刷新标记绑定（回写后通知父视图重读错误映射）。
     @Binding var refreshTick: Int
+    /// 编辑标记绑定（仅用户改动草稿时递增，驱动父视图去抖自动保存）。
+    @Binding var editTick: Int
 
     /// 文本类控件本地文本。
     @State private var textValue: String
@@ -447,11 +461,13 @@ private struct DeclarativeSettingsFieldEditorView: View {
         initialText: String,
         initialBool: Bool,
         initialEnum: JSONValue,
-        refreshTick: Binding<Int>
+        refreshTick: Binding<Int>,
+        editTick: Binding<Int>
     ) {
         self.field = field
         self.form = form
         self._refreshTick = refreshTick
+        self._editTick = editTick
         _textValue = State(initialValue: initialText)
         _boolValue = State(initialValue: initialBool)
         _enumValue = State(initialValue: initialEnum)
@@ -646,18 +662,21 @@ private struct DeclarativeSettingsFieldEditorView: View {
         }
         form.setValue(value, for: field.name)
         refreshTick += 1
+        editTick += 1
     }
 
     /// 布尔回写。
     private func commitBool() {
         form.setValue(.bool(boolValue), for: field.name)
         refreshTick += 1
+        editTick += 1
     }
 
     /// 枚举回写。
     private func commitEnum() {
         form.setValue(enumValue, for: field.name)
         refreshTick += 1
+        editTick += 1
     }
 
     /// 枚举值展示文本（标量规范化文本；复合值 JSON 文本）。

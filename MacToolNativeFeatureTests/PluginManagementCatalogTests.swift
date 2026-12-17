@@ -22,16 +22,15 @@ final class PluginManagementCatalogTests: XCTestCase {
         }
     }
 
-    /// 启动器/剪贴板/输入增强设置已全量进宿主统一页：三者清单不声明 .settings
-    /// （宿主统一页不再渲染“打开插件设置页面”），但仍声明设置贡献与 manage 供宿主
-    /// tab 渲染表单与列表；截图仍有服务商选择/凭据只在插件窗口，保留 .settings。
+    /// 四个原生功能设置已全量进宿主统一页：清单不声明 .settings
+    /// （宿主统一页不再渲染“打开插件设置页面”），但仍声明设置贡献与 manage
+    /// 供宿主 tab 渲染表单、服务配置与列表。
     func testFullyMigratedManifestsHaveNoSettingsCommandButKeepHostContributions() throws {
-        let migrated: [(NativeFeatureKind, String)] = [
-            (.launcher, NativeFeatureCatalog.launcherSettingsRouteRaw),
-            (.clipboard, NativeFeatureCatalog.clipboardSettingsRouteRaw),
-            (.scroll, NativeFeatureCatalog.scrollSettingsRouteRaw)
+        let expectedRoutes: [NativeFeatureKind: String] = [
+            .scroll: NativeFeatureCatalog.scrollSettingsRouteRaw,
+            .screenshot: NativeFeatureCatalog.screenshotSettingsRouteRaw
         ]
-        for (kind, route) in migrated {
+        for kind in NativeFeatureKind.allCases {
             let manifest = try NativeFeatureCatalog.manifest(for: kind)
             let settingsID = try kind.pluginID.rawValue + ".settings"
             XCTAssertFalse(
@@ -42,16 +41,16 @@ final class PluginManagementCatalogTests: XCTestCase {
                 manifest.contributions.menus.contains { $0.command.rawValue == settingsID },
                 "\(kind.rawValue) 清单不应再有 .settings 菜单入口"
             )
-            XCTAssertEqual(manifest.contributions.settings.map(\.route), [route])
+            let routes = manifest.contributions.settings.map(\.route)
+            if let route = expectedRoutes[kind] {
+                XCTAssertEqual(routes, [route])
+            } else {
+                // 剪贴板与启动器的通用设置开关已移除，不再声明标量贡献。
+                XCTAssertTrue(routes.isEmpty, "\(kind.rawValue) 不应再声明通用设置贡献")
+            }
             let manageID = try kind.pluginID.rawValue + "." + NativeFeatureCatalog.manageActionID
             XCTAssertTrue(manifest.contributions.commands.contains { $0.id.rawValue == manageID })
         }
-        let screenshot = try NativeFeatureCatalog.manifest(for: .screenshot)
-        let screenshotSettingsID = try NativeFeatureKind.screenshot.pluginID.rawValue + ".settings"
-        XCTAssertTrue(
-            screenshot.contributions.commands.contains { $0.id.rawValue == screenshotSettingsID },
-            "截图应保留 .settings 命令"
-        )
     }
 
     func testHotkeyJSONRoundTrip() throws {

@@ -37,6 +37,11 @@ final class PassVaultInstance: PluginModule, NativePlugin {
     }
 
     func activate(context: any PluginContext) async throws {
+        try await bootstrap()
+    }
+
+    /// 激活自举体（不依赖宿主注入的 context）：activate 仅做协议转发。
+    func bootstrap() async throws {
         try Task.checkCancellation()
         if !testMode {
             try PassVaultPaths.migrateLegacyIfNeeded()

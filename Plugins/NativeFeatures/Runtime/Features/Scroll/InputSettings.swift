@@ -4,7 +4,7 @@ import Observation
 
 struct WheelTuning: Codable, Equatable {
     var smooth = true
-    var reverse = false
+    var reverse = true
     var gain = 2.7
 
     // 两个方向共用固定平滑参数；旧配置里的独立调节项解码时自动忽略。

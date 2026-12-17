@@ -12,9 +12,9 @@
 #   5. 起临时 Unix Domain Socket 模拟 MCP 网关，经真实
 #      `MacToolPluginTool mcp --socket` 验证 initialize -> tools/list ->
 #      tools/call 全链路往返且 stdout 纯净；
-#   6. 构建并测试 TSPlugins/{markreview,passvault}（依赖经
+#   6. 构建并测试 TSPlugins/passvault（依赖经
 #      ensure_node_deps 以 --no-package-lock 就绪），再运行
-#      build-ts-plugins.sh --examples 并断言四份插件 ZIP 均非空产出。
+#      build-ts-plugins.sh --examples 并断言三份插件 ZIP 均非空产出。
 #
 # 环境变量：
 #   MACTOOL_DERIVED_DATA  覆盖 Xcode DerivedData 路径（缺省 ./DerivedData）
@@ -32,7 +32,6 @@ SDK_DIR="$REPO_ROOT/SDK/TypeScript/sdk"
 HOST_DIR="$REPO_ROOT/Runtime/ExtensionHost"
 JSON_DIR="$REPO_ROOT/Examples/TSPlugins/json-toolbox"
 MINI_DIR="$REPO_ROOT/Examples/TSPlugins/mini-review"
-MARK_DIR="$REPO_ROOT/TSPlugins/markreview"
 PASS_DIR="$REPO_ROOT/TSPlugins/passvault"
 DERIVED_DATA_INPUT="${MACTOOL_DERIVED_DATA:-./DerivedData}"
 case "$DERIVED_DATA_INPUT" in
@@ -774,14 +773,9 @@ STEP5_EOF
 run_step "[5/6] Unix Socket MCP 网关 + 真实 mcp 代理往返" step5
 
 # ---------------------------------------------------------------------------
-# 步骤 6：markreview / passvault 构建测试 + 四插件 ZIP 产出断言
+# 步骤 6：passvault 构建测试 + 三插件 ZIP 产出断言
 # ---------------------------------------------------------------------------
 step6() {
-  ensure_node_deps "$MARK_DIR"
-  (cd "$MARK_DIR" && npm run typecheck && npm run build && npm test)
-  [ -f "$MARK_DIR/dist/index.mjs" ] || fail "markreview dist/index.mjs 缺失"
-  [ -f "$MARK_DIR/dist/web/index.html" ] || fail "markreview dist/web/index.html 缺失"
-
   ensure_node_deps "$PASS_DIR"
   (cd "$PASS_DIR" && npm run typecheck && npm run build && npm test)
   [ -f "$PASS_DIR/dist/index.mjs" ] || fail "passvault dist/index.mjs 缺失"
@@ -789,12 +783,12 @@ step6() {
 
   ./Scripts/build-ts-plugins.sh --examples
   local name zip_path
-  for name in json-toolbox mini-review markreview passvault; do
+  for name in json-toolbox mini-review passvault; do
     zip_path="$REPO_ROOT/dist/ts-plugins/$name.mactool-plugin.zip"
     [ -s "$zip_path" ] || fail "$name 插件 ZIP 缺失或为空：$zip_path"
     echo "    $name: $zip_path 非空产出"
   done
 }
-run_step "[6/6] 构建测试 markreview/passvault 并断言四插件 ZIP 产出" step6
+run_step "[6/6] 构建测试 passvault 并断言三插件 ZIP 产出" step6
 
 echo "==> verify-ts-plugin-platform: ALL OK"

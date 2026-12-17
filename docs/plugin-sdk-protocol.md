@@ -724,7 +724,7 @@ stdout 是协议通道，只允许逐行输出 MCP 消息（每条一个 JSON �
 
 主循环顺序处理消息：每行完成分发与写出后才处理下一行，长耗时工具调用期间后续消息只是排队，客户端不得依赖并发处理或乱序响应。输入 EOF 时残余的无换行行同样处理一次之后退出；读取失败则直接返回。
 
-父进程看门狗 `ExternalPluginMCP.startParentWatchdog(intervalSecs:onParentReplaced:)` 以给定间隔（缺省 5 秒）轮询父进程 ID，发现父进程已被替换时回调一次后停止轮询。回调内应做自身注销并退出，避免客户端整体退出后 MCP 进程成为孤儿常驻（消费示例 `Plugins/MarkReview/Runtime/MarkReviewMCP.swift` 在回调中调用 `Darwin.exit(0)`）。
+父进程看门狗 `ExternalPluginMCP.startParentWatchdog(intervalSecs:onParentReplaced:)` 以给定间隔（缺省 5 秒）轮询父进程 ID，发现父进程已被替换时回调一次后停止轮询。回调内应做自身注销并退出，避免客户端整体退出后 MCP 进程成为孤儿常驻（swift-process 模板骨架在回调中调用 `Darwin.exit(0)` 并注销）。
 
 插件 `main` 的公共模式助手在 `ExternalPluginMainModes`（`MacTool/ExtensionTransport/ProcessEntry/ExternalPluginMainModes.swift`）：
 

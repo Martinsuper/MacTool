@@ -53,7 +53,7 @@ struct StatusMenuSettingsView: View {
         // DisclosureGroup 展开内容测得的最小高度（约 1956pt）会撑爆 NavigationSplitView
         // 详情列，列内容被居中裁剪到窗口外、整窗显示空白。故插件行改以 VStack +
         // DisclosureGroup 组织，拖拽仍走手写的 draggable/dropDestination 实现。
-        // 布局：左设置列 + 右实时预览（宽屏并排、窄屏上下堆叠，ViewThatFits 择一）。
+        // 单列设置页：页头 → 常规/标题显示 → 插件菜单列表。
         ScrollView {
             VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
                 SettingsDesignPageHeader(
@@ -65,17 +65,7 @@ struct StatusMenuSettingsView: View {
                         .controlSize(.small)
                         .disabled(groups.isEmpty)
                 }
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 16) {
-                        settingsColumns
-                        previewPanel
-                            .frame(width: 270, alignment: .topLeading)
-                    }
-                    VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
-                        settingsColumns
-                        previewPanel
-                    }
-                }
+                settingsColumns
             }
             .padding(SettingsDesignMetrics.pagePadding)
             .frame(maxWidth: 880, alignment: .topLeading)
@@ -174,177 +164,6 @@ struct StatusMenuSettingsView: View {
                     .foregroundStyle(.secondary)
             }
         }
-    }
-
-    // MARK: - 实时预览（与状态栏菜单同源快照构建，所见即所得）
-
-    private var previewSelectedRow: PluginManagementStatusItem? {
-        guard let rows = titleSlotRows, !rows.isEmpty else { return nil }
-        if let key = customization.titleSlotStatusKey,
-           let matched = rows.first(where: { $0.key == key }) {
-            return matched
-        }
-        return rows.first
-    }
-
-    @ViewBuilder
-    private func previewRing(fraction: Double?) -> some View {
-        ZStack {
-            Circle()
-                .stroke(Color.secondary.opacity(0.35), lineWidth: 2.5)
-            if let fraction, fraction > 0 {
-                Circle()
-                    .trim(from: 0, to: min(fraction, 1))
-                    .stroke(Color(nsColor: .systemGreen), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-            }
-        }
-        .frame(width: 18, height: 18)
-    }
-
-    @ViewBuilder
-    private var previewPanel: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            SettingsDesignSectionLabel("实时预览")
-            VStack(alignment: .leading, spacing: 0) {
-                // 模拟菜单栏条：图标/标题槽按当前配置呈现。
-                HStack(spacing: 7) {
-                    if !customization.showsStatusItem {
-                        Text("MacTool 图标已隐藏")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        previewStatusItem
-                    }
-                    Spacer(minLength: 4)
-                    Image(systemName: "ellipsis")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                Divider()
-                // 模拟下拉菜单：分组/折叠/隐藏与真实菜单同口径。
-                VStack(alignment: .leading, spacing: 3) {
-                    if groups.isEmpty {
-                        Text("尚无插件贡献菜单")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.vertical, 4)
-                    }
-                    ForEach(Array(groups.enumerated()), id: \.element.pluginID) { groupIndex, group in
-                        if groupIndex > 0 { Divider().opacity(0.6) }
-                        previewGroup(group)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 7)
-            }
-            .background(
-                Color(nsColor: .controlBackgroundColor).opacity(0.9),
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Color(nsColor: .separatorColor).opacity(0.5), lineWidth: 0.5)
-            }
-            Text("预览与状态栏菜单同源构建：顺序、折叠、隐藏、标题槽样式即时反映。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    @ViewBuilder
-    private var previewStatusItem: some View {
-        let style = customization.titleSlotStyleValue
-        Group {
-            if customization.titleSlotPluginID == nil {
-                appIconPlaceholder
-            } else {
-                switch style {
-                case .textOnly:
-                    Text(previewSelectedRow?.value ?? "状态")
-                        .font(.caption.weight(.medium))
-                case .ringOnly:
-                    previewRing(fraction: previewSelectedRow?.fraction)
-                case .ringWithText:
-                    HStack(spacing: 6) {
-                        previewRing(fraction: previewSelectedRow?.fraction)
-                        Text(previewSelectedRow?.value ?? "状态")
-                            .font(.caption.weight(.medium))
-                    }
-                case .multiRingWithText, .multiRingWithPercents:
-                    multiRingPreview(style: style)
-                }
-            }
-        }
-    }
-
-    private var appIconPlaceholder: some View {
-        RoundedRectangle(cornerRadius: 5, style: .continuous)
-            .fill(Color.accentColor)
-            .frame(width: 18, height: 18)
-            .overlay {
-                Text("M")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(.white)
-            }
-    }
-
-    @ViewBuilder
-    private func multiRingPreview(style: TitleSlotStyle) -> some View {
-        let rows = (titleSlotRows ?? []).filter { $0.fraction != nil || $0.fractions != nil }
-        HStack(spacing: 7) {
-            ForEach(Array(rows.prefix(3).enumerated()), id: \.offset) { _, row in
-                HStack(spacing: 3) {
-                    previewRing(fraction: row.fraction ?? row.fractions?.filter { $0 >= 0 }.min())
-                    if style == .multiRingWithPercents, let fraction = row.fraction {
-                        Text("\(Int((fraction * 100).rounded()))%")
-                            .font(.caption2.weight(.medium))
-                    }
-                }
-            }
-            if rows.isEmpty {
-                previewRing(fraction: nil)
-            } else if style == .multiRingWithText {
-                Text(previewSelectedRow?.value ?? "状态")
-                    .font(.caption.weight(.medium))
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func previewGroup(_ group: StatusMenuSettingsGroup) -> some View {
-        let visibleEntries = group.entries.filter { customization.isCommandVisible($0.commandID) }
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 6) {
-                Text(group.displayName)
-                    .font(.caption.weight(.semibold))
-                if !customization.isPluginVisible(group.pluginID) {
-                    SettingsDesignStatusBadge("已隐藏", tone: .neutral)
-                } else if visibleEntries.isEmpty {
-                    SettingsDesignStatusBadge("无可见菜单", tone: .neutral)
-                } else if customization.isCollapsed(group.pluginID), visibleEntries.count > 1 {
-                    Text("▸ 子菜单")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            if customization.isPluginVisible(group.pluginID) {
-                ForEach(Array(visibleEntries.enumerated()), id: \.element.commandID) { _, entry in
-                    HStack(spacing: 6) {
-                        Text("·")
-                            .foregroundStyle(.tertiary)
-                        Text(entry.title)
-                            .font(.caption)
-                            .lineLimit(1)
-                    }
-                    .padding(.leading, 10)
-                }
-            }
-        }
-        .padding(.vertical, 2)
     }
 
     // MARK: - 插件行（拖拽排序 + 展开编辑）

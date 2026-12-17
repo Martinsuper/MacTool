@@ -72,7 +72,22 @@ xcodegen generate --spec project.yml
 # ---- 3. 签名配置 ----------------------------------------------------------
 # 临时签名 ("-") 适合本地预览；正式签名能稳定保留系统权限授权。
 # 不要在仓库里硬编码任何证书或私钥。
-SIGNING_IDENTITY="${MACTOOL_SIGNING_IDENTITY:--}"
+# 默认优先用本机钥匙串里的代码签名证书：adhoc 签名的 DR 是纯 cdhash，
+# 每次构建二进制哈希都变，TCC（蓝牙/辅助功能等）会当成新应用反复弹授权；
+# 证书签名的 DR 由证书+identifier 构成、跨构建稳定，授权一次即可。
+# MACTOOL_SIGNING_IDENTITY 显式指定时以其为准（传 "-" 强制 adhoc）。
+if [ -z "${MACTOOL_SIGNING_IDENTITY:-}" ]; then
+  AUTO_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | \
+    sed -n 's/.*"\([^"]*\)".*/\1/p' | head -n 1)"
+  if [ -n "$AUTO_IDENTITY" ]; then
+    SIGNING_IDENTITY="$AUTO_IDENTITY"
+    echo "    使用本机证书签名: $SIGNING_IDENTITY"
+  else
+    SIGNING_IDENTITY="-"
+  fi
+else
+  SIGNING_IDENTITY="$MACTOOL_SIGNING_IDENTITY"
+fi
 SIGNING_TEAM="${MACTOOL_DEVELOPMENT_TEAM:-}"
 if [ "$SIGNING_IDENTITY" != "-" ] && [ -z "$SIGNING_TEAM" ]; then
   SIGNING_TEAM="$(security find-certificate -c "$SIGNING_IDENTITY" -p 2>/dev/null | \

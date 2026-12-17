@@ -36,13 +36,6 @@ extension ClipboardController {
 
     private func captureIfEligible() {
         guard !captureInFlight else { return }
-        guard !preferences.bool(forKey: "ignoreEvents") else {
-            if preferences.bool(forKey: "ignoreOnlyNextEvent") {
-                preferences.set(false, forKey: "ignoreOnlyNextEvent")
-                preferences.set(false, forKey: "ignoreEvents")
-            }
-            return
-        }
         guard let library else { return }
         let source = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         let excludedApps = preferences.stringArray(forKey: "ignoredApps") ?? []

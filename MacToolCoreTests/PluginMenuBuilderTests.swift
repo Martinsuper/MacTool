@@ -226,17 +226,22 @@ final class PluginMenuBuilderTests: XCTestCase {
         XCTAssertEqual(plain.fields.first?.displayTitle, "plainKey")
     }
 
-    func testClipboardManifestDeclaresSettingsContribution() throws {
-        let manifest = try NativeFeatureCatalog.manifest(for: .clipboard)
-        XCTAssertEqual(manifest.contributions.settings.map(\.route), [NativeFeatureCatalog.clipboardSettingsRouteRaw])
-        let properties = manifest.contributions.settings.first?.schema.properties ?? [:]
-        for key in ["pauseRecording", "pasteByDefault", "checkInterval", "historySize", "retentionDays", "popupPosition"] {
-            XCTAssertNotNil(properties[key], "缺少声明字段：\(key)")
+    func testClipboardAndLauncherManifestsOmitRemovedSettingsContributions() throws {
+        // 剪贴板暂停记录与启动器启用快捷键开关已移除：两者不再声明通用设置贡献。
+        for kind in [NativeFeatureKind.clipboard, .launcher] {
+            let manifest = try NativeFeatureCatalog.manifest(for: kind)
+            XCTAssertTrue(
+                manifest.contributions.settings.isEmpty,
+                "\(kind.rawValue) 不应再声明通用设置贡献"
+            )
+            XCTAssertTrue(
+                ManifestValidator.validateManifest(json: manifest.jsonRepresentation).isEmpty,
+                "\(kind.rawValue) 清单校验失败"
+            )
         }
         // 其余原生功能各声明自己的标量设置路由（复杂项仍在插件窗口）。
         let expectedRoutes: [(NativeFeatureKind, String)] = [
             (.screenshot, NativeFeatureCatalog.screenshotSettingsRouteRaw),
-            (.launcher, NativeFeatureCatalog.launcherSettingsRouteRaw),
             (.scroll, NativeFeatureCatalog.scrollSettingsRouteRaw)
         ]
         for (kind, route) in expectedRoutes {

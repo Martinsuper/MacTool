@@ -58,16 +58,11 @@ struct LauncherAppListView: View {
 struct LauncherGeneralView: View {
     let controller: LauncherController
 
-    @AppStorage("EnableShortcut") private var hotkeysEnabled = true
     @AppStorage("EnableDeactivateKey") private var pauseEnabled = false
     @AppStorage("DeactivateKey") private var modifier = 0
     @AppStorage("DelayInterval") private var delay = 1.0
 
     var body: some View {
-        MTSettingsSection("全局快捷键") {
-            Toggle("启用应用启动快捷键", isOn: $hotkeysEnabled)
-                .onChange(of: hotkeysEnabled) { controller.refreshShortcuts() }
-        }
         MTSettingsSection("临时停用", footer: "短时间内连续按两次所选修饰键，快捷键会在设定的延时后恢复。") {
             Toggle("双击修饰键时暂停快捷键", isOn: $pauseEnabled)
                 .onChange(of: pauseEnabled) { controller.updateDeactivateMonitor() }
@@ -85,7 +80,6 @@ struct LauncherGeneralView: View {
             }
             Text(delay.formatted(.number.precision(.fractionLength(1))) + " 秒").foregroundStyle(.secondary)
         }
-        .disabled(!hotkeysEnabled)
     }
 }
 

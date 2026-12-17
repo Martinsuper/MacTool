@@ -38,7 +38,9 @@ int main(int argc, char *argv[]) {
     }
     /* exe: <bundle>/Contents/Resources/pwb
      *   -> two levels up: <bundle>/Contents
-     *   -> sibling binary: <bundle>/Contents/MacOS/MacToolPassVaultPlugin */
+     *   -> sibling binary: <bundle>/Contents/MacOS/<main binary>
+     * The main binary keeps the plugin name in the plugin bundle and
+     * is PassVaultStandalone in the standalone bundle; try both. */
     char *slash = strrchr(exe, '/');
     if (!slash) return 127;
     *slash = '\0';
@@ -46,10 +48,25 @@ int main(int argc, char *argv[]) {
     if (!slash) return 127;
     *slash = '\0';
 
+    static const char *const candidateNames[] = {
+        "MacToolPassVaultPlugin",
+        "PassVaultStandalone",
+    };
     char target[PATH_MAX];
-    if (snprintf(target, sizeof(target), "%s/MacOS/MacToolPassVaultPlugin", exe)
-        >= (int)sizeof(target)) {
-        fprintf(stderr, "pwb launcher: bundle path too long\n");
+    int found = 0;
+    for (size_t i = 0; i < sizeof(candidateNames) / sizeof(candidateNames[0]); i++) {
+        if (snprintf(target, sizeof(target), "%s/MacOS/%s", exe, candidateNames[i])
+            >= (int)sizeof(target)) {
+            fprintf(stderr, "pwb launcher: bundle path too long\n");
+            return 127;
+        }
+        if (access(target, X_OK) == 0) {
+            found = 1;
+            break;
+        }
+    }
+    if (!found) {
+        fprintf(stderr, "pwb launcher: main binary not found under %s/MacOS\n", exe);
         return 127;
     }
 
@@ -58,6 +75,6 @@ int main(int argc, char *argv[]) {
         return 127;
     }
     execv(target, argv);
-    perror("pwb launcher: exec MacToolPassVaultPlugin");
+    perror("pwb launcher: exec main binary");
     return 127;
 }

@@ -40,6 +40,13 @@ jobs:
           path: passvault
           token: ${{ secrets.PASSVAULT_REPO_TOKEN }}
 
+      # Rust 双架构冷编译此前占整步约 75%（每架构一个完整 release 构建）。
+      # 缓存 passvault/target 与 registry，key 由 action 按 Cargo.lock 与
+      # rustc 版本生成；runner 工作区路径稳定（remap 前缀一致），可跨运行复用。
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: passvault
+
       - name: Verify plugin version matches tag
         run: |
           set -euo pipefail

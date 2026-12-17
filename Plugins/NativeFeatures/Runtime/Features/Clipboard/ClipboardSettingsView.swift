@@ -6,7 +6,6 @@ struct ClipboardSettingsView: View {
     let pane: SettingsPaneID
     let controller: ClipboardController
 
-    @AppStorage("ignoreEvents") private var pause = false
     @AppStorage("ignoreAllAppsExceptListed") private var allowlist = false
     @AppStorage("pasteByDefault") private var autoPaste = false
     @AppStorage("clipboardCheckInterval") private var interval = 0.5
@@ -62,7 +61,6 @@ struct ClipboardSettingsView: View {
     private var general: some View {
         MTSettingsSection("剪贴板历史") {
             HotkeyRecorder(name: .clipboardHistory)
-            Toggle("暂停记录剪贴板", isOn: $pause)
             Toggle("选择记录后粘贴到前一个应用", isOn: $autoPaste)
             Stepper("依次粘贴间隔 \(sequenceGap.formatted(.number.precision(.fractionLength(1)))) 秒",
                     value: $sequenceGap, in: 0.1...5, step: 0.1)

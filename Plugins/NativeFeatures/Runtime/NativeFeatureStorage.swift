@@ -84,10 +84,10 @@ enum NativeFeatureStorage {
 
     private static func preferenceKeys(_ kind: NativeFeatureKind) -> Set<String> {
         switch kind {
-        case .clipboard: return ["ignoreEvents", "ignoreOnlyNextEvent", "ignoreAllAppsExceptListed",
+        case .clipboard: return ["ignoreAllAppsExceptListed",
             "pasteByDefault", "clipboardCheckInterval", "historySize", "clearOnQuit", "clearSystemClipboard",
             "popupPosition", "ignoredApps", "ignoredPasteboardTypes", "ignoreRegexp", "enabledPasteboardTypes"]
-        case .launcher: return ["EnableShortcut", "EnableDeactivateKey", "DeactivateKey", "DelayInterval"]
+        case .launcher: return ["EnableDeactivateKey", "DeactivateKey", "DelayInterval"]
         case .scroll, .screenshot: return []
         }
     }

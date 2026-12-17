@@ -2,11 +2,14 @@
 // TSPluginPlatformEndToEndTests.swift
 // MacToolCoreTests（宿主集成测试面）
 //
-// W4 真实全链路：TSPlugins/{markreview,passvault} 本地 dist 经
+// W4 真实全链路：TSPlugins/passvault 本地 dist 经
 // CryptoKit SHA-256 生成 integrity.json（noarch）并以 /usr/bin/zip
 // 打成真实 .mactool-plugin.zip，经管理页 installPackage(from:)
 // 走 PluginArchiveInstaller 解压 + 完整性验证安装；同一 Node
-// Extension Host 内双插件共存（命令面板/热键/WebView 根/MCP 网关）。
+// Extension Host 内单插件全链路（命令面板/热键/WebView 根/MCP 网关）。
+// （MarkReview 已于 2026-12-15 拆回独立 mark-review 项目，本机 MCP
+// 改走 /Applications/mark-review.app；其全链路覆盖现由 PassVault
+// 的真实插件承担，WebView 打开走下方 passvault open 断言。）
 // PassVault 为纯 TS 独立加密内核（engine=pure-ts）：经
 // MACTOOL_PASSVAULT_DATA_DIR 注入临时隔离数据目录，宿主侧以
 // InMemoryPluginSecretStore + StubBiometricAuthenticator 注入
@@ -109,7 +112,6 @@ private final class E2EUnixSocketLineClient: @unchecked Sendable {
 
 @MainActor
 final class TSPluginPlatformEndToEndTests: XCTestCase {
-    private let markReviewID = try! PluginID("com.mactool.ts.markreview")
     private let passVaultID = try! PluginID("com.mactool.ts.passvault")
 
     private struct Fixture {
@@ -132,7 +134,7 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
 
     // MARK: 夹具装配
 
-    /// 真实 ZIP 打包两插件并经管理页安装、启用、bootstrap 同 host 双激活。
+    /// 真实 ZIP 打包单插件并经管理页安装、启用、bootstrap 同 host 激活。
     private func makeFixture(startMCP: Bool) async throws -> Fixture {
         guard let nodeURL = NodeRuntimeLocator.locate() else {
             throw E2EFailure(message: "未定位 Node.js（NodeRuntimeLocator.locate() 为 nil）")
@@ -140,9 +142,8 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
         guard let scriptURL = ExtensionHostScriptLocator.locate() else {
             throw E2EFailure(message: "未找到 Runtime/ExtensionHost/dist/host.mjs，请先构建本地 dist")
         }
-        let markSource = repoRootURL.appendingPathComponent("TSPlugins/markreview", isDirectory: true)
         let passSource = repoRootURL.appendingPathComponent("TSPlugins/passvault", isDirectory: true)
-        for source in [markSource, passSource] {
+        for source in [passSource] {
             for required in ["dist/index.mjs", "dist/web/index.html", "manifest.json"] {
                 let url = source.appendingPathComponent(required)
                 guard FileManager.default.fileExists(atPath: url.path) else {
@@ -185,18 +186,17 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
         ))
         let packagingRoot = tempRoot.appendingPathComponent("packaging", isDirectory: true)
         let handler = platform.makePluginManagementPageHandler()
-        for source in [markSource, passSource] {
+        for source in [passSource] {
             let zipURL = try makePluginZip(
                 sourceDirectory: source, packagingRoot: packagingRoot
             )
             try await handler.installPackage(from: zipURL) { _ in true }
         }
-        _ = try platform.managementStore.setEnabledIntent(true, for: markReviewID)
         _ = try platform.managementStore.setEnabledIntent(true, for: passVaultID)
         let report = await platform.host.bootstrap()
         XCTAssertEqual(
-            Set(report.activatedPluginIDs), [markReviewID, passVaultID],
-            "bootstrap 应在同一 Extension Host 激活两插件：\(report.activatedPluginIDs)"
+            Set(report.activatedPluginIDs), [passVaultID],
+            "bootstrap 应在同一 Extension Host 激活 PassVault：\(report.activatedPluginIDs)"
         )
         platform.extensionHostComposition.refreshCommandPalette()
         return Fixture(
@@ -342,23 +342,14 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
         return result.sorted { $0.relativePath < $1.relativePath }
     }
 
-    // MARK: 用例 1：双插件 ZIP 安装共存 + MarkReview/PassVault 全流程
+    // MARK: 用例 1：PassVault ZIP 安装 + WebView 打开 + 全流程
 
-    func testRealMarkReviewAndPassVaultZipInstallAndCoexistence() async throws {
+    func testRealPassVaultZipInstallAndLifecycle() async throws {
         let fixture = try await makeFixture(startMCP: true)
         do {
             let composition = fixture.platform.extensionHostComposition
             XCTAssertNotNil(
-                composition.webViewRoots[markReviewID.rawValue], "MarkReview webviewRoot 应注册"
-            )
-            XCTAssertNotNil(
                 composition.webViewRoots[passVaultID.rawValue], "PassVault webviewRoot 应注册"
-            )
-            XCTAssertEqual(
-                composition.hotkeyRegistry.matchingBinding(
-                    keyCode: 46, modifiers: [.option, .command]
-                )?.commandID.rawValue,
-                "com.mactool.ts.markreview.open", "Option+Command+M 应绑定 MarkReview.open"
             )
             XCTAssertEqual(
                 composition.hotkeyRegistry.matchingBinding(
@@ -367,28 +358,14 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
                 "com.mactool.ts.passvault.open", "Option+Command+P 应绑定 PassVault.open"
             )
             let palettePluginIDs = Set(composition.commandPaletteModel.entries.compactMap(\.pluginID))
-            XCTAssertTrue(palettePluginIDs.contains(markReviewID.rawValue), "命令面板应含 MarkReview")
             XCTAssertTrue(palettePluginIDs.contains(passVaultID.rawValue), "命令面板应含 PassVault")
 
-            // MarkReview：status（真实线缆字段 running/windows/pending）→ open 内联 Markdown。
-            let status0 = try await invoke(
-                fixture, pluginID: markReviewID, suffix: "status", input: .object([:])
-            )
-            XCTAssertEqual(status0["running"], .bool(true))
-            XCTAssertEqual(status0["pending"], .number(.int(0)))
-            guard case .array(let windows0)? = status0["windows"] else {
-                return XCTFail("MarkReview.status 应回 windows 数组：\(status0)")
-            }
-            XCTAssertTrue(windows0.isEmpty, "初始活跃审阅窗口应为 0：\(windows0)")
+            // PassVault：open（托管 WebView 窗口 + 980×680 standard 配置）。
             let windowCountBeforeOpen = composition.uiResponder.webViewControllers.count
             let opened = try await invoke(
-                fixture, pluginID: markReviewID, suffix: "open",
-                input: .object([
-                    "content": .string("# W4 review\n\ninline markdown"),
-                    "title": .string("W4 Review")
-                ])
+                fixture, pluginID: passVaultID, suffix: "open", input: .object([:])
             )
-            XCTAssertEqual(opened["opened"], .bool(true))
+            XCTAssertEqual(opened["tab"], .string("vault"))
             XCTAssertEqual(
                 composition.uiResponder.webViewControllers.count, windowCountBeforeOpen + 1,
                 "open 应新增托管 WebView 窗口"
@@ -397,61 +374,10 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
             let openedController = try XCTUnwrap(
                 composition.uiResponder.webViewControllers[openedWindowID]
             )
-            XCTAssertEqual(openedController.spec.width, 1040)
-            XCTAssertEqual(openedController.spec.height, 760)
-            XCTAssertEqual(openedController.spec.style, .floatingPanel)
-            XCTAssertTrue(openedController.spec.pinnable)
-
-            // MarkReview：并发 review（挂起）→ 等待窗口/挂起出现 → submit-review 批准唤醒。
-            let reviewTask = detachedInvoke(
-                fixture, pluginID: markReviewID, suffix: "review",
-                input: .object([
-                    "content": .string("# Decisions\n\nship?"),
-                    "title": .string("Decision")
-                ])
-            )
-            var reviewLabel: String?
-            let reviewDeadline = Date().addingTimeInterval(15)
-            while reviewLabel == nil, Date() < reviewDeadline {
-                let pendingStatus = try await invoke(
-                    fixture, pluginID: markReviewID, suffix: "status", input: .object([:])
-                )
-                var pendingCount: Int64 = 0
-                if case .number(let number)? = pendingStatus["pending"], let value = number.intValue {
-                    pendingCount = value
-                }
-                if pendingCount >= 1 {
-                    let list = try await invoke(
-                        fixture, pluginID: markReviewID, suffix: "get-review-list",
-                        input: .object([:])
-                    )
-                    if case .array(let items) = list {
-                        reviewLabel = items.compactMap { stringValue($0, "label") }.last
-                    }
-                    if reviewLabel == nil, case .array(let windows)? = pendingStatus["windows"] {
-                        reviewLabel = windows.compactMap { value in
-                            if case .string(let window) = value { return window }
-                            return nil
-                        }.last
-                    }
-                }
-                if reviewLabel == nil {
-                    try await Task.sleep(nanoseconds: 100_000_000)
-                }
-            }
-            let label = try XCTUnwrap(reviewLabel, "review 应在时限内挂起并产生审阅标签")
-            let submitted = try await invoke(
-                fixture, pluginID: markReviewID, suffix: "submit-review",
-                input: .object([
-                    "label": .string(label),
-                    "status": .string("approved"),
-                    "content": .string("# Decisions\n\nship?")
-                ])
-            )
-            XCTAssertEqual(submitted["status"], .string("approved"))
-            let approved = try await reviewTask.value
-            XCTAssertEqual(approved["status"], .string("approved"), "review 应被 submit-review 立即唤醒")
-            XCTAssertEqual(approved["content"], .string("# Decisions\n\nship?"))
+            XCTAssertEqual(openedController.spec.width, 980)
+            XCTAssertEqual(openedController.spec.height, 680)
+            XCTAssertEqual(openedController.spec.style, .standard)
+            XCTAssertFalse(openedController.spec.pinnable)
 
             // PassVault（纯 TS 独立内核全链路，见 runPureTSPassVaultFlow）。
             try await runPureTSPassVaultFlow(fixture, composition: composition)
@@ -651,9 +577,9 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
         }
     }
 
-    // MARK: 用例 2：统一 MCP 网关路由双插件 + 热重载 + 生命周期收缩
+    // MARK: 用例 2：统一 MCP 网关路由 PassVault + 热重载 + 生命周期收缩
 
-    func testUnifiedMCPGatewayRoutesRealMarkReviewAndPassVaultAndReloadCleanup() async throws {
+    func testUnifiedMCPGatewayRoutesRealPassVaultAndReloadCleanup() async throws {
         let fixture = try await makeFixture(startMCP: true)
         do {
             XCTAssertTrue(
@@ -685,7 +611,6 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
             }
             let toolNames = Set(entries.compactMap { stringValue($0, "name") })
             for required in [
-                "review_markdown", "open_markdown_file",
                 "passvault_status", "passvault_search", "passvault_resolve",
                 "passvault_item_list", "passvault_audit_tail", "passvault_add_item",
                 "passvault_update_item"
@@ -713,50 +638,31 @@ final class TSPluginPlatformEndToEndTests: XCTestCase {
             XCTAssertEqual(statusDecoded["engine"], .string("pure-ts"))
             XCTAssertEqual(statusDecoded["standalone"], .bool(true))
 
-            let markdownURL = fixture.tempRoot.appendingPathComponent("gateway.md")
-            try Data("# Via MCP\n\nreal file content\n".utf8).write(to: markdownURL)
-            try await send(.object([
-                "jsonrpc": .string("2.0"), "id": .number(.int(4)),
-                "method": .string("tools/call"),
-                "params": .object([
-                    "name": .string("open_markdown_file"),
-                    "arguments": .object(["file_path": .string(markdownURL.path)])
-                ])
-            ]))
-            let openCall = try await receive()
-            XCTAssertEqual(openCall["result"]?["isError"], .bool(false))
-            let openText = try XCTUnwrap(stringValue(openCall["result"]?["content"]?[0], "text"))
-            let openDecoded = try StrictJSON.parse(Data(openText.utf8))
-            XCTAssertEqual(openDecoded["opened"], .bool(true))
-            XCTAssertTrue(
-                (stringValue(openDecoded, "windowID") ?? "").contains(markReviewID.rawValue),
-                "open_markdown_file 应打开 MarkReview 窗口：\(openDecoded)"
-            )
             client.close()
 
-            // MarkReview 热重载后 status 仍正常（同代次全新导入）。
+            // PassVault 热重载后 status 仍正常（同代次全新导入）。
             try await fixture.platform.extensionHostComposition
-                .reloadExtensionHostPlugin(pluginID: markReviewID)
+                .reloadExtensionHostPlugin(pluginID: passVaultID)
             let statusAfterReload = try await invoke(
-                fixture, pluginID: markReviewID, suffix: "status", input: .object([:])
+                fixture, pluginID: passVaultID, suffix: "status", input: .object([:])
             )
             XCTAssertEqual(statusAfterReload["running"], .bool(true))
-            XCTAssertEqual(statusAfterReload["pending"], .number(.int(0)))
+            XCTAssertEqual(statusAfterReload["engine"], .string("pure-ts"))
+            XCTAssertEqual(statusAfterReload["standalone"], .bool(true))
 
-            // 生命周期收缩：停用 PassVault → 仅剩 MarkReview 工具；卸载 MarkReview → 空。
+            // 生命周期收缩：停用 PassVault → MCP 工具应为空；卸载后仍为空。
             let handler = fixture.platform.makePluginManagementPageHandler()
             try await handler.disable(pluginID: passVaultID)
-            let afterDisable = fixture.platform.extensionHostComposition.mcpRegistry.listTools()
-            XCTAssertEqual(
-                Set(afterDisable.map(\.name)), ["review_markdown", "open_markdown_file"],
-                "停用 PassVault 后 MCP 工具应精确收缩至 MarkReview：\(afterDisable.map(\.name))"
+            XCTAssertTrue(
+                fixture.platform.extensionHostComposition.mcpRegistry.listTools().isEmpty,
+                "停用 PassVault 后 MCP 工具应为空"
             )
             try await handler.uninstall(
-                pluginID: markReviewID, disposition: .purgeData
+                pluginID: passVaultID, disposition: .purgeData
             )
             XCTAssertTrue(
                 fixture.platform.extensionHostComposition.mcpRegistry.listTools().isEmpty,
-                "卸载 MarkReview 后 MCP 工具应为空"
+                "卸载 PassVault 后 MCP 工具应为空"
             )
         } catch {
             await shutdown(fixture)

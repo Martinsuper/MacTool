@@ -4,14 +4,17 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CONFIG="Release"
+ARCHS="arm64 x86_64"
+PKG_ARCH="macos-universal"
 OUTPUT="$ROOT/dist/native-plugins"
 DERIVED="${MACTOOL_PLUGIN_DERIVED_DATA:-$ROOT/build/NativePlugins}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --debug) CONFIG="Debug"; shift ;;
     --release) CONFIG="Release"; shift ;;
+    --arm64-only) ARCHS="arm64"; PKG_ARCH="macos-arm64"; shift ;;
     --output) OUTPUT="$2"; shift 2 ;;
-    *) echo "Usage: $0 [--debug|--release] [--output directory]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--debug|--release] [--arm64-only] [--output directory]" >&2; exit 2 ;;
   esac
 done
 mkdir -p "$OUTPUT"
@@ -20,7 +23,7 @@ cd "$ROOT"
 xcodegen generate
 xcodebuild -project MacTool.xcodeproj -scheme NativePlugins -configuration "$CONFIG" \
   -destination 'generic/platform=macOS' -derivedDataPath "$DERIVED" \
-  ONLY_ACTIVE_ARCH=NO 'ARCHS=arm64 x86_64' CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
+  ONLY_ACTIVE_ARCH=NO "ARCHS=$ARCHS" CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- \
   CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES build > "$OUTPUT/build.log" 2>&1
 TOOL="$DERIVED/Build/Products/$CONFIG/MacToolPluginTool.app/Contents/MacOS/MacToolPluginTool"
 STAGING="$(mktemp -d)"
@@ -38,7 +41,9 @@ while read -r kind product; do
   "$app/Contents/MacOS/$product" --print-manifest > "$source/manifest.json"
   "$TOOL" validate "$source"
   lipo "$app/Contents/MacOS/$product" -verify_arch arm64
-  lipo "$app/Contents/MacOS/$product" -verify_arch x86_64
+  if [ "$PKG_ARCH" = "macos-universal" ]; then
+    lipo "$app/Contents/MacOS/$product" -verify_arch x86_64
+  fi
   # Feature 隔离断言：产物只能包含自身 Feature 的控制器符号。
   # （依赖 project.yml 中各插件 Target 的 MACTOOL_FEATURE_* 编译条件
   # 与 Scripts/feature-file-guards.py 的文件守卫；任一其他控制器类名
@@ -65,7 +70,7 @@ while read -r kind product; do
       exit 1
     fi
   done
-  "$TOOL" package "$source" "$destination" --arch macos-universal
+  "$TOOL" package "$source" "$destination" --arch "$PKG_ARCH"
   "$TOOL" verify "$destination"
   ditto -c -k --keepParent "$destination" "$OUTPUT/$kind.mactool-plugin.zip"
   echo "Ready: $destination"

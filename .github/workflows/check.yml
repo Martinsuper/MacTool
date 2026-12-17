@@ -8,15 +8,23 @@ on:
 permissions:
   contents: read
 
+# 同一引用上的新触发取消旧运行（连续推送/PR 更新时不排队跑过期提交）。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 # lint 工具固定版本：与本地基线一致，避免上游新增规则让 check.yml 无端变红。
 env:
   SWIFTLINT_VERSION: 0.65.1
   SWIFTFORMAT_VERSION: 0.64.7
 
+# CI 拆分为并行 job：墙钟取最长 job 而非各步之和。代价是每个 job 冷编
+# 自己需要的库（总算力略增），换取约 40% 墙钟下降；各 job 均须自备
+# xcodegen 与生成工程（checkout 不跨 job 共享）。
 jobs:
-  build:
+  static-checks:
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       # 固定到 commit SHA（v4 当前头），避免浮动 tag 被替换引入供应链风险。
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -47,21 +55,12 @@ jobs:
           bash -n make-dmg.sh Scripts/*.sh
           ./Scripts/test-verify-release-version.sh
           ./make-dmg.sh --ad-hoc --dry-run
-      - name: Run core tests and compile UI tests
+      - name: Install XcodeGen and generate project
         run: |
           set -euo pipefail
-          xcodebuild -version
           brew install xcodegen
           xcodegen generate --spec project.yml
-          MACTOOL_PLUGIN_DERIVED_DATA="$GITHUB_WORKSPACE/DerivedData" Scripts/build-native-plugins.sh --debug
-          TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PACKAGES="$GITHUB_WORKSPACE/dist/native-plugins" \
-          TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PRODUCTS="$GITHUB_WORKSPACE/DerivedData/Build/Products/Debug" \
-          xcodebuild -project MacTool.xcodeproj -scheme MacTool \
-            -destination 'platform=macOS' -derivedDataPath ./DerivedData \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" \
-            -parallel-testing-enabled NO -only-testing:MacToolCoreTests -only-testing:NativeFeatureRuntimeTests test
-          Scripts/check-clean-host.sh DerivedData/Build/Products/Debug/MacTool.app
-      # T01：插件平台模块边界检查（含负例自验证），必须在生成工程后执行，
+      # T01：插件平台模块边界检查（含负例自验证），需要生成工程后执行，
       # 因为依赖 project.yml 与当前仓库状态一致。
       - name: Check module boundaries
         run: |
@@ -74,8 +73,47 @@ jobs:
           set -euo pipefail
           python3 Scripts/check-plugin-target-parity.py
           python3 Scripts/feature-file-guards.py --check
-      #Intel 切片仅编译验证（macos-26 为 Apple Silicon，无 Intel 实机执行通道，
-      # x86_64 运行时握手仍需 Intel 机器或人工验收，见发布就绪报告 L12）。
+
+  core-tests:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install XcodeGen and generate project
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate --spec project.yml
+      # 测试在 arm runner 上运行，Debug 插件包只需 arm64 切片
+      #（universal 留给 Release 产物）；省去一遍 x86_64 编译。
+      - name: Build native plugins (Debug, arm64 only)
+        run: |
+          set -euo pipefail
+          MACTOOL_PLUGIN_DERIVED_DATA="$GITHUB_WORKSPACE/DerivedData" Scripts/build-native-plugins.sh --debug --arm64-only
+      - name: Run core tests and compile UI tests
+        run: |
+          set -euo pipefail
+          TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PACKAGES="$GITHUB_WORKSPACE/dist/native-plugins" \
+          TEST_RUNNER_MACTOOL_NATIVE_PLUGIN_PRODUCTS="$GITHUB_WORKSPACE/DerivedData/Build/Products/Debug" \
+          xcodebuild -project MacTool.xcodeproj -scheme MacTool \
+            -destination 'platform=macOS' -derivedDataPath ./DerivedData \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" \
+            -parallel-testing-enabled NO -only-testing:MacToolCoreTests -only-testing:NativeFeatureRuntimeTests test
+          Scripts/check-clean-host.sh DerivedData/Build/Products/Debug/MacTool.app
+
+  # Intel 切片仅编译验证（macos-26 为 Apple Silicon，无 Intel 实机执行通道，
+  # x86_64 运行时握手仍需 Intel 机器或人工验收，见发布就绪报告 L12）。
+  x86-slice:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install XcodeGen and generate project
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          xcodegen generate --spec project.yml
       - name: Compile x86_64 slice (build-only)
         run: |
           set -euo pipefail
@@ -83,6 +121,19 @@ jobs:
             -destination 'platform=macOS' -derivedDataPath ./DerivedData-x86_64 \
             CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" \
             ARCHS=x86_64 ONLY_ACTIVE_ARCH=YES build
+
+  # 下列两个测试目标放同一 job：共享 ./DerivedData 的增量产物，
+  # 第二个目标只剩自身增量编译（此前同 job 实测约 11s）。
+  platform-tests:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install XcodeGen and generate project
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          xcodegen generate --spec project.yml
       # T01：插件平台独立构建与测试入口——不依赖 MacTool 应用宿主，
       # 七个平台模块（静态库）独立构建，独立测试 target 直接可执行。
       # 该套件无全局 UI 状态依赖，本地验证并行模式稳定通过，故不再串行。

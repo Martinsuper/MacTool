@@ -14,21 +14,21 @@ import SwiftUI
 /// 紧凑档：横向比纵向略宽，行高由控件本身决定，页面只收外围留白。
 public enum SettingsDesignMetrics {
     /// 详情页四周内边距。
-    public static let pagePadding: CGFloat = 20
+    public static let pagePadding: CGFloat = 16
     /// 分组卡片之间的垂直间距。
-    public static let sectionSpacing: CGFloat = 14
+    public static let sectionSpacing: CGFloat = 10
     /// 卡片圆角半径。
-    public static let cardRadius: CGFloat = 12
+    public static let cardRadius: CGFloat = 10
     /// 卡片横向内边距。
-    public static let cardPaddingHorizontal: CGFloat = 14
+    public static let cardPaddingHorizontal: CGFloat = 12
     /// 卡片纵向内边距。
-    public static let cardPaddingVertical: CGFloat = 10
+    public static let cardPaddingVertical: CGFloat = 8
     /// 卡片内行间距。
-    public static let rowSpacing: CGFloat = 8
+    public static let rowSpacing: CGFloat = 6
     /// 页头图标瓦片尺寸。
-    public static let headerIconSize: CGFloat = 32
+    public static let headerIconSize: CGFloat = 30
     /// 表单标签列宽：左对齐固定宽，使各行控件左边缘对齐。
-    public static let labelColumnWidth: CGFloat = 168
+    public static let labelColumnWidth: CGFloat = 150
 
     /// 卡片描边色：深色模式下提高不透明度，避免卡片边界与背景融为一体。
     public static func cardBorderColor(_ scheme: ColorScheme) -> Color {
@@ -58,29 +58,73 @@ public struct SettingsDesignSectionLabel: View {
 public struct SettingsDesignSectionCard<Content: View>: View {
     @Environment(\.colorScheme) private var colorScheme
     private let title: String?
+    /// 标题右侧的计数徽标（如列表条目数）。
+    private let badge: String?
     private let footer: String?
     private let isDanger: Bool
+    /// 标题行右侧操作区（状态点/还原/保存等）：与标题同一行，避免卡片底部多出一行。
+    private let headerAccessory: AnyView?
     @ViewBuilder private let content: Content
 
     public init(
         title: String? = nil,
+        badge: String? = nil,
         footer: String? = nil,
         isDanger: Bool = false,
         @ViewBuilder content: () -> Content
     ) {
         self.title = title
+        self.badge = badge
         self.footer = footer
         self.isDanger = isDanger
+        self.headerAccessory = nil
         self.content = content()
     }
 
+    /// 带标题行右侧操作区的分节卡：标题与状态/按钮同一行，下方以细线分隔正文。
+    public init<Accessory: View>(
+        title: String? = nil,
+        badge: String? = nil,
+        footer: String? = nil,
+        isDanger: Bool = false,
+        @ViewBuilder accessory: () -> Accessory,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.title = title
+        self.badge = badge
+        self.footer = footer
+        self.isDanger = isDanger
+        self.headerAccessory = AnyView(accessory())
+        self.content = content()
+    }
+
+    var showsHeaderDivider: Bool { headerAccessory != nil }
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let title {
-                SettingsDesignSectionLabel(title)
-                    .foregroundStyle(isDanger ? Color(nsColor: .systemRed) : Color.secondary)
-            }
+        VStack(alignment: .leading, spacing: 3) {
+            // 标题收进卡片内：卡间只剩 sectionSpacing，省掉卡外标题行带来的额外留白。
             VStack(alignment: .leading, spacing: SettingsDesignMetrics.rowSpacing) {
+                if title != nil || headerAccessory != nil {
+                    HStack(alignment: .center, spacing: 8) {
+                        if let title {
+                            titleLabel(title)
+                        }
+                        if let badge {
+                            Text(badge)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.secondary)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.primary.opacity(0.06), in: Capsule())
+                        }
+                        Spacer(minLength: 8)
+                        if let headerAccessory {
+                            headerAccessory
+                        }
+                    }
+                    .padding(.bottom, 2)
+                    Divider().opacity(0.5)
+                }
                 content
             }
             .padding(.horizontal, SettingsDesignMetrics.cardPaddingHorizontal)
@@ -108,6 +152,11 @@ public struct SettingsDesignSectionCard<Content: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func titleLabel(_ title: String) -> some View {
+        SettingsDesignSectionLabel(title)
+            .foregroundStyle(isDanger ? Color(nsColor: .systemRed) : Color.secondary)
     }
 }
 
@@ -161,19 +210,19 @@ public struct SettingsDesignPageHeader<Actions: View>: View {
     }
 
     public var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .center, spacing: 10) {
             Image(systemName: symbol)
-                .font(.system(size: 13, weight: .semibold))
-                // 与侧栏一致用强调色着色（跟随系统强调色设置）；此前为纯灰，与彩色侧栏不一致。
+                .font(.system(size: 14, weight: .semibold))
+                // 与侧栏一致用强调色着色（跟随系统强调色设置）；浅色瓦片与主色呼应。
                 .foregroundStyle(.tint)
                 .frame(width: SettingsDesignMetrics.headerIconSize, height: SettingsDesignMetrics.headerIconSize)
                 .background(
-                    Color(nsColor: .controlBackgroundColor),
+                    Color.accentColor.opacity(colorScheme == .dark ? 0.22 : 0.12),
                     in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                 )
                 .overlay {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(SettingsDesignMetrics.cardBorderColor(colorScheme), lineWidth: 0.5)
+                        .strokeBorder(Color.accentColor.opacity(0.18), lineWidth: 0.5)
                 }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
@@ -406,37 +455,52 @@ public struct SettingsDesignQuotaCard: View {
     private static let lowRemainderThreshold = 0.25
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 5) {
                 if let iconLabel, !iconLabel.isEmpty {
                     Text(iconLabel)
-                        .font(.system(size: 9, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 30, height: 30)
-                        .background(Color(nsColor: .labelColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .font(.system(size: 9, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 4)
+                        .frame(minHeight: 18)
+                        .background(
+                            Color(nsColor: .controlBackgroundColor),
+                            in: RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(SettingsDesignMetrics.cardBorderColor(colorScheme), lineWidth: 0.5)
+                        }
                 }
                 Text(title)
-                    .font(.callout.weight(.semibold))
-                Spacer(minLength: 4)
-                Text(value)
-                    .font(.callout.weight(.semibold))
+                    .font(.system(size: 12, weight: .semibold))
                     .lineLimit(1)
+                Spacer(minLength: 0)
             }
             if let fraction {
-                progressBar(fraction)
+                HStack(spacing: 6) {
+                    progressBar(fraction)
+                    quotaValueText
+                }
+            } else {
+                HStack(spacing: 6) {
+                    Spacer(minLength: 0)
+                    quotaValueText
+                }
             }
             if let fractions {
                 ForEach(Array(fractions.enumerated()), id: \.offset) { index, layer in
                     if layer >= 0 {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 6) {
                             Text(layerLabel(index))
-                                .font(.caption)
+                                .font(.caption2)
                                 .foregroundStyle(.secondary)
-                                .frame(width: 56, alignment: .leading)
+                                .frame(width: 42, alignment: .leading)
                             progressBar(layer)
                             if let reset = resetText(index), !reset.isEmpty {
                                 Text(reset)
-                                    .font(.caption)
+                                    .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(1)
                             }
@@ -445,18 +509,28 @@ public struct SettingsDesignQuotaCard: View {
                 }
             }
         }
-        .padding(.horizontal, SettingsDesignMetrics.cardPaddingHorizontal)
-        .padding(.vertical, SettingsDesignMetrics.cardPaddingVertical)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            Color(nsColor: .controlBackgroundColor),
-            in: RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
+            Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.035),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
         )
-        .overlay {
-            RoundedRectangle(cornerRadius: SettingsDesignMetrics.cardRadius, style: .continuous)
-                .strokeBorder(SettingsDesignMetrics.cardBorderColor(colorScheme), lineWidth: 0.5)
-        }
         .help(value)
+    }
+
+    private var quotaValueText: some View {
+        Text(value)
+            .font(.caption2)
+            .foregroundStyle(isLow(fraction) ? Color(nsColor: .systemOrange) : Color.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .layoutPriority(1)
+    }
+
+    private func isLow(_ ratio: Double?) -> Bool {
+        guard let ratio else { return false }
+        return ratio < Self.lowRemainderThreshold
     }
 
     private func layerLabel(_ index: Int) -> String {
@@ -478,11 +552,11 @@ public struct SettingsDesignQuotaCard: View {
             : Color(nsColor: .systemGreen)
         return GeometryReader { proxy in
             ZStack(alignment: .leading) {
-                Capsule().fill(Color(nsColor: .separatorColor).opacity(0.25))
+                Capsule().fill(Color(nsColor: .separatorColor).opacity(0.22))
                 Capsule().fill(color)
                     .frame(width: proxy.size.width * clamped)
             }
         }
-        .frame(height: 7)
+        .frame(height: 4)
     }
 }

@@ -29,7 +29,7 @@ final class InputRuleTests: XCTestCase {
         XCTAssertEqual(tuning.gain, 2.7)
         XCTAssertEqual(WheelTuning.duration, 0.25, accuracy: 0.0001)
         XCTAssertTrue(tuning.smooth)
-        XCTAssertFalse(tuning.reverse)
+        XCTAssertTrue(tuning.reverse)
     }
 
     // MARK: - 按键动作语义
@@ -49,7 +49,7 @@ final class InputRuleTests: XCTestCase {
         let environment = try makeEnvironment()
         defer { tearDown(environment) }
         let settings = InputSettings(defaults: environment.defaults)
-        settings.configuration.wheel.reverse = true
+        settings.configuration.wheel.reverse = false
         settings.configuration.wheel.gain = 5.5
         settings.configuration.rules = [
             InputRule(trigger: InputChord(key: InputKey(kind: .mouse, code: 3)), action: .copy)
@@ -57,7 +57,7 @@ final class InputRuleTests: XCTestCase {
 
         let reloaded = InputSettings(defaults: environment.defaults)
         XCTAssertEqual(reloaded.configuration, settings.configuration)
-        XCTAssertTrue(reloaded.configuration.wheel.reverse)
+        XCTAssertFalse(reloaded.configuration.wheel.reverse)
         XCTAssertEqual(reloaded.configuration.wheel.gain, 5.5)
         XCTAssertEqual(reloaded.configuration.rules.map(\.action), [.copy])
     }
@@ -66,11 +66,11 @@ final class InputRuleTests: XCTestCase {
         let environment = try makeEnvironment()
         defer { tearDown(environment) }
         let persistent = InputSettings(defaults: environment.defaults)
-        persistent.configuration.wheel.reverse = true
+        persistent.configuration.wheel.reverse = false
         XCTAssertNotNil(environment.defaults.data(forKey: "mactool.input.configuration"))
 
         let transient = InputSettings(defaults: environment.defaults, persistent: false)
-        XCTAssertFalse(transient.configuration.wheel.reverse)
+        XCTAssertTrue(transient.configuration.wheel.reverse)
         XCTAssertTrue(transient.configuration.rules.isEmpty)
     }
 }

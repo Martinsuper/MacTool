@@ -203,6 +203,12 @@ final class HostPluginManagementModel {
             return false
         }
     }
+
+    /// 供条目编辑器使用：成功返回 nil，失败返回错误文案（在弹窗/内联卡内展示）。
+    func performReportingError(_ request: PluginManagementRequest, budgetMs: Int64 = 30_000) async -> String? {
+        let ok = await perform(request, budgetMs: budgetMs)
+        return ok ? nil : (errorText ?? "保存失败")
+    }
 }
 
 /// 插件管理区：describe 加载 → 通用渲染；变更操作回传刷新后描述。
@@ -243,20 +249,6 @@ struct HostPluginManagementView<Forms: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
-            HStack(spacing: 8) {
-                SettingsDesignSectionLabel("插件管理")
-                Spacer()
-                if model.descriptor != nil {
-                    Button {
-                        Task { await model.reload() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(model.isBusy || model.isLoading)
-                    .help("刷新")
-                }
-            }
             if !isAvailable {
                 Text("先在插件管理中启用并启动此插件，即可在此管理其状态、操作与列表。")
                     .font(.caption)
@@ -264,8 +256,9 @@ struct HostPluginManagementView<Forms: View>: View {
             } else if let descriptor = model.descriptor {
                 statusSection(descriptor)
                 forms()
-                operationsColumn(descriptor)
-                listsColumn(descriptor)
+                inlineListsColumn(descriptor)
+                hotkeysSection(descriptor)
+                managementCardsColumn(descriptor)
             } else if let loadFailedCategory = model.loadFailedCategory {
                 HStack(spacing: 8) {
                     Text("插件管理不可用（类别 \(loadFailedCategory)）")
@@ -329,7 +322,7 @@ struct HostPluginManagementView<Forms: View>: View {
         }
         .sheet(item: Binding(get: { model.editing }, set: { model.editing = $0 })) { context in
             HostManagementItemEditorView(list: context.list, item: context.item) { values in
-                await model.perform(
+                await model.performReportingError(
                     .upsert(list: context.list.key, itemID: context.item?.id, values: values)
                 )
             }
@@ -346,59 +339,67 @@ struct HostPluginManagementView<Forms: View>: View {
             : "确定要执行「\(action.title)」吗？"
     }
 
-    /// 状态分区：带比例（fraction/fractions）的状态项渲染为额度进度卡；
-    /// 其余渲染为「标签：值」行，opensSettings 项行尾附「去配置…」入口
-    /// （仅当插件声明了 settings 命令时）。判定只看协议字段，不按插件区分。
+    /// 状态分区：设备/服务状态行与额度进度瓦片合并在一张卡内
+    /// （通用紧凑卡头 + 细分隔线）；带比例（fraction/fractions）的状态项渲染为
+    /// 紧凑额度瓦片，其余渲染为「标签：值」行，opensSettings 项行尾附「去配置…」入口。
     @ViewBuilder
     private func statusSection(_ descriptor: PluginManagementDescriptor) -> some View {
         let quotaItems = descriptor.status.filter(Self.isQuotaItem)
         let plainItems = descriptor.status.filter { !Self.isQuotaItem($0) }
-        VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
-            if !quotaItems.isEmpty {
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 230), spacing: 8)],
-                    alignment: .leading,
-                    spacing: 8
-                ) {
-                    ForEach(quotaItems) { item in
-                        SettingsDesignQuotaCard(
-                            iconLabel: item.iconLabel,
-                            title: item.label,
-                            value: item.value,
-                            fraction: item.fraction,
-                            fractions: item.fractions,
-                            fractionLabels: item.fractionLabels,
-                            fractionResetTexts: item.fractionResetTexts
-                        )
-                    }
-                }
-            }
-            if !plainItems.isEmpty {
-                SettingsDesignSectionCard(title: "状态") {
-                    ForEach(Array(plainItems.enumerated()), id: \.element.key) { index, item in
-                        HStack(spacing: 8) {
-                            SettingsDesignStatusDot(text: item.value)
-                            Text(item.label)
-                                .foregroundStyle(.secondary)
-                            Text(item.value)
-                                .font(.callout.weight(.medium))
-                                .lineLimit(2)
-                            Spacer(minLength: 8)
-                            if item.opensSettings, let opensSettingsCommandID {
-                                Button("去配置…") {
-                                    Task { await model.openPluginSettings(commandID: opensSettingsCommandID) }
+        if !quotaItems.isEmpty || !plainItems.isEmpty {
+            SettingsDesignSectionCard(title: "状态") {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !plainItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 0) {
+                            ForEach(Array(plainItems.enumerated()), id: \.element.key) { index, item in
+                                HStack(spacing: 8) {
+                                    Text(item.label)
+                                        .font(.system(size: 13, weight: .medium))
+                                    Spacer(minLength: 8)
+                                    if item.opensSettings, let opensSettingsCommandID {
+                                        Button("去配置…") {
+                                            Task { await model.openPluginSettings(commandID: opensSettingsCommandID) }
+                                        }
+                                        .controlSize(.small)
+                                        .disabled(model.isBusy)
+                                        .help("在插件窗口中配置（凭据不经过宿主页）")
+                                    }
+                                    SettingsDesignStatusDot(text: item.value)
+                                    Text(item.value)
+                                        .font(.system(size: 13, weight: .semibold))
+                                        .lineLimit(2)
                                 }
-                                .controlSize(.small)
-                                .disabled(model.isBusy)
-                                .help("在插件窗口中配置（凭据不经过宿主页）")
+                                .padding(.vertical, 3)
+                                if index < plainItems.count - 1 { Divider().opacity(0.5) }
                             }
                         }
-                        if index < plainItems.count - 1 { Divider().opacity(0.5) }
+                    }
+                    if !plainItems.isEmpty && !quotaItems.isEmpty {
+                        Divider().opacity(0.5).padding(.vertical, 2)
+                    }
+                    if !quotaItems.isEmpty {
+                        LazyVGrid(
+                            columns: [GridItem(.adaptive(minimum: 210), spacing: 8)],
+                            alignment: .leading,
+                            spacing: 8
+                        ) {
+                            ForEach(quotaItems) { item in
+                                SettingsDesignQuotaCard(
+                                    iconLabel: item.iconLabel,
+                                    title: item.label,
+                                    value: item.value,
+                                    fraction: item.fraction,
+                                    fractions: item.fractions,
+                                    fractionLabels: item.fractionLabels,
+                                    fractionResetTexts: item.fractionResetTexts
+                                )
+                            }
+                        }
                     }
                 }
             }
+            .id("mgmt-status")
         }
-        .id("mgmt-status")
     }
 
     private static func isQuotaItem(_ item: PluginManagementStatusItem) -> Bool {
@@ -406,54 +407,37 @@ struct HostPluginManagementView<Forms: View>: View {
         return item.fractions?.contains { $0 >= 0 } == true
     }
 
-    /// 操作与快捷键：普通动作与 destructive 动作分区（危险区沉底红卡）；
-    /// 不可用动作（isEnabled == false）禁用并呈现原因。快捷键卡置于操作之前。
+    /// 快捷键卡（管理描述符声明的热键录制项）。
     @ViewBuilder
-    private func operationsColumn(_ descriptor: PluginManagementDescriptor) -> some View {
-        VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
-            if !descriptor.hotkeys.isEmpty {
-                SettingsDesignSectionCard(title: "快捷键") {
-                    ForEach(descriptor.hotkeys) { hotkey in
-                        HStack(spacing: 8) {
-                            Text(hotkey.title)
-                            Spacer(minLength: 8)
-                            HostKeyRecorderView(
-                                kind: hotkey.kind,
-                                label: hotkey.label.isEmpty ? nil : hotkey.label,
-                                isEnabled: !model.isBusy
-                            ) { value in
-                                Task { await model.perform(.setHotkey(id: hotkey.key, value: value)) }
+    private func hotkeysSection(_ descriptor: PluginManagementDescriptor) -> some View {
+        if !descriptor.hotkeys.isEmpty {
+            SettingsDesignSectionCard(title: "快捷键") {
+                ForEach(descriptor.hotkeys) { hotkey in
+                    HStack(spacing: 8) {
+                        Text(hotkey.title)
+                            .font(.system(size: 13, weight: .medium))
+                        Spacer(minLength: 8)
+                        HostKeyRecorderView(
+                            kind: hotkey.kind,
+                            label: hotkey.label.isEmpty ? nil : hotkey.label,
+                            isEnabled: !model.isBusy
+                        ) { value in
+                            Task { await model.perform(.setHotkey(id: hotkey.key, value: value)) }
+                        }
+                        if model.valueIsSet(hotkey.value) {
+                            Button {
+                                Task { await model.perform(.setHotkey(id: hotkey.key, value: nil)) }
+                            } label: {
+                                Image(systemName: "xmark.circle")
                             }
-                            if model.valueIsSet(hotkey.value) {
-                                Button {
-                                    Task { await model.perform(.setHotkey(id: hotkey.key, value: nil)) }
-                                } label: {
-                                    Image(systemName: "xmark.circle")
-                                }
-                                .buttonStyle(.plain)
-                                .disabled(model.isBusy)
-                                .help("清除快捷键")
-                            }
+                            .buttonStyle(.plain)
+                            .disabled(model.isBusy)
+                            .help("清除快捷键")
                         }
                     }
                 }
-                .id("mgmt-hotkeys")
             }
-
-            let normalActions = descriptor.actions.filter { !$0.destructive }
-            if !normalActions.isEmpty {
-                SettingsDesignSectionCard(title: "操作") {
-                    actionRows(normalActions)
-                }
-                .id("mgmt-actions")
-            }
-
-            let destructiveActions = descriptor.actions.filter(\.destructive)
-            if !destructiveActions.isEmpty {
-                SettingsDesignSectionCard(title: "清除与危险操作", isDanger: true) {
-                    actionRows(destructiveActions)
-                }
-            }
+            .id("mgmt-hotkeys")
         }
     }
 
@@ -486,16 +470,71 @@ struct HostPluginManagementView<Forms: View>: View {
         }
     }
 
-    /// 列表区（全宽）。单条目且仅可更新的列表是「单值设置」建模
-    /// （排除规则、保留类型等）：渲染为内联编辑卡直接修改，省去打开
-    /// 编辑器的一步；其余列表走常规列表区 + 条目编辑器 sheet。
+    /// 单值设置类列表（单条目、仅可更新）：紧贴声明式表单下方呈现，
+    /// 比如剪贴板的「保留内容类型」跟随通用设置。
     @ViewBuilder
-    private func listsColumn(_ descriptor: PluginManagementDescriptor) -> some View {
-        ForEach(descriptor.lists) { list in
-            if Self.isInlineList(list), let item = list.items.first {
-                inlineListSection(list, item: item)
-            } else {
-                listSection(list)
+    private func inlineListsColumn(_ descriptor: PluginManagementDescriptor) -> some View {
+        let lists = descriptor.lists.filter { Self.isInlineList($0) && !$0.items.isEmpty }
+        if !lists.isEmpty {
+            VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
+                ForEach(lists) { list in
+                    if let item = list.items.first {
+                        inlineListSection(list, item: item)
+                    }
+                }
+            }
+        }
+    }
+
+    /// 列表与操作区：空且不可新建的列表隐藏；短列表与操作卡一起自适应双列
+    /// 排版（窄窗回落单列），长/可排序列表保持整宽纵向。
+    @ViewBuilder
+    private func managementCardsColumn(_ descriptor: PluginManagementDescriptor) -> some View {
+        let visible = descriptor.lists.filter {
+            !Self.isInlineList($0) && (!$0.items.isEmpty || $0.canCreate)
+        }
+        let normalActions = descriptor.actions.filter { !$0.destructive }
+        let destructiveActions = descriptor.actions.filter(\.destructive)
+        let actionCardCount = (normalActions.isEmpty ? 0 : 1) + (destructiveActions.isEmpty ? 0 : 1)
+        let usesGrid = visible.count + actionCardCount >= 2
+            && visible.allSatisfy { $0.items.count <= 8 && !$0.canMove }
+        if usesGrid {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 300), spacing: SettingsDesignMetrics.sectionSpacing, alignment: .top)],
+                alignment: .leading,
+                spacing: SettingsDesignMetrics.sectionSpacing
+            ) {
+                ForEach(visible) { list in
+                    listCard(list)
+                }
+                if !normalActions.isEmpty {
+                    SettingsDesignSectionCard(title: "操作") {
+                        actionRows(normalActions)
+                    }
+                    .id("mgmt-actions")
+                }
+                if !destructiveActions.isEmpty {
+                    SettingsDesignSectionCard(title: "清除与危险操作", isDanger: true) {
+                        actionRows(destructiveActions)
+                    }
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: SettingsDesignMetrics.sectionSpacing) {
+                ForEach(visible) { list in
+                    listCard(list)
+                }
+                if !normalActions.isEmpty {
+                    SettingsDesignSectionCard(title: "操作") {
+                        actionRows(normalActions)
+                    }
+                    .id("mgmt-actions")
+                }
+                if !destructiveActions.isEmpty {
+                    SettingsDesignSectionCard(title: "清除与危险操作", isDanger: true) {
+                        actionRows(destructiveActions)
+                    }
+                }
             }
         }
     }
@@ -505,11 +544,20 @@ struct HostPluginManagementView<Forms: View>: View {
     }
 
     @ViewBuilder
+    private func listCard(_ list: PluginManagementList) -> some View {
+        if Self.isInlineList(list), let item = list.items.first {
+            inlineListSection(list, item: item)
+        } else {
+            listSection(list)
+        }
+    }
+
+    @ViewBuilder
     private func inlineListSection(_ list: PluginManagementList, item: PluginManagementItem) -> some View {
-        SettingsDesignSectionCard(title: list.title) {
-            InlineManagementListEditor(list: list, item: item) { values in
-                await model.perform(.upsert(list: list.key, itemID: item.id, values: values))
-            }
+        InlineManagementListEditor(list: list, item: item) { values in
+            await model.performReportingError(
+                .upsert(list: list.key, itemID: item.id, values: values)
+            )
         }
         .id("mgmt-list-\(list.key)")
     }
@@ -518,54 +566,63 @@ struct HostPluginManagementView<Forms: View>: View {
     private func listSection(_ list: PluginManagementList) -> some View {
         let displayed = model.filteredItems(list)
         let query = (model.searchTexts[list.key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        // 单条目伪列表（不可增删，仅编辑那一条）标题不带「（1）」计数。
+        // 单条目伪列表（不可增删，仅编辑那一条）标题不带计数徽标。
         let showsCount = list.items.count != 1 || list.canCreate || list.canDelete
-        let sectionTitle = showsCount ? "\(list.title)（\(list.items.count)）" : list.title
-        SettingsDesignSectionCard(title: sectionTitle) {
-            if list.canCreate || list.items.count > 7 {
-                HStack(spacing: 8) {
-                    if list.items.count > 7 {
-                        HStack(spacing: 4) {
-                            Image(systemName: "magnifyingglass")
-                                .foregroundStyle(.secondary)
-                            TextField("搜索", text: model.bindingForSearch(list.key))
-                                .textFieldStyle(.plain)
-                                .accessibilityLabel("搜索\(list.title)")
-                        }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(
-                            Color(nsColor: .textBackgroundColor),
-                            in: RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        )
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .strokeBorder(Color(nsColor: .separatorColor).opacity(0.4), lineWidth: 0.5)
-                        }
+        SettingsDesignSectionCard(
+            title: list.title,
+            badge: showsCount ? "\(list.items.count)" : nil,
+            accessory: {
+                if list.canCreate {
+                    Button {
+                        model.editing = HostPluginManagementModel.ManagementEditorContext(list: list, item: nil)
+                    } label: {
+                        Label(list.createTitle, systemImage: "plus")
+                            .font(.caption)
                     }
-                    Spacer(minLength: 8)
-                    if list.canCreate {
-                        Button {
-                            model.editing = HostPluginManagementModel.ManagementEditorContext(list: list, item: nil)
-                        } label: {
-                            Label(list.createTitle, systemImage: "plus")
-                        }
-                        .controlSize(.small)
-                        .disabled(model.isBusy)
-                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .disabled(model.isBusy)
+                }
+            }
+        ) {
+            if list.items.count > 7 {
+                HStack(spacing: 4) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("搜索", text: model.bindingForSearch(list.key))
+                        .textFieldStyle(.plain)
+                        .accessibilityLabel("搜索\(list.title)")
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background(
+                    Color(nsColor: .textBackgroundColor),
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+                )
+                .overlay {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .strokeBorder(Color(nsColor: .separatorColor).opacity(0.4), lineWidth: 0.5)
                 }
             }
             if list.items.isEmpty {
-                Text(list.emptyText)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                VStack(spacing: 4) {
+                    Image(systemName: "tray")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.tertiary)
+                    Text(list.emptyText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
             } else if displayed.isEmpty {
                 Text("没有匹配「\(query)」的条目")
-                    .font(.callout)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
             } else {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(displayed) { item in
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(displayed.enumerated()), id: \.element.id) { index, item in
                         ManagementItemRow(
                             title: model.rowTitle(list: list, item: item),
                             subtitle: model.rowSubtitle(list: list, item: item),
@@ -585,6 +642,9 @@ struct HostPluginManagementView<Forms: View>: View {
                                 Task { await model.perform(.move(list: list.key, itemID: item.id, direction: direction)) }
                             }
                         )
+                        if index < displayed.count - 1 {
+                            Divider().opacity(0.4).padding(.horizontal, 6)
+                        }
                     }
                 }
             }
@@ -616,18 +676,18 @@ private struct ManagementItemRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(1)
-                if !subtitle.isEmpty {
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
+            Text(title)
+                .font(.system(size: 13, weight: .medium))
+                .lineLimit(1)
             Spacer(minLength: 8)
+            if !subtitle.isEmpty {
+                Text(subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(subtitle)
+            }
             if let urlValue {
                 iconButton(systemName: "doc.on.doc", help: "复制链接") {
                     NSPasteboard.general.clearContents()
@@ -651,8 +711,8 @@ private struct ManagementItemRow: View {
                 .disabled(isBusy)
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
         .background(
             isHovered ? Color.primary.opacity(0.04) : Color.clear,
             in: RoundedRectangle(cornerRadius: 6, style: .continuous)

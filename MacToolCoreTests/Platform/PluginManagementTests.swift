@@ -81,6 +81,20 @@ final class PluginManagementTests: XCTestCase {
         XCTAssertEqual(PluginManagementDescriptor(json: descriptor.jsonValue), descriptor)
     }
 
+    func testSecretFieldRoundTripAndLegacyDecode() {
+        let field = PluginManagementField(
+            key: "apiKey", title: "API Key", kind: .string,
+            isSecret: true, placeholder: "留空保持不变"
+        )
+        XCTAssertEqual(PluginManagementField(json: field.jsonValue), field)
+        // 旧形态（无 secret/placeholder）仍解析为普通字段。
+        let legacy = PluginManagementField(json: .object([
+            "key": .string("name"), "title": .string("名称"), "kind": .string("string")
+        ]))
+        XCTAssertEqual(legacy?.isSecret, false)
+        XCTAssertNil(legacy?.placeholder)
+    }
+
     func testVisibleWhenAndURLKeyRoundTripAndEvaluation() {
         let list = PluginManagementList(
             key: "rules", title: "规则",
@@ -93,7 +107,7 @@ final class PluginManagementTests: XCTestCase {
                       visibleWhen: .init(field: "action", equalsValues: [.string("open"), .string("script")]))
             ],
             items: [PluginManagementItem(id: "1", values: ["action": .string("open"), "path": .string("/tmp/x")])],
-            summaryKeys: ["action"], urlKey: "path"
+            summaryKeys: ["action"], urlKey: "path", confirmMessage: "确认保存？"
         )
         XCTAssertEqual(PluginManagementList(json: list.jsonValue), list)
         // 单值走 equals、多值走 oneOf 的 JSON 形态。
