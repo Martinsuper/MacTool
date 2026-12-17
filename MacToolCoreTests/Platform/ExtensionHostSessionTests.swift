@@ -11,12 +11,11 @@
 //   FoundationProcessLauncher + Content-Length 帧往返最小回环。
 
 import CoreTypes
+import ExtensionTransport
 import Foundation
 import PluginKernel
 import PluginSDK
 import XCTest
-
-import ExtensionTransport
 
 final class ExtensionHostSessionTests: XCTestCase {
     // MARK: - NodeRuntimeLocator
@@ -116,7 +115,7 @@ final class ExtensionHostSessionTests: XCTestCase {
         async let activationB = adapterB.activate(
             generation: generationB, grantedCapabilities: granted
         )
-        let (bindingsA, bindingsB) = try await (activationA, activationB)
+        let (bindingsA, bindingsB) = try await(activationA, activationB)
         XCTAssertEqual(bindingsA.generation, generationA)
         XCTAssertEqual(bindingsA.commandIDs.map(\.rawValue), ["com.example.alpha.run"])
         XCTAssertEqual(bindingsB.commandIDs.map(\.rawValue), ["com.example.beta.run"])
@@ -143,7 +142,7 @@ final class ExtensionHostSessionTests: XCTestCase {
         )
         async let executionA = adapterA.executeCommand(commandParamsA, tracking: trackingA)
         async let executionB = adapterB.executeCommand(commandParamsB, tracking: trackingB)
-        let (resultA, resultB) = try await (executionA, executionB)
+        let (resultA, resultB) = try await(executionA, executionB)
         XCTAssertEqual(jsonString(resultA.output, key: "pluginID"), "com.example.alpha")
         XCTAssertEqual(jsonString(resultB.output, key: "pluginID"), "com.example.beta")
         let trackedIDs = Set(

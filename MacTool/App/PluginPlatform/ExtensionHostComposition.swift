@@ -766,7 +766,7 @@ final class ExtensionHostUIResponder {
     }
 
     /// WebView invoke 转发：解析命令 ID（全量或后缀）后经宿主执行器执行并编码结果。
-    internal func invokeFromWebView(
+    func invokeFromWebView(
         host: ExtensionHostComposition, pluginID: PluginID, commandID: String, argsJSON: String?
     ) async -> String? {
         guard let resolved = resolveWebViewCommand(pluginID: pluginID, raw: commandID) else {

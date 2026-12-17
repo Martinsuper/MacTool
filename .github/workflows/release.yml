@@ -89,6 +89,13 @@ jobs:
           brew install xcodegen
           xcodegen generate --spec project.yml
 
+      - name: Build Extension Host
+        run: |
+          set -euo pipefail
+          cd Runtime/ExtensionHost
+          npm ci
+          npm run build
+
       # 可选发布者签名密钥对（未配置时插件未签名、宿主开发模式，向后兼容）：
       # 私钥种子在打包时经工具环境变量注入签名闭包；公钥在构建宿主时
       # 写入 Info.plist 使宿主强制 release 验签。生成：Scripts/generate-plugin-signing-key.swift

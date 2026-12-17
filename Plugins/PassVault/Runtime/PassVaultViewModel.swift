@@ -207,6 +207,7 @@ extension JSONValue {
 /// 主窗口状态与命令：全部经 PassVaultInstance.performForUI 调守护进程，
 /// 建库/入网格为静态桥接调用（于后台任务执行后经 openBridgeAfterSetup 开桥）。
 @MainActor
+// swiftlint:disable:next type_body_length
 final class PassVaultViewModel: ObservableObject {
     private weak var instance: PassVaultInstance?
 
@@ -288,7 +289,7 @@ final class PassVaultViewModel: ObservableObject {
             "temporary", "error sending request", "send http request",
             "timed out", "timeout", "dns", "failed to lookup",
             "name or service not known", "connection refused",
-            "connection reset", "network is unreachable",
+            "connection reset", "network is unreachable"
         ]
         if networkMarkers.contains(where: { t.contains($0) }) {
             return "中继网络暂时不可达，本地数据不受影响，将自动重试；恢复后自动同步。"

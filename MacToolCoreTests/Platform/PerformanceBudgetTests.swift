@@ -769,6 +769,10 @@ final class PerformanceBudgetTests: XCTestCase {
         // 首块卡在慢消费者内；生产者推至缓冲满后背压挂起。
         try await barrier.waitForArrivals(1, at: "gate")
         try await barrier.waitForArrivals(1, at: "blocked")
+        // 背压回调与诊断计数分步观测，等待挂起登记可见（CI 高负载下避免时序抖动）。
+        for _ in 0..<200 where channel.waitingProducerCount != 1 {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
 
         XCTAssertEqual(channel.waitingProducerCount, 1, "生产者应挂起在背压等待队列")
         XCTAssertEqual(channel.pendingBufferCount, capacity, "背压点在途缓冲应恰满容量")

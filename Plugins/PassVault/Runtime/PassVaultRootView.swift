@@ -83,7 +83,8 @@ struct PassVaultSetFieldRequest: Identifiable {
     let existingName: String?
 }
 
-/// 主窗口根视图：头部（顶部标签 + 状态）+ 待确认横幅 + 各页内容 + 悬浮消息条。
+// 主窗口根视图：头部（顶部标签 + 状态）+ 待确认横幅 + 各页内容 + 悬浮消息条。
+// swiftlint:disable:next type_body_length
 struct PassVaultRootView: View {
     @ObservedObject var viewModel: PassVaultViewModel
 

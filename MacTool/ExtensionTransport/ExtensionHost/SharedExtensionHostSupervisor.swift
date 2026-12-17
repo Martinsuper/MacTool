@@ -719,7 +719,6 @@ public actor SharedExtensionHostSupervisor: ExtensionHostTransportClient {
         guard tokenBindings.isEmpty, channel != nil else { return }
         await shutdown(gracePeriodMs: 1_000)
     }
-
 }
 
 // MARK: - 断线通知传输包装

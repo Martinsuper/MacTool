@@ -583,8 +583,8 @@ struct HostPluginManagementView<Forms: View>: View {
                     .controlSize(.mini)
                     .disabled(model.isBusy)
                 }
-            }
-        ) {
+            },
+            content: {
             if list.items.count > 7 {
                 HStack(spacing: 4) {
                     Image(systemName: "magnifyingglass")
@@ -648,7 +648,8 @@ struct HostPluginManagementView<Forms: View>: View {
                     }
                 }
             }
-        }
+            }
+        )
         .id("mgmt-list-\(list.key)")
     }
 }

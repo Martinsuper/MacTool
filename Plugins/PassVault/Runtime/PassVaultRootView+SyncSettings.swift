@@ -229,7 +229,8 @@ extension PassVaultRootView {
             virtualHostStyle: $s3VirtualHostStyle)
     }
 
-    /// 参数化的中继配置字段（主中继与双写第二中继共用同一套表单）。
+    // 参数化的中继配置字段（主中继与双写第二中继共用同一套表单）。
+    // swiftlint:disable:next function_parameter_count
     private func relayFieldsView(
         kind: Binding<RelayKind>,
         fsPath: Binding<String>,
@@ -329,6 +330,7 @@ extension PassVaultRootView {
             && (!addSecondaryRelay || secRelayFormValid)
     }
 
+    // swiftlint:disable:next function_parameter_count
     private func makeRelayJSON(
         kind: RelayKind, fsPathValue: String, endpoint: String, region: String,
         bucket: String, prefix: String, accessKey: String, secretKey: String,

@@ -79,6 +79,12 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build Extension Host
+        run: |
+          set -euo pipefail
+          cd Runtime/ExtensionHost
+          npm ci
+          npm run build
       - name: Install XcodeGen and generate project
         run: |
           set -euo pipefail
@@ -109,6 +115,12 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Build Extension Host
+        run: |
+          set -euo pipefail
+          cd Runtime/ExtensionHost
+          npm ci
+          npm run build
       - name: Install XcodeGen and generate project
         run: |
           set -euo pipefail

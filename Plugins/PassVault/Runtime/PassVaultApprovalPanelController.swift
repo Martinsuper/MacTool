@@ -405,7 +405,7 @@ struct PassVaultApprovalPanelView: View {
             RowData(icon: "terminal", label: "请求方", value: callerText(caller)),
             RowData(icon: "doc.text", label: "凭据", value: "\(title) · \(field)"),
             RowData(icon: "doc.on.clipboard", label: "投递到",
-                    value: destinationText(destination, ttl: approval.clearAfterSecs)),
+                    value: destinationText(destination, ttl: approval.clearAfterSecs))
         ]
     }
 
