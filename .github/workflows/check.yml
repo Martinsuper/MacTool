@@ -85,6 +85,11 @@ jobs:
           cd Runtime/ExtensionHost
           npm ci
           npm run build
+      - name: Build TS SDK and PassVault plugin dist
+        run: |
+          set -euo pipefail
+          (cd SDK/TypeScript/sdk && npm install --no-package-lock && npm run build)
+          (cd TSPlugins/passvault && npm ci && npm run typecheck && npm run build)
       - name: Install XcodeGen and generate project
         run: |
           set -euo pipefail
