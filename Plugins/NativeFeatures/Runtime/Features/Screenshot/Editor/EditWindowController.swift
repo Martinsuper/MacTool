@@ -19,7 +19,8 @@ enum EditorToolbarPlacement {
         referenceRect: NSRect,
         in bounds: NSRect,
         size: NSSize,
-        topSafeInset: CGFloat
+        topSafeInset: CGFloat,
+        accessoryHeight: CGFloat = 0
     ) -> NSRect {
         let width = size.width
         let height = size.height
@@ -30,11 +31,18 @@ enum EditorToolbarPlacement {
 
         let minimumY = bounds.minY + margin
         let maximumY = bounds.maxY - max(0, topSafeInset) - height - margin
-        var y = referenceRect.minY - height - margin
-        if y < minimumY {
-            y = min(referenceRect.maxY + margin, maximumY)
+        // Move the entire stack together. When neither side fits, keep the
+        // controls on screen and overlap the selection on the roomier side.
+        let below = referenceRect.minY - margin - height
+        let above = referenceRect.maxY + margin
+        let roomBelow = below - minimumY
+        let roomAbove = maximumY - above
+        let y: CGFloat
+        if roomBelow >= accessoryHeight || roomBelow >= roomAbove {
+            y = min(maximumY, max(minimumY + accessoryHeight, below))
+        } else {
+            y = max(minimumY, min(above, maximumY - accessoryHeight))
         }
-        y = max(minimumY, min(maximumY, y))
 
         return NSRect(x: x, y: y, width: width, height: height)
     }
@@ -166,6 +174,10 @@ class EditWindowController { // swiftlint:disable:this type_body_length
     /// Optional vertical toolbar on the left/right of the selection. Created
     /// only when the user has assigned tools to it in settings.
     var sideToolbarView: EditorToolbarView?
+    // Keep the detached grid alive so undo, import and capture availability
+    // continue to update while it is closed.
+    var moreToolbarView: EditorToolbarView?
+    var isMoreOpen: Bool { moreToolbarView?.superview != nil }
 
     // Trigger-time image import state (PASI-158). The coordinator owns the
     // single task; the controller only drives toolbar UI and canvas commits.
@@ -495,13 +507,21 @@ class EditWindowController { // swiftlint:disable:this type_body_length
         bringEditorToFront()
     }
 
-    func showToolbar() {
+    func showToolbar(layout: ToolbarLayout = SCDefaults.toolbarLayout) {
         guard let hostSelectionView else { return }
-        let layout = SCDefaults.toolbarLayout
+        let availableWidth = hostSelectionView.bounds.width - 2 * EditorToolbarPlacement.edgeMargin
+        if !layout.more.isEmpty {
+            let grid = EditorToolbarView(items: layout.more, orientation: .grid, availableWidth: availableWidth)
+            wireToolbarCallbacks(grid)
+            styleFloatingHUD(grid)
+            moreToolbarView = grid
+        }
 
         // Each toolbar exists only when the user has assigned tools to it.
-        if !layout.primary.isEmpty {
-            let tv = EditorToolbarView(items: layout.primary, orientation: .horizontal)
+        if !layout.primary.isEmpty || moreToolbarView != nil {
+            let tv = EditorToolbarView(items: layout.primary, orientation: .horizontal,
+                                       showsMore: moreToolbarView != nil, availableWidth: availableWidth)
+            tv.onMore = { [weak self] in self?.toggleMore() }
             wireToolbarCallbacks(tv)
             tv.frame = toolbarRect(in: hostSelectionView.bounds, size: tv.preferredSize)
             styleFloatingHUD(tv)
@@ -510,7 +530,7 @@ class EditWindowController { // swiftlint:disable:this type_body_length
         }
 
         if !layout.side.isEmpty {
-            let sv = EditorToolbarView(items: layout.side, orientation: .vertical)
+            let sv = EditorToolbarView(items: layout.side, orientation: .vertical, availableWidth: availableWidth)
             wireToolbarCallbacks(sv)
             sv.frame = sideToolbarRect(
                 in: hostSelectionView.bounds,
@@ -547,6 +567,7 @@ class EditWindowController { // swiftlint:disable:this type_body_length
             if item == .close { close() }
             return true
         }
+        dismissMore()
         if let tool = item.editTool {
             selectTool(togglesSelectedTool && activeTool == tool ? .none : tool)
             return true
@@ -644,9 +665,9 @@ class EditWindowController { // swiftlint:disable:this type_body_length
         return true
     }
 
-    /// Primary + side toolbars currently on screen.
+    /// Includes the detached grid for state updates.
     var toolbars: [EditorToolbarView] {
-        [toolbarView, sideToolbarView].compactMap { $0 }
+        [toolbarView, sideToolbarView, moreToolbarView].compactMap { $0 }
     }
 
     func updateHistoryButtons(canUndo: Bool, canRedo: Bool) {
@@ -916,6 +937,7 @@ class EditWindowController { // swiftlint:disable:this type_body_length
     }
 
     func showSubToolbar(for tool: EditTool) {
+        defer { repositionFloatingChrome() }
         dismissEmojiPopover()
         dismissBeautifyPresetPopover()
         subToolbarView?.removeFromSuperview()
@@ -1346,6 +1368,12 @@ class EditWindowController { // swiftlint:disable:this type_body_length
         guard !isAdjustingBeautifyShadowSize else { return }
         guard let hostSelectionView else { return }
         if let toolbarView {
+            if isMoreOpen, let grid = moreToolbarView {
+                let bounds = hostSelectionView.bounds
+                let rect = outerVisualRect(in: bounds)
+                let room = max(rect.minY - bounds.minY, bounds.maxY - screen.safeAreaInsets.top - rect.maxY)
+                grid.fitGrid(availableHeight: room - toolbarView.frame.height - 2 * EditorToolbarPlacement.edgeMargin - 4)
+            }
             toolbarView.frame = toolbarRect(
                 in: hostSelectionView.bounds,
                 size: toolbarView.preferredSize
@@ -1358,6 +1386,10 @@ class EditWindowController { // swiftlint:disable:this type_body_length
                 avoiding: toolbarView?.frame
             )
         }
+        if isMoreOpen, let grid = moreToolbarView, let main = toolbarView {
+            grid.frame = subToolbarRect(width: grid.preferredSize.width, height: grid.preferredSize.height,
+                                        toolbarFrame: main.frame, in: hostSelectionView.bounds)
+        }
         updateSubToolbarPosition()
         if isBeautifyActive,
            let toolbarFrame = subToolbarAnchorFrame,
@@ -1368,6 +1400,15 @@ class EditWindowController { // swiftlint:disable:this type_body_length
                 toolbarFrame: toolbarFrame,
                 in: hostSelectionView.bounds
             )
+        }
+        let controls = [toolbarView, sideToolbarView, moreToolbarView, subToolbarView, beautifySubToolbarView]
+        let frames: [NSRect] = controls.compactMap { view in
+            guard let view, view.superview != nil, !view.isHidden else { return nil }
+            return view.frame
+        }
+        if hostSelectionView.toolbarFrames != frames {
+            hostSelectionView.toolbarFrames = frames
+            selectionChromeOverlay?.needsDisplay = true
         }
         updateSelectionChromePresentation()
     }
@@ -1389,6 +1430,7 @@ class EditWindowController { // swiftlint:disable:this type_body_length
     var moveSelectionStartRect: NSRect?
 
     func handleMoveSelectionStart() {
+        dismissMore()
         canvasView?.commitActiveTextEditing()
         moveSelectionStartRect = hostSelectionView?.currentSelectionRect ?? .zero
     }

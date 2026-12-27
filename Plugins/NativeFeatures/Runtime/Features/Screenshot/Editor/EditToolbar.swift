@@ -76,11 +76,9 @@ final class EditorScrollView: NSScrollView {
     }
 }
 
-/// A row (horizontal) or column (vertical) of editor buttons built from a
-/// `[ToolbarItemID]`. Both the primary toolbar and the side toolbar are
-/// instances of this class — only `orientation` and the item list differ.
+/// Shared button behavior for the main row, custom side bar and More grid.
 class EditorToolbarView: NSView {
-    enum Orientation { case horizontal, vertical }
+    enum Orientation { case horizontal, vertical, grid }
 
     /// Button run geometry. `preferredSize` derives the capsule size from
     /// these so the dark background always wraps the buttons exactly.
@@ -95,16 +93,45 @@ class EditorToolbarView: NSView {
     let orientation: Orientation
     private let items: [ToolbarItemID]
 
-    /// Size that fits the current items in the current orientation.
+    private static let gridHeight: CGFloat = 62
+    private var compactGrid = false
+    private let availableWidth: CGFloat
+    private let showsMore: Bool
+    private(set) var moreButton: ToolButton?
+    var onMore: (() -> Void)?
+    private var dividers: [CGFloat] = []
+
+    private var columns: Int { max(1, min(8, Int((availableWidth - 20) / 80))) }
+    private var cellWidth: CGFloat { min(88, floor((availableWidth - 20) / CGFloat(columns))) }
+    // The ellipsis is a disclosure control, never a persisted tool or shortcut.
+    private let slots: [ToolbarItemID?]
+    private var gridSize: NSSize {
+        let rows = (items.count + columns - 1) / columns
+        return NSSize(width: CGFloat(columns) * cellWidth + 20, height: CGFloat(rows) * Self.gridHeight + 20)
+    }
+
+    private func hasDivider(before item: ToolbarItemID?) -> Bool {
+        showsMore && [.rectangle, .undo, .pin, .close].contains(item)
+    }
+
+    private var step: CGFloat {
+        let padding = 2 * Self.endPadding - Self.buttonSpacing
+        let count = CGFloat(slots.count)
+        let separators = CGFloat(slots.filter(hasDivider).count) * 10
+        return min(Self.buttonSize + Self.buttonSpacing, (availableWidth - padding - separators) / max(1, count))
+    }
+
     var preferredSize: NSSize {
-        let n = items.count
-        let run = CGFloat(n) * Self.buttonSize
-            + CGFloat(max(0, n - 1)) * Self.buttonSpacing
-            + Self.endPadding * 2
         let thickness = Self.buttonSize + Self.crossPadding * 2
+        let padding = 2 * Self.endPadding - Self.buttonSpacing
         switch orientation {
-        case .horizontal: return NSSize(width: max(run, thickness), height: thickness)
-        case .vertical: return NSSize(width: thickness, height: max(run, thickness))
+        case .grid where !compactGrid: return gridSize
+        case .horizontal, .grid:
+            let run = CGFloat(slots.count) * step + CGFloat(slots.filter(hasDivider).count) * 10 + padding
+            return NSSize(width: max(run, thickness), height: thickness)
+        case .vertical:
+            let run = CGFloat(items.count) * (Self.buttonSize + Self.buttonSpacing) + padding
+            return NSSize(width: thickness, height: max(run, thickness))
         }
     }
 
@@ -120,7 +147,12 @@ class EditorToolbarView: NSView {
     /// Every button keyed by its id — drives selection state, enable/disable,
     /// and frame lookups. `MoveSelectionDragHandle` values are not `ToolButton`s.
     private var buttons: [ToolbarItemID: NSView] = [:]
-    init(items: [ToolbarItemID], orientation: Orientation) {
+    init(items: [ToolbarItemID], orientation: Orientation, showsMore: Bool = false, availableWidth: CGFloat) {
+        var slots: [ToolbarItemID?] = items
+        if showsMore { slots.insert(nil, at: items.firstIndex(of: .pin) ?? items.count) }
+        self.slots = slots
+        self.showsMore = showsMore
+        self.availableWidth = availableWidth
         self.items = items
         self.orientation = orientation
         super.init(frame: NSRect(origin: .zero, size: .zero))
@@ -181,27 +213,72 @@ class EditorToolbarView: NSView {
         setEnabled(enabled, for: .record)
     }
 
-    var scrollCaptureButtonFrame: NSRect? { frame(for: .scrollCapture) }
+    /// For a nearly full-height capture, use the same buttons in a single
+    /// icon row. Keeping the instances preserves enabled/selected state.
+    func fitGrid(availableHeight: CGFloat) {
+        let compact = availableHeight < gridSize.height && availableWidth >= CGFloat(items.count) * 32 + 24
+        guard orientation == .grid, compactGrid != compact else { return }
+        compactGrid = compact
+        setFrameSize(preferredSize)
+        let stride = step
+        for (index, id) in items.enumerated() {
+            buttons[id]?.frame = gridFrame(index: index, stride: stride)
+            (buttons[id] as? ToolButton)?.caption = compact ? nil : id.localizedTitle
+        }
+    }
+
+    private func gridFrame(index: Int, stride: CGFloat) -> NSRect {
+        if compactGrid {
+            return NSRect(x: Self.endPadding + CGFloat(index) * stride, y: Self.crossPadding,
+                          width: min(Self.buttonSize, stride), height: Self.buttonSize)
+        }
+        return NSRect(x: 10 + CGFloat(index % columns) * cellWidth,
+                      y: bounds.height - 10 - CGFloat(index / columns + 1) * Self.gridHeight,
+                      width: cellWidth, height: Self.gridHeight)
+    }
 
     private func setupButtons() {
         let size = Self.buttonSize
-        let step = size + Self.buttonSpacing
-        for (index, id) in items.enumerated() {
-            let along = Self.endPadding + CGFloat(index) * step
+        let stride = step
+        var x = Self.endPadding
+        var index = 0
+        for (slot, id) in slots.enumerated() {
             let frame: NSRect
             switch orientation {
             case .horizontal:
-                frame = NSRect(x: along, y: Self.crossPadding, width: size, height: size)
+                if hasDivider(before: id) {
+                    dividers.append(x + 2)
+                    x += 10
+                }
+                frame = NSRect(x: x, y: Self.crossPadding, width: min(size, stride), height: size)
+                x += stride
             case .vertical:
-                // AppKit y grows upward, so the first item sits at the top.
-                let y = bounds.height - Self.endPadding - size - CGFloat(index) * step
+                let y = bounds.height - Self.endPadding - size - CGFloat(slot) * (size + Self.buttonSpacing)
                 frame = NSRect(x: Self.crossPadding, y: y, width: size, height: size)
+            case .grid:
+                frame = gridFrame(index: slot, stride: stride)
+            }
+            guard let id else {
+                let button = ToolButton(frame: frame, symbolName: "ellipsis", normalColor: .labelColor,
+                                        selectedColor: accentGreen, symbolPointSize: Self.symbolPointSize)
+                button.hoverTip = L10n.s("tipMoreTools")
+                button.setAccessibilityLabel(button.hoverTip)
+                button.setAccessibilityIdentifier("capcap.toolbar.more")
+                button.target = self
+                button.action = #selector(moreTapped)
+                moreButton = button
+                addSubview(button)
+                continue
             }
             let view = makeButton(for: id, index: index, frame: frame)
+            index += 1
+            if orientation == .grid { (view as? ToolButton)?.caption = id.localizedTitle }
             buttons[id] = view
             addSubview(view)
         }
     }
+
+    @objc private func moreTapped() { onMore?() }
 
     private func makeButton(for id: ToolbarItemID, index: Int, frame: NSRect) -> NSView {
         // The move-selection handle is a press-drag gesture, not a tap target.
@@ -241,6 +318,10 @@ class EditorToolbarView: NSView {
         let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: 8, yRadius: 8)
         AdaptiveChrome.toolbarBackground.setFill()
         path.fill()
+        NSColor.separatorColor.setFill()
+        for x in dividers {
+            NSRect(x: x, y: bounds.midY - 11, width: 1, height: 22).fill()
+        }
     }
 
     @objc private func buttonTapped(_ sender: ToolButton) {
@@ -254,6 +335,13 @@ class EditorToolbarView: NSView {
 // MARK: - Tool Button
 
 class ToolButton: NSButton {
+    var caption: String? {
+        didSet {
+            needsDisplay = true
+            loadingIndicator?.setFrameOrigin(NSPoint(x: bounds.midX - 8, y: bounds.midY - 8 + iconOffset))
+        }
+    }
+
     var isSelected = false {
         didSet { needsDisplay = true }
     }
@@ -261,6 +349,7 @@ class ToolButton: NSButton {
     /// Text shown by the dark hover tooltip. nil = no tip.
     var hoverTip: String?
 
+    private var iconOffset: CGFloat { caption == nil ? 0 : (isFlipped ? -10 : 10) }
     private let normalColor: NSColor
     private let selectedColor: NSColor
     private var hoverTrackingArea: NSTrackingArea?
@@ -313,7 +402,7 @@ class ToolButton: NSButton {
                 }
                 indicator.frame = NSRect(
                     x: (bounds.width - 16) / 2,
-                    y: (bounds.height - 16) / 2,
+                    y: (bounds.height - 16) / 2 + iconOffset,
                     width: 16,
                     height: 16
                 )
@@ -389,8 +478,17 @@ class ToolButton: NSButton {
         // which excludes some ascenders/descenders. Its rendering can clip
         // those parts on a different backing scale. Draw the full symbol in
         // points and let NSImage rasterize for the current graphics context.
-        guard let image, loadingIndicator == nil else { return }
         let color = isSelected ? selectedColor : normalColor
+        if let caption {
+            let style = NSMutableParagraphStyle()
+            style.alignment = .center
+            style.lineBreakMode = .byTruncatingTail
+            let rect = NSRect(x: 3, y: isFlipped ? bounds.height - 23 : 6, width: bounds.width - 6, height: 17)
+            caption.draw(in: rect, withAttributes: [
+                .paragraphStyle: style, .font: NSFont.systemFont(ofSize: 12), .foregroundColor: color
+            ])
+        }
+        guard let image, loadingIndicator == nil else { return }
         let tinted = NSImage(size: image.size, flipped: false) { rect in
             image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
             color.setFill()
@@ -399,7 +497,7 @@ class ToolButton: NSButton {
         }
         let imageRect = NSRect(
             x: bounds.midX - image.size.width / 2,
-            y: bounds.midY - image.size.height / 2,
+            y: bounds.midY - image.size.height / 2 + iconOffset,
             width: image.size.width,
             height: image.size.height
         )

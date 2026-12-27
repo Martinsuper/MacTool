@@ -210,11 +210,12 @@ extension ToolbarItemID {
 let toolbarDangerRed = NSColor(red: 1.0, green: 0.35, blue: 0.35, alpha: 1.0)
 
 /// User-customizable assignment of every toolbar item to the primary
-/// (horizontal) toolbar, the side (vertical) toolbar, or hidden.
+/// (horizontal) toolbar, the side (vertical) toolbar, the expandable grid, or hidden.
 struct ToolbarLayout: Equatable {
     var primary: [ToolbarItemID]
     var side: [ToolbarItemID]
     var hidden: [ToolbarItemID]
+    var more: [ToolbarItemID] = []
 
     /// Canonical left-to-right order. Used for the default layout and to
     /// place any newly-introduced tool that an older persisted layout never
@@ -226,10 +227,21 @@ struct ToolbarLayout: Equatable {
         .save, .upload, .pin, .record, .close, .confirm
     ]
 
-    /// Default layout: annotation tools + edit actions on the primary
-    /// (horizontal) toolbar; capture/output actions on the side (vertical)
-    /// toolbar.
-    static var `default`: ToolbarLayout {
+    static let `default` = ToolbarLayout(
+        primary: [
+            .moveSelection, .rectangle, .ellipse, .arrow, .pen, .mosaic, .text,
+            .undo, .ocr, .screenshotTranslate, .pin, .save, .close, .confirm
+        ],
+        side: [],
+        hidden: [],
+        more: [
+            .line, .marker, .spotlight, .eraser, .numbered, .emoji, .insertImage, .colorPicker,
+            .magnifier, .rotate, .beautify, .qrCode, .redo, .scrollCapture, .upload, .record
+        ]
+    )
+
+    // Only upgrade the exact old default. Preserve custom ordering and hidden tools.
+    private static var legacyDefault: ToolbarLayout {
         ToolbarLayout(
             primary: [
                 .rectangle, .ellipse, .line, .arrow, .pen, .marker, .spotlight, .mosaic, .eraser, .numbered, .text, .emoji, .insertImage,
@@ -241,7 +253,7 @@ struct ToolbarLayout: Equatable {
     }
 
     /// Drops duplicate / unknown ids and slots any tool missing from all
-    /// three buckets next to its canonical neighbour, so the result always
+    /// buckets next to its canonical neighbour, so the result always
     /// covers every `ToolbarItemID` exactly once regardless of app-version
     /// drift. A newly-introduced tool lands beside its siblings (e.g. `line`
     /// after `ellipse`) instead of being dumped at the end of the bar.
@@ -253,6 +265,7 @@ struct ToolbarLayout: Equatable {
         var p = dedup(primary)
         var s = dedup(side)
         var h = dedup(hidden)
+        var m = dedup(more)
 
         let missing = Self.canonicalOrder.filter { !seen.contains($0) }
         for item in missing {
@@ -263,6 +276,8 @@ struct ToolbarLayout: Equatable {
                     p.insert(item, at: index)
                 } else if let index = s.firstIndex(of: .beautify) {
                     s.insert(item, at: index)
+                } else if let index = m.firstIndex(of: .beautify) {
+                    m.insert(item, at: index)
                 } else if let index = h.firstIndex(of: .beautify) {
                     h.insert(item, at: index)
                 } else {
@@ -280,12 +295,14 @@ struct ToolbarLayout: Equatable {
                 let prev = Self.canonicalOrder[prevIdx]
                 if let i = p.firstIndex(of: prev) { p.insert(item, at: i + 1); placed = true; break }
                 if let i = s.firstIndex(of: prev) { s.insert(item, at: i + 1); placed = true; break }
+                if let i = m.firstIndex(of: prev) { m.insert(item, at: i + 1); placed = true; break }
                 if let i = h.firstIndex(of: prev) { h.insert(item, at: i + 1); placed = true; break }
             }
             if !placed { p.insert(item, at: 0) }
             seen.insert(item)
         }
-        return ToolbarLayout(primary: p, side: s, hidden: h)
+        let layout = ToolbarLayout(primary: p, side: s, hidden: h, more: m)
+        return layout == Self.legacyDefault ? .default : layout
     }
 }
 
@@ -299,7 +316,8 @@ extension ToolbarLayout {
         self.init(
             primary: parse("primary"),
             side: parse("side"),
-            hidden: parse("hidden")
+            hidden: parse("hidden"),
+            more: parse("more")
         )
     }
 
@@ -308,7 +326,8 @@ extension ToolbarLayout {
         [
             "primary": primary.map(\.rawValue),
             "side": side.map(\.rawValue),
-            "hidden": hidden.map(\.rawValue)
+            "hidden": hidden.map(\.rawValue),
+            "more": more.map(\.rawValue)
         ]
     }
 }

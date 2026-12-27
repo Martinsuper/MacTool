@@ -273,6 +273,7 @@
 "tipText" = "Текст";
 "tipQRCode" = "QR-код";
 "tipEmoji" = "Эмодзи";
+"tipMoreTools" = "Другие инструменты";
 "tipMoreEmoji" = "Больше эмодзи";
 "tipMoreBeautifyPresets" = "Больше пресетов оформления";
 "tipInsertImage" = "Вставить изображение";

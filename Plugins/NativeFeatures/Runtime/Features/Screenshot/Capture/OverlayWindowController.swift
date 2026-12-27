@@ -512,6 +512,7 @@ class OverlayWindowController {
         escLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             guard let self, !self.hasAttachedSheet else { return event }
             if self.editController?.handleWindowCaptureWaitKeyDown(event) == true { return nil }
+            if self.editController?.dismissMore() == true, event.keyCode == 53 { return nil }
             if self.editController?.isTextEditing == true {
                 return event
             }
@@ -553,6 +554,7 @@ class OverlayWindowController {
         leftMouseLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
             guard let self, !self.hasAttachedSheet else { return event }
             if self.editController?.isWaitingForWindowCaptureOutput == true { return event }
+            self.editController?.dismissMoreIfOutside(event)
             guard self.editController?.handleCanvasConfirmDoubleClick(event) == true else {
                 return event
             }
@@ -564,7 +566,7 @@ class OverlayWindowController {
             if self.editController?.isTextEditing == true {
                 return
             }
-            if event.keyCode == 53 {
+            if event.keyCode == 53, self.editController?.dismissMore() != true {
                 self.cancel()
             }
         }

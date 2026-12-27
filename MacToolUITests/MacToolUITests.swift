@@ -137,6 +137,30 @@ final class MacToolUITests: XCTestCase {
     capture("08-clipboard-full-history", app: app)
   }
 
+  @MainActor
+  func testScreenshotMoreDismissesWithoutClosingEditor() {
+    let app = XCUIApplication()
+    app.launchArguments = ["--ui-test-mode", "--ui-test-open-classic-editor"]
+    app.launch()
+    let more = element("capcap.toolbar.more", in: app)
+    let marker = element("capcap.toolbar.marker", in: app)
+    let copy = element("capcap.toolbar.confirm", in: app)
+    XCTAssertTrue(more.waitForExistence(timeout: 5))
+    XCTAssertFalse(marker.exists)
+    let close = element("capcap.toolbar.close", in: app)
+    XCTAssertGreaterThan(copy.frame.minX, close.frame.maxX)
+    XCTAssertEqual(copy.frame.midY, close.frame.midY, accuracy: 2)
+    more.click()
+    XCTAssertTrue(marker.waitForExistence(timeout: 2))
+    app.typeKey(.escape, modifierFlags: [])
+    XCTAssertTrue(marker.waitForNonExistence(timeout: 2))
+    XCTAssertTrue(copy.exists)
+    more.click()
+    marker.click()
+    XCTAssertTrue(marker.waitForNonExistence(timeout: 2))
+    XCTAssertTrue(copy.exists)
+  }
+
   func testScreenshotEditorOpensWithAnImage() {
     let app = XCUIApplication()
     app.launchArguments = ["--ui-test-mode", "--ui-test-open-screenshot"]

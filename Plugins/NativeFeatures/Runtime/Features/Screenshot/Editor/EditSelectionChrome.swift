@@ -165,11 +165,7 @@ final class SelectionChromeOverlay: NSView {
         // The SelectionView draws its own size label underneath, but the
         // editor image/beautify frame covers it. Re-draw it here, above the
         // frame, preserving the original-pixel label used by fixed images.
-        SelectionView.drawSizeLabel(
-            context: context,
-            rect: rect,
-            text: selectionView?.selectionSizeLabelOverride
-        )
+        selectionView?.drawSelectionSize(context: context, rect: rect)
     }
 }
 

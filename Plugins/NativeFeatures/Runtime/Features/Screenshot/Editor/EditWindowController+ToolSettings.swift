@@ -260,6 +260,9 @@ extension EditWindowController {
 
     func toolbarItemFrameInHost(for itemID: ToolbarItemID) -> NSRect? {
         guard let hostSelectionView else { return nil }
+        if moreToolbarView?.contains(itemID) == true, !isMoreOpen, let button = toolbarView?.moreButton {
+            return button.convert(button.bounds, to: hostSelectionView)
+        }
         for toolbar in toolbars {
             if let frame = toolbar.frame(for: itemID) {
                 return toolbar.convert(frame, to: hostSelectionView)
@@ -532,6 +535,8 @@ extension EditWindowController {
         toolbars.forEach { $0.isHidden = false; $0.removeFromSuperview() }
         toolbarView = nil
         sideToolbarView = nil
+        moreToolbarView = nil
+        hostSelectionView?.toolbarFrames = []
         dismissEmojiPopover()
         dismissBeautifyPresetPopover()
         subToolbarView?.removeFromSuperview()
@@ -733,13 +738,11 @@ extension EditWindowController {
         guard
             let hostSelectionView,
             let hostWindow = hostSelectionView.window,
-            let scrollToolbar = toolbars.first(where: { $0.contains(.scrollCapture) }),
-            let buttonFrame = scrollToolbar.scrollCaptureButtonFrame
+            let frameInSelectionView = toolbarItemFrameInHost(for: .scrollCapture)
         else {
             return
         }
 
-        let frameInSelectionView = scrollToolbar.convert(buttonFrame, to: hostSelectionView)
         let frameInWindow = hostSelectionView.convert(frameInSelectionView, to: nil)
         let frameOnScreen = hostWindow.convertToScreen(frameInWindow)
 
@@ -771,12 +774,50 @@ extension EditWindowController {
         hostSelectionView?.needsDisplay = true
     }
 
+    func toggleMore() {
+        if dismissMore() { return }
+        guard let hostSelectionView, let grid = moreToolbarView, !isWaitingForWindowCaptureOutput else { return }
+        dismissEmojiPopover()
+        dismissBeautifyPresetPopover()
+        subToolbarView?.isHidden = true
+        beautifySubToolbarView?.isHidden = true
+        hostSelectionView.addSubview(grid)
+        toolbarView?.moreButton?.isSelected = true
+        repositionFloatingChrome()
+    }
+
+    @discardableResult
+    func dismissMore() -> Bool {
+        guard isMoreOpen else { return false }
+        moreToolbarView?.removeFromSuperview()
+        toolbarView?.moreButton?.isSelected = false
+        subToolbarView?.isHidden = false
+        beautifySubToolbarView?.isHidden = false
+        repositionFloatingChrome()
+        return true
+    }
+
+    func dismissMoreIfOutside(_ event: NSEvent) {
+        guard isMoreOpen, let host = hostSelectionView else { return }
+        let point = host.convert(event.locationInWindow, from: nil)
+        if event.window === host.window, toolbars.contains(where: { $0.frame.contains(point) }) { return }
+        dismissMore()
+    }
+
+    private var accessoryHeight: CGFloat {
+        if isMoreOpen, let grid = moreToolbarView { return grid.preferredSize.height + 4 }
+        let toolHeight = subToolbarView.map { $0.frame.height + 4 } ?? 0
+        let beautifyHeight = beautifySubToolbarView.map { $0.frame.height + 4 } ?? 0
+        return toolHeight + beautifyHeight
+    }
+
     func toolbarRect(in bounds: NSRect, size: NSSize) -> NSRect {
         EditorToolbarPlacement.primaryToolbarRect(
             referenceRect: outerVisualRect(in: bounds),
             in: bounds,
             size: size,
-            topSafeInset: screen.safeAreaInsets.top
+            topSafeInset: screen.safeAreaInsets.top,
+            accessoryHeight: accessoryHeight
         )
     }
 
@@ -810,12 +851,14 @@ extension EditWindowController {
         offset: CGFloat = 0
     ) -> NSRect {
         let margin: CGFloat = 8
-        let x = clampedX(toolbarFrame.midX - width / 2, width: width, in: bounds, margin: margin)
-        var y = toolbarFrame.minY - height - 4 - offset
-        if y < margin {
-            y = min(toolbarFrame.maxY + 4 + offset, bounds.maxY - height - margin)
-        }
-        y = max(margin, min(bounds.maxY - height - margin, y))
+        let active = ToolbarItemID.allCases.first { $0.editTool == activeTool }
+        let useMore = isMoreOpen || active.map { moreToolbarView?.contains($0) == true } == true
+        let anchor = useMore ? toolbarView?.moreButton?.frame : active.flatMap { toolbarView?.frame(for: $0) }
+        let center = anchor.map { toolbarFrame.minX + $0.midX } ?? toolbarFrame.midX
+        let x = clampedX(center - width / 2, width: width, in: bounds, margin: margin)
+        let above = toolbarFrame.midY > outerVisualRect(in: bounds).midY
+        let proposed = above ? toolbarFrame.maxY + 4 + offset : toolbarFrame.minY - height - 4 - offset
+        let y = max(bounds.minY + margin, min(proposed, bounds.maxY - screen.safeAreaInsets.top - height - margin))
 
         return NSRect(x: x, y: y, width: width, height: height)
     }

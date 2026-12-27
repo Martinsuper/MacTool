@@ -273,6 +273,7 @@
 "tipText" = "テキスト";
 "tipQRCode" = "QRコード";
 "tipEmoji" = "絵文字";
+"tipMoreTools" = "その他のツール";
 "tipMoreEmoji" = "その他の絵文字";
 "tipMoreBeautifyPresets" = "美化プリセットを追加";
 "tipInsertImage" = "画像を挿入";

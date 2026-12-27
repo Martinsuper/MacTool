@@ -104,6 +104,10 @@ class SelectionView: NSView {
     /// Whether annotation tools are active (pass mouse events through to canvas).
     var annotationToolActive = false
 
+    var toolbarFrames: [NSRect] = [] {
+        didSet { if toolbarFrames != oldValue { needsDisplay = true } }
+    }
+
     /// Overrides the drawn size label (used by image edit mode).
     var selectionSizeLabelOverride: String? {
         didSet { needsDisplay = true }
@@ -613,7 +617,7 @@ class SelectionView: NSView {
             // Draw 8 control handles
             drawHandles(context: context, rect: rect)
             // Draw size label
-            SelectionView.drawSizeLabel(context: context, rect: rect, text: selectionSizeLabelOverride)
+            drawSelectionSize(context: context, rect: rect)
         }
     }
 
@@ -657,29 +661,6 @@ class SelectionView: NSView {
             context.setFillColor(accentColor.cgColor)
             context.fillEllipse(in: handleRect)
         }
-    }
-
-    static func drawSizeLabel(context: CGContext, rect: NSRect, text: String? = nil) {
-        let text = text ?? "\(Int(rect.width)) x \(Int(rect.height))"
-        let attrs: [NSAttributedString.Key: Any] = [
-            .foregroundColor: NSColor.white,
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        ]
-        let size = text.size(withAttributes: attrs)
-        // Position above the top-left corner of selection
-        let labelX = rect.origin.x
-        let labelY = rect.origin.y + rect.height + 4 // Above top edge (AppKit coords: y increases upward)
-        let labelRect = NSRect(x: labelX, y: labelY, width: size.width + 8, height: size.height + 4)
-
-        // Draw background
-        context.setFillColor(NSColor.black.withAlphaComponent(0.6).cgColor)
-        let bgPath = CGPath(roundedRect: labelRect, cornerWidth: 3, cornerHeight: 3, transform: nil)
-        context.addPath(bgPath)
-        context.fillPath()
-
-        // Draw text
-        let textOrigin = NSPoint(x: labelRect.origin.x + 4, y: labelRect.origin.y + 2)
-        text.draw(at: textOrigin, withAttributes: attrs)
     }
 
     // MARK: - Handle Positions
@@ -816,6 +797,47 @@ class SelectionView: NSView {
             userInfo: nil
         )
         addTrackingArea(area)
+    }
+}
+
+extension SelectionView {
+    func drawSelectionSize(context: CGContext, rect: NSRect) {
+        Self.drawSizeLabel(context: context, rect: rect, text: selectionSizeLabelOverride,
+                           bounds: bounds, avoiding: toolbarFrames)
+    }
+
+    static func drawSizeLabel(context: CGContext, rect: NSRect, text: String? = nil,
+                              bounds: NSRect = .infinite, avoiding controls: [NSRect] = []) {
+        let text = text ?? "\(Int(rect.width)) x \(Int(rect.height))"
+        let attrs: [NSAttributedString.Key: Any] = [
+            .foregroundColor: NSColor.white,
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        ]
+        let size = text.size(withAttributes: attrs)
+        let width = size.width + 8
+        let height = size.height + 4
+        let x = min(rect.minX, bounds.maxX - width)
+        let top = controls.map(\.maxY).max() ?? rect.maxY
+        let candidates = [
+            NSPoint(x: x, y: rect.maxY + 4),
+            NSPoint(x: x, y: rect.minY - height - 4),
+            NSPoint(x: x, y: top + 4),
+            NSPoint(x: rect.minX - width - 6, y: rect.maxY - height),
+            NSPoint(x: rect.maxX + 6, y: rect.maxY - height)
+        ]
+        let labelRect = candidates.map { NSRect(origin: $0, size: NSSize(width: width, height: height)) }
+            .first { label in bounds.contains(label) && !controls.contains { $0.intersects(label) } }
+        guard let labelRect else { return }
+
+        // Draw background
+        context.setFillColor(NSColor.black.withAlphaComponent(0.6).cgColor)
+        let bgPath = CGPath(roundedRect: labelRect, cornerWidth: 3, cornerHeight: 3, transform: nil)
+        context.addPath(bgPath)
+        context.fillPath()
+
+        // Draw text
+        let textOrigin = NSPoint(x: labelRect.origin.x + 4, y: labelRect.origin.y + 2)
+        text.draw(at: textOrigin, withAttributes: attrs)
     }
 }
 

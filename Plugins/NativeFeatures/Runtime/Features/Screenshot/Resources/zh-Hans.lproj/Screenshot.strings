@@ -273,6 +273,7 @@
 "tipText" = "文字";
 "tipQRCode" = "二维码";
 "tipEmoji" = "表情";
+"tipMoreTools" = "更多工具";
 "tipMoreEmoji" = "更多表情";
 "tipMoreBeautifyPresets" = "更多美化配色";
 "tipInsertImage" = "插入图片";

@@ -27,6 +27,7 @@ extension EditWindowController {
         subToolbarView = view
         hostSelectionView.addSubview(view)
         toolbars.forEach { $0.setActive(true, for: .rotate) }
+        repositionFloatingChrome()
     }
 
     func rotateImage(clockwise: Bool) {
